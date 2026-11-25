@@ -32,7 +32,7 @@ final class StringLimit
      */
     public static function cut(string $value, int $maxLength): string
     {
-        return mb_strlen($value) <= $maxLength ? $value : mb_substr($value, 0, $maxLength);
+        return mb_strlen($value, encoding: 'UTF-8') <= $maxLength ? $value : mb_substr($value, 0, $maxLength, encoding: 'UTF-8');
     }
 
     /**
@@ -42,11 +42,11 @@ final class StringLimit
      */
     public static function cutWithSuffix(string $value, int $maxLength): string
     {
-        if (mb_strlen($value) <= $maxLength) {
+        if (mb_strlen($value, encoding: 'UTF-8') <= $maxLength) {
             return $value;
         }
 
-        return mb_substr($value, 0, $maxLength - mb_strlen(self::SUFFIX)).self::SUFFIX;
+        return mb_substr($value, 0, $maxLength - mb_strlen(self::SUFFIX, encoding: 'UTF-8'), encoding: 'UTF-8').self::SUFFIX;
     }
 
     /**

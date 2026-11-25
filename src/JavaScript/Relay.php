@@ -285,8 +285,8 @@ final class Relay
             return null;
         }
 
-        $scheme = mb_strtolower((string) $parts['scheme']);
-        $origin = $scheme.'://'.mb_strtolower((string) $parts['host']);
+        $scheme = mb_strtolower((string) $parts['scheme'], encoding: 'UTF-8');
+        $origin = $scheme.'://'.mb_strtolower((string) $parts['host'], encoding: 'UTF-8');
         $port = $parts['port'] ?? null;
 
         if ($port !== null && ! $this->isDefaultPort($scheme, (int) $port)) {
@@ -302,9 +302,9 @@ final class Relay
      */
     private function authorityOf(string $origin): string
     {
-        $position = mb_strpos($origin, '://');
+        $position = mb_strpos($origin, '://', encoding: 'UTF-8');
 
-        return $position === false ? $origin : mb_substr($origin, $position + 3);
+        return $position === false ? $origin : mb_substr($origin, $position + 3, encoding: 'UTF-8');
     }
 
     /**
@@ -313,20 +313,20 @@ final class Relay
      */
     private function normalizeAuthority(string $host): string
     {
-        $host = mb_strtolower(mb_rtrim(mb_trim($host), '/'));
-        $position = mb_strrpos($host, ':');
+        $host = mb_strtolower(mb_rtrim(mb_trim($host, encoding: 'UTF-8'), '/', encoding: 'UTF-8'), encoding: 'UTF-8');
+        $position = mb_strrpos($host, ':', encoding: 'UTF-8');
 
         if ($position === false) {
             return $host;
         }
 
-        $port = mb_substr($host, $position + 1);
+        $port = mb_substr($host, $position + 1, encoding: 'UTF-8');
 
         if (! is_numeric($port)) {
             return $host;
         }
 
-        $name = mb_substr($host, 0, $position);
+        $name = mb_substr($host, 0, $position, encoding: 'UTF-8');
 
         return $this->isDefaultPort('http', (int) $port) || $this->isDefaultPort('https', (int) $port)
             ? $name
@@ -417,7 +417,7 @@ final class Relay
             return;
         }
 
-        if ($max !== null && mb_strlen($value) > $max) {
+        if ($max !== null && mb_strlen($value, encoding: 'UTF-8') > $max) {
             $errors[$key][] = "The {$key} field must not be greater than {$max} characters.";
         }
     }
@@ -485,7 +485,7 @@ final class Relay
         }
 
         if (is_string($value)) {
-            return mb_trim($value) === '';
+            return mb_trim($value, encoding: 'UTF-8') === '';
         }
 
         return is_array($value) && $value === [];
@@ -497,7 +497,7 @@ final class Relay
             $this->config->get('javascript_errors.ignored_errors', Config::DEFAULT_IGNORED_JAVASCRIPT_ERRORS),
         );
 
-        return array_any($patterns, static fn (string $pattern): bool => mb_stripos($message, $pattern) !== false);
+        return array_any($patterns, static fn (string $pattern): bool => mb_stripos($message, $pattern, encoding: 'UTF-8') !== false);
     }
 
     /**

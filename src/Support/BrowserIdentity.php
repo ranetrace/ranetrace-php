@@ -63,7 +63,7 @@ final readonly class BrowserIdentity
             return self::unknown();
         }
 
-        $userAgent = mb_substr($userAgent, 0, self::MAX_USER_AGENT_LENGTH);
+        $userAgent = mb_substr($userAgent, 0, self::MAX_USER_AGENT_LENGTH, encoding: 'UTF-8');
 
         if (preg_match(self::BOT_PATTERN, $userAgent) === 1) {
             return self::unknown();

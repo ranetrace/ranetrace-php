@@ -225,7 +225,7 @@ final class SourceReader
         foreach ($this->projectRoot->stripLines($lines) as $line) {
             $line = Utf8::repair($line);
             $newlines[] = str_ends_with($line, "\n") ? "\n" : '';
-            $contents[] = mb_rtrim($line, "\n");
+            $contents[] = mb_rtrim($line, "\n", encoding: 'UTF-8');
         }
 
         $scrubbed = array_values($this->scrubber->scrubSource($contents));
@@ -237,8 +237,8 @@ final class SourceReader
         $window = [];
 
         foreach (array_slice($scrubbed, $lookbehind, preserve_keys: true) as $index => $content) {
-            if (mb_strlen($content) > self::MAX_LINE_LENGTH) {
-                $content = mb_substr($content, 0, self::MAX_LINE_LENGTH).StringLimit::SUFFIX;
+            if (mb_strlen($content, encoding: 'UTF-8') > self::MAX_LINE_LENGTH) {
+                $content = mb_substr($content, 0, self::MAX_LINE_LENGTH, encoding: 'UTF-8').StringLimit::SUFFIX;
             }
 
             $window[] = $content.$newlines[$index];
@@ -254,16 +254,16 @@ final class SourceReader
      */
     private function dedent(string $code): string
     {
-        $lines = array_map(mb_rtrim(...), explode("\n", $code));
+        $lines = array_map(static fn (string $line): string => mb_rtrim($line, encoding: 'UTF-8'), explode("\n", $code));
 
         $minimumIndent = null;
 
         foreach ($lines as $line) {
-            if (mb_trim($line) === '') {
+            if (mb_trim($line, encoding: 'UTF-8') === '') {
                 continue;
             }
 
-            $indent = mb_strlen($line) - mb_strlen(mb_ltrim($line));
+            $indent = mb_strlen($line, encoding: 'UTF-8') - mb_strlen(mb_ltrim($line, encoding: 'UTF-8'), encoding: 'UTF-8');
 
             if ($minimumIndent === null || $indent < $minimumIndent) {
                 $minimumIndent = $indent;
@@ -275,8 +275,8 @@ final class SourceReader
         }
 
         foreach ($lines as $index => $line) {
-            if (mb_trim($line) !== '') {
-                $lines[$index] = mb_substr($line, $minimumIndent);
+            if (mb_trim($line, encoding: 'UTF-8') !== '') {
+                $lines[$index] = mb_substr($line, $minimumIndent, encoding: 'UTF-8');
             }
         }
 

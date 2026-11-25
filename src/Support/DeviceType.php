@@ -55,7 +55,7 @@ enum DeviceType: string
             return null;
         }
 
-        $userAgent = mb_substr($userAgent, 0, self::MAX_USER_AGENT_LENGTH);
+        $userAgent = mb_substr($userAgent, 0, self::MAX_USER_AGENT_LENGTH, encoding: 'UTF-8');
 
         if (preg_match(self::CONSOLE_PATTERN, $userAgent) === 1) {
             return self::Console;

@@ -33,7 +33,7 @@ final class FingerprintGenerator
     {
         $date ??= (new DateTimeImmutable)->format('Y-m-d');
 
-        $raw = ($ip ?? '').'|'.mb_substr($userAgent ?? '', 0, 100).'|'.$date;
+        $raw = ($ip ?? '').'|'.mb_substr($userAgent ?? '', 0, 100, encoding: 'UTF-8').'|'.$date;
 
         return $this->hash($raw);
     }

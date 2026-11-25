@@ -281,7 +281,7 @@ final class ErrorItemBuilder
         $timestamp = $payload['timestamp'] ?? null;
         $timestamp = is_string($timestamp) ? Utf8::repair($timestamp) : null;
 
-        if ($timestamp !== null && mb_trim($timestamp) !== '') {
+        if ($timestamp !== null && mb_trim($timestamp, encoding: 'UTF-8') !== '') {
             return $timestamp;
         }
 

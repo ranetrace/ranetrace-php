@@ -72,11 +72,11 @@ final class CurlHttpClient implements HttpClientInterface
                 // character count would abort the transfer on any multibyte
                 // header value, so this must stay '8bit'.
                 $length = mb_strlen($line, '8bit');
-                $separator = mb_strpos($line, ':');
+                $separator = mb_strpos($line, ':', encoding: 'UTF-8');
 
                 if ($separator !== false) {
-                    $name = mb_strtolower(mb_trim(mb_substr($line, 0, $separator)));
-                    $responseHeaders[$name] = mb_trim(mb_substr($line, $separator + 1));
+                    $name = mb_strtolower(mb_trim(mb_substr($line, 0, $separator, encoding: 'UTF-8'), encoding: 'UTF-8'), encoding: 'UTF-8');
+                    $responseHeaders[$name] = mb_trim(mb_substr($line, $separator + 1, encoding: 'UTF-8'), encoding: 'UTF-8');
                 }
 
                 return $length;

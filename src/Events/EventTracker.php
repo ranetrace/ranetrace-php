@@ -117,7 +117,7 @@ final class EventTracker
      */
     public static function validateEventName(string $eventName): bool
     {
-        if (mb_strlen($eventName) < 3 || mb_strlen($eventName) > 50) {
+        if (mb_strlen($eventName, encoding: 'UTF-8') < 3 || mb_strlen($eventName, encoding: 'UTF-8') > 50) {
             return false;
         }
 
@@ -391,14 +391,14 @@ final class EventTracker
     {
         $https = $this->serverString('HTTPS');
 
-        if ($https !== null && mb_strtolower($https) !== 'off') {
+        if ($https !== null && mb_strtolower($https, encoding: 'UTF-8') !== 'off') {
             return 'https';
         }
 
         $scheme = $this->serverString('REQUEST_SCHEME');
 
         if ($scheme !== null) {
-            return mb_strtolower($scheme);
+            return mb_strtolower($scheme, encoding: 'UTF-8');
         }
 
         return $this->serverString('SERVER_PORT') === '443' ? 'https' : 'http';

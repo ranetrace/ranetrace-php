@@ -113,7 +113,7 @@ final class InternalLogger implements Diagnostics
                 return;
             }
 
-            $level = mb_strtolower($level);
+            $level = mb_strtolower($level, encoding: 'UTF-8');
 
             if (! $this->passesLevel($level)) {
                 return;
@@ -156,7 +156,7 @@ final class InternalLogger implements Diagnostics
         }
 
         $configured = $this->config->get('internal_logging.level', 'debug');
-        $minimum = is_string($configured) ? mb_strtolower($configured) : 'debug';
+        $minimum = is_string($configured) ? mb_strtolower($configured, encoding: 'UTF-8') : 'debug';
 
         return self::LEVELS[$level] >= (self::LEVELS[$minimum] ?? 0);
     }
@@ -171,7 +171,7 @@ final class InternalLogger implements Diagnostics
         return sprintf(
             '[%s] ranetrace_internal.%s: %s%s%s',
             (new DateTimeImmutable)->format('c'),
-            mb_strtoupper($level),
+            mb_strtoupper($level, encoding: 'UTF-8'),
             $message,
             $encoded,
             PHP_EOL,
@@ -251,7 +251,7 @@ final class InternalLogger implements Diagnostics
 
             $this->quietly(fn (): mixed => error_log(sprintf(
                 '[Ranetrace Internal %s] %s%s%s',
-                mb_strtoupper($level),
+                mb_strtoupper($level, encoding: 'UTF-8'),
                 $message,
                 $formattedContext,
                 $formattedFailure

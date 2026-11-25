@@ -40,6 +40,6 @@ final readonly class RawResponse
 
     public function header(string $name): ?string
     {
-        return $this->headers[mb_strtolower($name)] ?? null;
+        return $this->headers[mb_strtolower($name, encoding: 'UTF-8')] ?? null;
     }
 }

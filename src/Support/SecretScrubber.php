@@ -215,9 +215,9 @@ final class SecretScrubber implements Scrubber
             return $url;
         }
 
-        $fragmentStart = mb_strpos($url, '#');
-        $withoutFragment = $fragmentStart === false ? $url : mb_substr($url, 0, $fragmentStart);
-        $fragment = $fragmentStart === false ? '' : mb_substr($url, $fragmentStart + 1);
+        $fragmentStart = mb_strpos($url, '#', encoding: 'UTF-8');
+        $withoutFragment = $fragmentStart === false ? $url : mb_substr($url, 0, $fragmentStart, encoding: 'UTF-8');
+        $fragment = $fragmentStart === false ? '' : mb_substr($url, $fragmentStart + 1, encoding: 'UTF-8');
 
         $scrubbedUrl = $this->scrubUrlQuery($withoutFragment);
         $scrubbedFragment = $this->isQueryShaped($fragment)
@@ -357,18 +357,18 @@ final class SecretScrubber implements Scrubber
             return $url;
         }
 
-        $fragmentStart = mb_strpos($url, '#');
-        $withoutFragment = $fragmentStart === false ? $url : mb_substr($url, 0, $fragmentStart);
-        $fragment = $fragmentStart === false ? '' : mb_substr($url, $fragmentStart + 1);
+        $fragmentStart = mb_strpos($url, '#', encoding: 'UTF-8');
+        $withoutFragment = $fragmentStart === false ? $url : mb_substr($url, 0, $fragmentStart, encoding: 'UTF-8');
+        $fragment = $fragmentStart === false ? '' : mb_substr($url, $fragmentStart + 1, encoding: 'UTF-8');
 
         $pathStart = $this->pathOffset($withoutFragment);
-        $pathEnd = mb_strpos($withoutFragment, '?', $pathStart);
+        $pathEnd = mb_strpos($withoutFragment, '?', $pathStart, encoding: 'UTF-8');
 
         if ($pathEnd === false) {
-            $pathEnd = mb_strlen($withoutFragment);
+            $pathEnd = mb_strlen($withoutFragment, encoding: 'UTF-8');
         }
 
-        $path = mb_substr($withoutFragment, $pathStart, $pathEnd - $pathStart);
+        $path = mb_substr($withoutFragment, $pathStart, $pathEnd - $pathStart, encoding: 'UTF-8');
         $scrubbedPath = $this->scrubPathSegments($path, $sensitiveValues);
         $scrubbedFragment = $this->scrubPathSegments($fragment, $sensitiveValues);
 
@@ -376,9 +376,9 @@ final class SecretScrubber implements Scrubber
             return $url;
         }
 
-        return mb_substr($withoutFragment, 0, $pathStart)
+        return mb_substr($withoutFragment, 0, $pathStart, encoding: 'UTF-8')
             .$scrubbedPath
-            .mb_substr($withoutFragment, $pathEnd)
+            .mb_substr($withoutFragment, $pathEnd, encoding: 'UTF-8')
             .($fragmentStart === false ? '' : '#'.$scrubbedFragment);
     }
 
@@ -411,7 +411,7 @@ final class SecretScrubber implements Scrubber
             return $this->textRedactor()->redactString($value);
         } catch (Throwable $failure) {
             $this->reportFailure('Secret scrubbing of a free-form string failed, so the whole string was redacted.', $failure, [
-                'length' => mb_strlen($value),
+                'length' => mb_strlen($value, encoding: 'UTF-8'),
             ]);
 
             return self::REDACTION;
@@ -462,7 +462,7 @@ final class SecretScrubber implements Scrubber
             return 0;
         }
 
-        return mb_strlen($matches[0]);
+        return mb_strlen($matches[0], encoding: 'UTF-8');
     }
 
     /**
@@ -481,12 +481,12 @@ final class SecretScrubber implements Scrubber
             return $url;
         }
 
-        $queryStart = mb_strpos($url, '?');
+        $queryStart = mb_strpos($url, '?', encoding: 'UTF-8');
         if ($queryStart === false) {
             return $url;
         }
 
-        return mb_substr($url, 0, $queryStart).'?'.$scrubbed;
+        return mb_substr($url, 0, $queryStart, encoding: 'UTF-8').'?'.$scrubbed;
     }
 
     /**
@@ -516,8 +516,8 @@ final class SecretScrubber implements Scrubber
                 continue;
             }
 
-            $equals = mb_strpos($pair, '=');
-            $rawKey = $equals === false ? $pair : mb_substr($pair, 0, $equals);
+            $equals = mb_strpos($pair, '=', encoding: 'UTF-8');
+            $rawKey = $equals === false ? $pair : mb_substr($pair, 0, $equals, encoding: 'UTF-8');
 
             if ($this->isSensitive(urldecode($rawKey), $fragments)) {
                 $pairs[$index] = $rawKey.'='.self::REDACTION;
@@ -617,7 +617,7 @@ final class SecretScrubber implements Scrubber
             return $this->textRedactor()->redactSecretValues($value);
         } catch (Throwable $failure) {
             $this->reportFailure('Secret scrubbing of a value failed, so the whole value was redacted.', $failure, [
-                'length' => mb_strlen($value),
+                'length' => mb_strlen($value, encoding: 'UTF-8'),
             ]);
 
             return self::REDACTION;
@@ -740,7 +740,7 @@ final class SecretScrubber implements Scrubber
      */
     private function isSensitive(string $key, array $fragments): bool
     {
-        $haystack = mb_strtolower($key);
+        $haystack = mb_strtolower($key, encoding: 'UTF-8');
 
         foreach ($fragments as $fragment) {
             if (str_contains($haystack, $fragment)) {
@@ -772,7 +772,7 @@ final class SecretScrubber implements Scrubber
         }
 
         $extra = array_map(
-            static fn (mixed $fragment): string => mb_strtolower(is_scalar($fragment) ? (string) $fragment : ''),
+            static fn (mixed $fragment): string => mb_strtolower(is_scalar($fragment) ? (string) $fragment : '', encoding: 'UTF-8'),
             $extra
         );
 

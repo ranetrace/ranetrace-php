@@ -81,7 +81,7 @@ final class LogItemBuilder
         array|callable|null $sensitivePathValues = null,
     ): array {
         return [
-            'level' => mb_strtolower(Utf8::repair($level)),
+            'level' => mb_strtolower(Utf8::repair($level), encoding: 'UTF-8'),
             'message' => $this->message($message),
             'context' => PayloadSizer::capBytes(
                 (array) $this->scrubber->scrubDeep($this->withoutProjectRoot($context), $sensitivePathValues),

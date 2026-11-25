@@ -197,6 +197,6 @@ final class ItemByteBudget
             return $value;
         }
 
-        return mb_strcut($value, 0, self::MAX_ITEM_FIELD_BYTES).StringLimit::SUFFIX;
+        return mb_strcut($value, 0, self::MAX_ITEM_FIELD_BYTES, encoding: 'UTF-8').StringLimit::SUFFIX;
     }
 }

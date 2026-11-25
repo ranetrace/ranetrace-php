@@ -101,7 +101,7 @@ final readonly class TestReport
 
     private static function row(string $label, string $value): string
     {
-        return '  '.mb_str_pad($label, self::LABEL_WIDTH).$value;
+        return '  '.mb_str_pad($label, self::LABEL_WIDTH, encoding: 'UTF-8').$value;
     }
 
     /**

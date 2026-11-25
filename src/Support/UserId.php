@@ -30,7 +30,7 @@ final class UserId
         if (is_string($id)) {
             $id = Utf8::repair($id);
 
-            return mb_strlen($id) <= self::MAX_LENGTH ? $id : null;
+            return mb_strlen($id, encoding: 'UTF-8') <= self::MAX_LENGTH ? $id : null;
         }
 
         return null;

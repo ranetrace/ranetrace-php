@@ -168,7 +168,7 @@ final readonly class TestResult
             TestOutcome::Unreachable => "failed: could not reach {$baseUrl} ({$this->message})",
             TestOutcome::Failed => "failed: the API answered {$this->status} ({$this->message})",
             TestOutcome::NotSent => 'not sent: the key was refused',
-            TestOutcome::Skipped => 'skipped: '.($fromEnvironment ? 'RANETRACE_'.mb_strtoupper($type).'_ENABLED' : $type.'.enabled').' is false',
+            TestOutcome::Skipped => 'skipped: '.($fromEnvironment ? 'RANETRACE_'.mb_strtoupper($type, encoding: 'UTF-8').'_ENABLED' : $type.'.enabled').' is false',
             TestOutcome::NotCaptured => $this->logFile === ''
                 ? 'not captured: the SDK could not build the test item. Turn internal logging on to see why'
                 : "not captured: the SDK could not build the test item. The reason is in {$this->logFile}",

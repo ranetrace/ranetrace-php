@@ -139,10 +139,10 @@ final readonly class Heartbeat
      */
     public function body(): array
     {
-        $version = mb_trim($this->version);
+        $version = mb_trim($this->version, encoding: 'UTF-8');
 
         return [
-            'sdk' => mb_strtolower($this->sdk),
+            'sdk' => mb_strtolower($this->sdk, encoding: 'UTF-8'),
             'sdk_version' => $version === '' ? self::UNKNOWN_VERSION : StringLimit::cut($version, self::MAX_VERSION_LENGTH),
         ];
     }

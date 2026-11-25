@@ -40,6 +40,7 @@ So:
 
 - **PHP 8.4**, `declare(strict_types=1)` in every file, explicit parameter and return types everywhere, constructor property promotion, curly braces even for one-line bodies.
 - **Spatie's Laravel and PHP guidelines** apply, minus the Laravel-specific parts. This repo installs no skills of its own: read `../ranetrace-laravel/.claude/skills/spatie-laravel-php-standards/SKILL.md` before writing PHP.
+- **Every mbstring call names its encoding**: `encoding: 'UTF-8'` for characters, `'8bit'` for bytes. Without one the function uses the host's `mb_internal_encoding()`, and a host that set it to anything else gets lengths counted in bytes and strings cut inside a character, which costs it the item. Pint rewrites `strlen()` to a bare `mb_strlen()`, so `tests/Unit/MbstringEncodingTest.php` holds `src` to this.
 - PHPDoc over inline comments. Array shapes in PHPDoc. Inline comments only where the logic is genuinely surprising.
 - **Record the reasoning behind non-obvious decisions where the next maintainer will hit them**: in the docblock, in the test name, in the commit message. A rule with no recorded reason gets refactored away by someone who assumes it was arbitrary.
 - Run `vendor/bin/pint` before finishing. Run `vendor/bin/phpstan analyse` too.

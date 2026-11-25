@@ -81,7 +81,7 @@ final class TestRun
         [$waiting, $oldest] = $problem === null ? $this->waiting() : [[], null];
 
         return new TestReport(
-            keyPreview: $key === '' ? null : mb_substr($key, 0, 4).'...',
+            keyPreview: $key === '' ? null : mb_substr($key, 0, 4, encoding: 'UTF-8').'...',
             baseUrl: $this->config->baseUrl(),
             masterSwitchOn: $masterSwitchOn,
             types: $types,

@@ -718,8 +718,8 @@ final class PayloadBuilder
 
         $file = Utf8::repair($file);
 
-        if (mb_strlen($file) > self::MAX_FILE_PATH_LENGTH) {
-            $file = mb_substr($file, -self::MAX_FILE_PATH_LENGTH);
+        if (mb_strlen($file, encoding: 'UTF-8') > self::MAX_FILE_PATH_LENGTH) {
+            $file = mb_substr($file, -self::MAX_FILE_PATH_LENGTH, encoding: 'UTF-8');
         }
 
         return $file;
@@ -804,7 +804,7 @@ final class PayloadBuilder
     {
         $method = $context->method;
 
-        return $method === null || $method === '' ? null : mb_strtoupper(Utf8::repair($method));
+        return $method === null || $method === '' ? null : mb_strtoupper(Utf8::repair($method), encoding: 'UTF-8');
     }
 
     /**
@@ -939,7 +939,7 @@ final class PayloadBuilder
             'id' => $id,
             'email' => $this->config->get('errors.capture_user_email') === true
                 && is_string($email)
-                && mb_strlen($email) <= UserId::MAX_LENGTH
+                && mb_strlen($email, encoding: 'UTF-8') <= UserId::MAX_LENGTH
                     ? $email
                     : null,
         ];

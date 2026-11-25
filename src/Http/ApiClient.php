@@ -194,6 +194,6 @@ final class ApiClient
 
     private function url(string $path): string
     {
-        return $this->config->baseUrl().'/'.mb_ltrim($path, '/');
+        return $this->config->baseUrl().'/'.mb_ltrim($path, '/', encoding: 'UTF-8');
     }
 }

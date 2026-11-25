@@ -139,9 +139,9 @@ final readonly class ErrorContext
             }
 
             if (str_starts_with($key, 'HTTP_')) {
-                $name = mb_strtolower(str_replace('_', '-', mb_substr($key, 5)));
+                $name = mb_strtolower(str_replace('_', '-', mb_substr($key, 5, encoding: 'UTF-8')), encoding: 'UTF-8');
             } elseif ($key === 'CONTENT_TYPE' || $key === 'CONTENT_LENGTH') {
-                $name = mb_strtolower(str_replace('_', '-', $key));
+                $name = mb_strtolower(str_replace('_', '-', $key), encoding: 'UTF-8');
             } else {
                 continue;
             }
@@ -184,7 +184,7 @@ final readonly class ErrorContext
     {
         $https = self::serverString($server, 'HTTPS');
 
-        if ($https === null || $https === '' || mb_strtolower($https) === 'off') {
+        if ($https === null || $https === '' || mb_strtolower($https, encoding: 'UTF-8') === 'off') {
             return 'http';
         }
 

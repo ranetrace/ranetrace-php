@@ -27,11 +27,11 @@ final class Uuid
 
         return sprintf(
             '%s-%s-%s-%s-%s',
-            mb_substr($hex, 0, 8),
-            mb_substr($hex, 8, 4),
-            mb_substr($hex, 12, 4),
-            mb_substr($hex, 16, 4),
-            mb_substr($hex, 20, 12),
+            mb_substr($hex, 0, 8, encoding: 'UTF-8'),
+            mb_substr($hex, 8, 4, encoding: 'UTF-8'),
+            mb_substr($hex, 12, 4, encoding: 'UTF-8'),
+            mb_substr($hex, 16, 4, encoding: 'UTF-8'),
+            mb_substr($hex, 20, 12, encoding: 'UTF-8'),
         );
     }
 }

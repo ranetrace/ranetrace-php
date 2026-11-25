@@ -154,7 +154,7 @@ final class Config
     {
         $base = $this->get('base_url');
 
-        return is_string($base) && $base !== '' ? mb_rtrim($base, '/') : self::DEFAULT_BASE_URL;
+        return is_string($base) && $base !== '' ? mb_rtrim($base, '/', encoding: 'UTF-8') : self::DEFAULT_BASE_URL;
     }
 
     /**
@@ -171,7 +171,7 @@ final class Config
     {
         $path = $this->get('buffer_path');
 
-        return is_string($path) && $path !== '' ? mb_rtrim($path, '/') : sys_get_temp_dir().'/ranetrace-buffer';
+        return is_string($path) && $path !== '' ? mb_rtrim($path, '/', encoding: 'UTF-8') : sys_get_temp_dir().'/ranetrace-buffer';
     }
 
     /**
@@ -349,7 +349,7 @@ final class Config
                 ));
             }
 
-            return mb_trim($value);
+            return mb_trim($value, encoding: 'UTF-8');
         }
 
         if ($type === 'callable') {
@@ -389,7 +389,7 @@ final class Config
      */
     private static function stringLiteral(string $value): mixed
     {
-        return match (mb_strtolower($value)) {
+        return match (mb_strtolower($value, encoding: 'UTF-8')) {
             'true', '(true)' => true,
             'false', '(false)' => false,
             'null', '(null)' => null,
