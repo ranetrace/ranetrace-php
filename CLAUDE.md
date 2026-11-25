@@ -16,7 +16,7 @@ The Ranetrace API holds every item to a fixed field spec: an item with a missing
 
 An extra key is treated differently per endpoint, and each fixture's `strict_fields` says which way its endpoint goes:
 
-- The errors endpoint allow-lists its field set (`strict_fields: true`): one key outside the list refuses the item, like a missing one.
+- The errors endpoint and the heartbeat allow-list their fields (`strict_fields: true`): one key outside the list refuses the error item, or the heartbeat, like a missing one.
 - The events, logs, JavaScript errors and page visits endpoints keep only the keys they have a rule for (`strict_fields: false`): the item is stored and the extra key is dropped, so a new field sent too early loses its value on every item without an error anywhere.
 
 Neither way is there additive-field tolerance to build on. What the SDK emits is held to the exact field set on every type, whatever its endpoint tolerates (`DescriptorValidator::violationsOfEmitted()` and the key-set tests in `tests/Contract/EmittersConformTest.php`): every key in an item should be one somebody decided to send.
