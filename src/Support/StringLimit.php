@@ -18,8 +18,6 @@ namespace Ranetrace\Php\Support;
  * the text is then negative, which drops that many characters (or bytes) from
  * the end of the value rather than cutting it to nothing, so the result is
  * longer than the limit.
- *
- * @internal
  */
 final class StringLimit
 {

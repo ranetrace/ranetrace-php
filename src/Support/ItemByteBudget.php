@@ -65,7 +65,7 @@ final class ItemByteBudget
      */
     private const array ERROR_FRAME_FIELDS = ['frames', 'previous'];
 
-    public function __construct(private readonly InternalLogger $log) {}
+    public function __construct(private readonly Diagnostics $log) {}
 
     /**
      * Return the item as it should be buffered, or null when it must not be
