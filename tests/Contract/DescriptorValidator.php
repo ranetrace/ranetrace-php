@@ -103,6 +103,24 @@ final class DescriptorValidator
     }
 
     /**
+     * Every way an item an SDK emitter built breaks the field spec of its
+     * type, a key outside the spec always included.
+     *
+     * Stricter than {@see violationsOf()} wherever the fixture's
+     * `strict_fields` is false: such an endpoint drops a key it has no rule
+     * for, so the extra key would cost nothing on the wire. It is held out of
+     * what the SDK sends all the same, because the SDK alone builds these
+     * items and every key in one should be a key somebody decided to send.
+     *
+     * @param  array<string, mixed>  $item
+     * @return list<string>
+     */
+    public static function violationsOfEmitted(string $type, array $item): array
+    {
+        return self::violations(WireContract::item($type)['fields'], $item, true);
+    }
+
+    /**
      * The rule keys that name a top-level field, so nested and wildcard rules do
      * not widen the allow-list.
      *

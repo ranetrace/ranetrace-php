@@ -2,7 +2,6 @@
 
 declare(strict_types=1);
 
-use Ranetrace\Php\Contract\WireContract;
 use Ranetrace\Php\Http\RawResponse;
 use Ranetrace\Php\Ranetrace;
 use Ranetrace\Php\Support\FileLock;
@@ -87,10 +86,8 @@ it('sends one error and one event straight to the api, the way a drain sends the
         ->and($error['type'])->toBe('Exception')
         ->and($event['event_name'])->toBe('test_event')
         ->and($event['properties'])->toBe(['source' => 'ranetrace-test'])
-        ->and(DescriptorValidator::violationsOf('errors', $error))->toBe([])
-        // Stricter than the events contract on purpose: the SDK alone builds the
-        // test event, so any key outside the field spec is a bug.
-        ->and(DescriptorValidator::violations(WireContract::item('events')['fields'], $event, true))->toBe([]);
+        ->and(DescriptorValidator::violationsOfEmitted('errors', $error))->toBe([])
+        ->and(DescriptorValidator::violationsOfEmitted('events', $event))->toBe([]);
 });
 
 it('renders the whole report in the documented layout', function (): void {

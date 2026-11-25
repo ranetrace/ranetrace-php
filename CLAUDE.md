@@ -12,7 +12,14 @@ Its sibling is `ranetrace/ranetrace-laravel` (working copy at `../ranetrace-lara
 
 ## The wire contract is sacred
 
-The Ranetrace API does **strict field-set matching**: an item with an extra key, a missing key or a wrong type is **refused**. The server does not store it and counts it as failed, which is final: it is never sent again. There is no additive-field tolerance, and every item of a type carries the same keys, so one wrong key in a builder loses every item of that type.
+The Ranetrace API holds every item to a fixed field spec: an item with a missing required key or a wrong type is **refused**. The server does not store it and counts it as failed, which is final: it is never sent again. Every item of a type carries the same keys, so one wrong key in a builder loses every item of that type.
+
+An extra key is treated differently per endpoint, and each fixture's `strict_fields` says which way its endpoint goes:
+
+- The errors endpoint allow-lists its field set (`strict_fields: true`): one key outside the list refuses the item, like a missing one.
+- The events, logs, JavaScript errors and page visits endpoints keep only the keys they have a rule for (`strict_fields: false`): the item is stored and the extra key is dropped, so a new field sent too early loses its value on every item without an error anywhere.
+
+Neither way is there additive-field tolerance to build on. What the SDK emits is held to the exact field set on every type, whatever its endpoint tolerates (`DescriptorValidator::violationsOfEmitted()` and the key-set tests in `tests/Contract/EmittersConformTest.php`): every key in an item should be one somebody decided to send.
 
 The contract is written down in `contract/`, which ships with the package so the Laravel SDK and the backend application can test against the same artifact rather than three drifting descriptions of it:
 

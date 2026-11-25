@@ -144,7 +144,7 @@ test('the emitted javascript error satisfies the field spec, its id and the brow
         ->and($payload['browser_info'])
         ->name->toBe('Chrome')
         ->version->toBe('140')
-        ->and(DescriptorValidator::violationsOf('javascript_errors', $payload))->toBe([]);
+        ->and(DescriptorValidator::violationsOfEmitted('javascript_errors', $payload))->toBe([]);
 });
 
 /**
@@ -155,7 +155,7 @@ test('the emitted event satisfies the field spec, its id included', function ():
     $payload = contractEmittedPayloads()['events'];
 
     expect($payload)->toHaveKey('id')
-        ->and(DescriptorValidator::violationsOf('events', $payload))->toBe([]);
+        ->and(DescriptorValidator::violationsOfEmitted('events', $payload))->toBe([]);
 });
 
 /**
@@ -166,7 +166,7 @@ test('the emitted error satisfies the strict field spec, its id included', funct
     $payload = contractEmittedPayloads()['errors'];
 
     expect($payload)->toHaveKey('id')
-        ->and(DescriptorValidator::violationsOf('errors', $payload))->toBe([]);
+        ->and(DescriptorValidator::violationsOfEmitted('errors', $payload))->toBe([]);
 });
 
 /**
@@ -202,7 +202,7 @@ test('an event emitted past the endpoint limits satisfies its field spec and bot
 
     expect(mb_strlen((string) json_encode($payload), '8bit'))->toBeLessThanOrEqual($checks['max_item_bytes']['value'])
         ->and($longest)->toBeLessThanOrEqual($checks['max_property_value_chars']['value'])
-        ->and(DescriptorValidator::violationsOf('events', $payload))->toBe([]);
+        ->and(DescriptorValidator::violationsOfEmitted('events', $payload))->toBe([]);
 });
 
 /**
@@ -304,7 +304,7 @@ test('a string field at its endpoint limit is sent whole and one past it is cut 
 
     expect(contractFieldValue(contractEmittedWith($type, $field, $atLimit), $field))->toBe($atLimit)
         ->and(mb_strlen(contractFieldValue($pastLimit, $field)))->toBe($max)
-        ->and(DescriptorValidator::violationsOf($type, $pastLimit))->toBe([]);
+        ->and(DescriptorValidator::violationsOfEmitted($type, $pastLimit))->toBe([]);
 })->with([
     'errors environment' => ['errors', 'environment'],
     'errors framework' => ['errors', 'framework'],
@@ -370,7 +370,7 @@ test('the emitted error context satisfies the field spec, bounds included', func
     $payload = $buffer->payloads('errors')[0];
 
     expect($payload['exception_context'])->toBeArray()->not->toBeEmpty()
-        ->and(DescriptorValidator::violationsOf('errors', $payload))->toBe([]);
+        ->and(DescriptorValidator::violationsOfEmitted('errors', $payload))->toBe([]);
 });
 
 /**
@@ -406,5 +406,5 @@ test('the emitted error frames and previous chain satisfy the field spec', funct
     expect($payload['frames'])->not->toBeEmpty()
         ->and($payload['previous'])->toHaveCount(5)
         ->and(array_filter(array_column($payload['frames'], 'source')))->not->toBeEmpty()
-        ->and(DescriptorValidator::violationsOf('errors', $payload))->toBe([]);
+        ->and(DescriptorValidator::violationsOfEmitted('errors', $payload))->toBe([]);
 });

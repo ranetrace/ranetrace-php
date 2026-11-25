@@ -9,6 +9,9 @@ This file starts here, so releases before it are not recorded; the git history i
 ### Added
 - **PHP 8.6 is supported**, and the test suite runs there. No code changed: the package already ran on it.
 
+### Changed
+- **`AGENTS.md` says which endpoints refuse an extra key.** It said one extra key refuses any item. Only the errors endpoint allow-lists its fields. The events, logs and JavaScript errors endpoints store the item and drop a key they have no rule for, as each fixture's `strict_fields` in `contract/items` already said. Documentation only
+
 ## [1.8.1] - 2026-11-18
 
 ### Fixed
