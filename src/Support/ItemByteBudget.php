@@ -65,6 +65,14 @@ final class ItemByteBudget
      */
     private const array ERROR_FRAME_FIELDS = ['frames', 'previous'];
 
+    /**
+     * The error item's throw-site source: the lines around the line that
+     * threw, as one string that `highlight_line` points into. Cut from its
+     * end it loses that line, so it is left out of an error item's first cut
+     * and is cut only when shedding every frame was not enough.
+     */
+    private const string ERROR_THROW_SITE_FIELD = 'context';
+
     public function __construct(private readonly Diagnostics $log) {}
 
     /**
@@ -72,16 +80,18 @@ final class ItemByteBudget
      * buffered at all.
      *
      * Within budget the item is returned untouched, byte for byte. Over budget,
-     * an error item first has every top-level string over the per-field budget
-     * cut to it, and is returned when that makes it fit: free-form text such
-     * as the `trace`, which repeats what the structured frames carry, is
-     * cheaper to lose than a frame. Still over, it sheds frame sources, frames
-     * and previous exceptions through {@see ErrorItemShedder}, and is returned
-     * as soon as it fits; its `frames` and `previous` are exempt from the cut
-     * below. Then oversize strings are cut to the per-field budget (an error
-     * item's already are) and oversize sub-arrays are replaced wholesale by
-     * {@see PayloadSizer::capBytes()} (truncating a structure mid-way yields
-     * invalid JSON).
+     * an error item first has its long text cut: every top-level string over
+     * the per-field budget, the throw-site source apart (see
+     * {@see ERROR_THROW_SITE_FIELD}). That is the message, and a trace made
+     * mostly of multibyte characters. It is returned when that makes it fit:
+     * a long message is cheaper to lose the end of than a frame. Still over,
+     * it sheds frame sources, frames and previous exceptions through
+     * {@see ErrorItemShedder}, and is returned as soon as it fits; its
+     * `frames` and `previous` are exempt from the cut below. Then oversize
+     * strings are cut to the per-field budget (of an error item only the
+     * throw-site source is still whole) and oversize sub-arrays are replaced
+     * wholesale by {@see PayloadSizer::capBytes()} (truncating a structure
+     * mid-way yields invalid JSON).
      *
      * An item still over budget after both is dropped outright, and is NOT
      * replaced with a marker payload: the wire shape is an allow-list per type,
@@ -115,7 +125,12 @@ final class ItemByteBudget
         $isError = $type === 'errors';
 
         if ($isError) {
-            $payload = array_map(static fn (mixed $value): mixed => is_string($value) ? self::cutString($value) : $value, $payload);
+            foreach ($payload as $key => $value) {
+                if (is_string($value) && $key !== self::ERROR_THROW_SITE_FIELD) {
+                    $payload[$key] = self::cutString($value);
+                }
+            }
+
             $cutBytes = PayloadSizer::encodedBytes($payload);
 
             if ($encodable && $cutBytes !== null && $cutBytes <= self::MAX_ITEM_BYTES) {

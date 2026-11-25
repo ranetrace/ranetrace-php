@@ -214,7 +214,7 @@ test('a log item over budget has its oversize arrays replaced even when cutting 
 
 test('an error item over budget because of its long strings has them cut and keeps every frame and source', function (): void {
     $directory = tempDirectory();
-    $item = budgetErrorItem(60, str_repeat('→', 10_000), str_repeat('t', 20_000));
+    $item = budgetErrorItem(60, str_repeat('→', 10_000), str_repeat('t', 5_000));
 
     expect(budgetBytes($item))->toBeGreaterThan(ItemByteBudget::MAX_ITEM_BYTES)
         ->and(budgetBytes(budgetErrorItem(60)))->toBeLessThanOrEqual(ItemByteBudget::MAX_ITEM_BYTES);
@@ -223,7 +223,7 @@ test('an error item over budget because of its long strings has them cut and kee
 
     expect($capped)->not->toBeNull()
         ->and($capped['message'])->toBe(mb_strcut($item['message'], 0, ItemByteBudget::MAX_ITEM_FIELD_BYTES).StringLimit::SUFFIX)
-        ->and($capped['trace'])->toBe(str_repeat('t', ItemByteBudget::MAX_ITEM_FIELD_BYTES).StringLimit::SUFFIX)
+        ->and($capped['trace'])->toBe($item['trace'])
         ->and($capped['frames'])->toBe($item['frames'])
         ->and($capped['frames_omitted'])->toBe($item['frames_omitted'])
         ->and($capped['previous'])->toBe($item['previous'])
@@ -234,11 +234,11 @@ test('an error item over budget because of its long strings has them cut and kee
 });
 
 test('an error item still over budget once its strings are cut sheds frame sources as well', function (): void {
-    $item = budgetErrorItem(200, str_repeat('→', 10_000), str_repeat('t', 20_000));
+    $item = budgetErrorItem(200, str_repeat('→', 10_000), str_repeat('→', 5_000));
     $cut = [
         ...$item,
         'message' => mb_strcut($item['message'], 0, ItemByteBudget::MAX_ITEM_FIELD_BYTES).StringLimit::SUFFIX,
-        'trace' => str_repeat('t', ItemByteBudget::MAX_ITEM_FIELD_BYTES).StringLimit::SUFFIX,
+        'trace' => mb_strcut($item['trace'], 0, ItemByteBudget::MAX_ITEM_FIELD_BYTES).StringLimit::SUFFIX,
     ];
 
     expect(budgetBytes($cut))->toBeGreaterThan(ItemByteBudget::MAX_ITEM_BYTES);
@@ -248,6 +248,70 @@ test('an error item still over budget once its strings are cut sheds frame sourc
     expect($capped)->toBe(ErrorItemShedder::shed($cut, ItemByteBudget::MAX_ITEM_BYTES))
         ->and(array_column($capped['frames'], 'index'))->toBe(range(0, 19))
         ->and($capped)->not->toBe($cut)
+        ->and(budgetBytes($capped))->toBeLessThanOrEqual(ItemByteBudget::MAX_ITEM_BYTES);
+});
+
+/**
+ * `context` is the source around the line that threw, as one string, and
+ * `highlight_line` points into it. Eleven lines of a compiled Blade view are
+ * well over the field budget, and a cut from the end takes the failing line
+ * with it. So it is not part of the first cut: a frame's source goes before
+ * the throw site's does.
+ */
+test('an error item over budget keeps the source of its throw site whole and sheds a frame source for it', function (): void {
+    $context = implode("\n", array_map(static fn (int $line): string => mb_str_pad("line {$line} ", 1_900, 'x', encoding: 'UTF-8'), range(1, 11)));
+    $source = ['start_line' => 1, 'lines' => array_fill(0, 11, str_repeat('s', 290))];
+    $item = [
+        'message' => 'Undefined variable $order',
+        'file' => 'resources/views/orders/show.blade.php',
+        'line' => 6,
+        'type' => 'ErrorException',
+        'trace' => 'trace',
+        'context' => $context,
+        'highlight_line' => 6,
+        'frames' => array_map(static fn (int $index): array => [
+            'index' => $index,
+            'file' => "app/Services/Service{$index}.php",
+            'line' => 10 + $index,
+            'class' => "App\\Services\\Service{$index}",
+            'function' => 'handle',
+            'type' => '->',
+            'is_vendor' => false,
+            'source' => $source,
+        ], range(0, 14)),
+        'frames_omitted' => 0,
+        'previous' => null,
+    ];
+
+    expect(budgetBytes($item))->toBeGreaterThan(ItemByteBudget::MAX_ITEM_BYTES)
+        ->and(mb_strlen($context, '8bit'))->toBeGreaterThan(ItemByteBudget::MAX_ITEM_FIELD_BYTES);
+
+    $capped = itemBudget(tempDirectory())->cap('errors', $item);
+
+    expect($capped['context'])->toBe($context)
+        ->and(explode("\n", $capped['context'])[$capped['highlight_line'] - 1])->toStartWith('line 6 ')
+        ->and($capped)->toBe(ErrorItemShedder::shed($item, ItemByteBudget::MAX_ITEM_BYTES))
+        ->and(array_filter(array_column($capped['frames'], 'source')))->toHaveCount(14)
+        ->and(budgetBytes($capped))->toBeLessThanOrEqual(ItemByteBudget::MAX_ITEM_BYTES);
+});
+
+/**
+ * Shed to nothing, the frames no longer hold the item over budget, and the
+ * throw site's source is then cut like any other field: an item that fits
+ * beats one that keeps a line and is dropped.
+ */
+test('the source of the throw site is cut once the frames are shed and the item is still over budget', function (): void {
+    $item = [
+        ...budgetErrorItem(60),
+        'context' => str_repeat(str_repeat('x', 1_999)."\n", 40),
+        'highlight_line' => 6,
+    ];
+
+    $capped = itemBudget(tempDirectory())->cap('errors', $item);
+
+    expect(budgetBytes($item))->toBeGreaterThan(ItemByteBudget::MAX_ITEM_BYTES + 5_000)
+        ->and($capped['frames'])->toBe([])
+        ->and($capped['context'])->toEndWith(StringLimit::SUFFIX)
         ->and(budgetBytes($capped))->toBeLessThanOrEqual(ItemByteBudget::MAX_ITEM_BYTES);
 });
 
