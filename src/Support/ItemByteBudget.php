@@ -68,8 +68,8 @@ final class ItemByteBudget
     /**
      * The error item's throw-site source: the lines around the line that
      * threw, as one string that `highlight_line` points into. Cut from its
-     * end it loses that line, so it is left out of an error item's first cut
-     * and is cut only when shedding every frame was not enough.
+     * end it loses that line, so {@see shrunkError()} keeps it whole while
+     * shedding from the frames can pay for it.
      */
     private const string ERROR_THROW_SITE_FIELD = 'context';
 
@@ -80,18 +80,12 @@ final class ItemByteBudget
      * buffered at all.
      *
      * Within budget the item is returned untouched, byte for byte. Over budget,
-     * an error item first has its long text cut: every top-level string over
-     * the per-field budget, the throw-site source apart (see
-     * {@see ERROR_THROW_SITE_FIELD}). That is the message, and a trace made
-     * mostly of multibyte characters. It is returned when that makes it fit:
-     * a long message is cheaper to lose the end of than a frame. Still over,
-     * it sheds frame sources, frames and previous exceptions through
-     * {@see ErrorItemShedder}, and is returned as soon as it fits; its
+     * an error item is first shrunk by {@see shrunkError()}, which keeps as
+     * much of the error as fits, and is returned when that makes it fit; its
      * `frames` and `previous` are exempt from the cut below. Then oversize
-     * strings are cut to the per-field budget (of an error item only the
-     * throw-site source is still whole) and oversize sub-arrays are replaced
-     * wholesale by {@see PayloadSizer::capBytes()} (truncating a structure
-     * mid-way yields invalid JSON).
+     * strings are cut to the per-field budget and oversize sub-arrays are
+     * replaced wholesale by {@see PayloadSizer::capBytes()} (truncating a
+     * structure mid-way yields invalid JSON).
      *
      * An item still over budget after both is dropped outright, and is NOT
      * replaced with a marker payload: the wire shape is an allow-list per type,
@@ -125,27 +119,9 @@ final class ItemByteBudget
         $isError = $type === 'errors';
 
         if ($isError) {
-            foreach ($payload as $key => $value) {
-                if (is_string($value) && $key !== self::ERROR_THROW_SITE_FIELD) {
-                    $payload[$key] = self::cutString($value);
-                }
-            }
+            $payload = self::shrunkError($payload);
 
-            $cutBytes = PayloadSizer::encodedBytes($payload);
-
-            if ($encodable && $cutBytes !== null && $cutBytes <= self::MAX_ITEM_BYTES) {
-                $this->log->warning('Captured item exceeded the per-item byte budget and was shrunk', [
-                    'type' => $type,
-                    'max_bytes' => self::MAX_ITEM_BYTES,
-                ]);
-
-                return $payload;
-            }
-
-            $payload = ErrorItemShedder::shed($payload, self::MAX_ITEM_BYTES);
-            $shedBytes = PayloadSizer::encodedBytes($payload);
-
-            if ($encodable && $shedBytes !== null && $shedBytes <= self::MAX_ITEM_BYTES) {
+            if ($encodable && self::fits($payload)) {
                 $this->log->warning('Captured item exceeded the per-item byte budget and was shrunk', [
                     'type' => $type,
                     'max_bytes' => self::MAX_ITEM_BYTES,
@@ -200,6 +176,65 @@ final class ItemByteBudget
         ]);
 
         return $payload;
+    }
+
+    /**
+     * An over-budget error item after the steps that keep as much of it as
+     * fits, tried in this order and stopped at the first that fits:
+     *
+     * 1. Its long text is cut: every top-level string over the per-field
+     *    budget, the throw-site source apart. That is the message, and a
+     *    trace made mostly of multibyte characters. The end of a long message
+     *    is cheaper to lose than a frame.
+     * 2. Frame sources, frames and previous exceptions are shed through
+     *    {@see ErrorItemShedder}, with the throw-site source whole: it holds
+     *    the line that threw, so a frame's source goes before it does.
+     * 3. When that does not fit, the throw-site source is itself what is too
+     *    large, and no shedding pays for it: eleven lines of 2,000 characters
+     *    outside ASCII encode to about 130 KB. The shedding is undone, the
+     *    throw-site source is cut to the per-field budget, and only what then
+     *    still has to go is shed.
+     *
+     * What comes back from the last step may still be over budget, because of
+     * the item's array fields: the caller's generic cut handles those.
+     *
+     * @param  array<string, mixed>  $payload
+     * @return array<string, mixed>
+     */
+    private static function shrunkError(array $payload): array
+    {
+        foreach ($payload as $key => $value) {
+            if (is_string($value) && $key !== self::ERROR_THROW_SITE_FIELD) {
+                $payload[$key] = self::cutString($value);
+            }
+        }
+
+        if (self::fits($payload)) {
+            return $payload;
+        }
+
+        $shed = ErrorItemShedder::shed($payload, self::MAX_ITEM_BYTES);
+        $throwSite = $payload[self::ERROR_THROW_SITE_FIELD] ?? null;
+
+        if (self::fits($shed) || ! is_string($throwSite) || self::cutString($throwSite) === $throwSite) {
+            return $shed;
+        }
+
+        $payload[self::ERROR_THROW_SITE_FIELD] = self::cutString($throwSite);
+
+        return self::fits($payload) ? $payload : ErrorItemShedder::shed($payload, self::MAX_ITEM_BYTES);
+    }
+
+    /**
+     * Whether the payload encodes as JSON and is within {@see MAX_ITEM_BYTES}.
+     *
+     * @param  array<string, mixed>  $payload
+     */
+    private static function fits(array $payload): bool
+    {
+        $bytes = PayloadSizer::encodedBytes($payload);
+
+        return $bytes !== null && $bytes <= self::MAX_ITEM_BYTES;
     }
 
     /**

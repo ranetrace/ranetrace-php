@@ -296,22 +296,64 @@ test('an error item over budget keeps the source of its throw site whole and she
 });
 
 /**
- * Shed to nothing, the frames no longer hold the item over budget, and the
- * throw site's source is then cut like any other field: an item that fits
- * beats one that keeps a line and is dropped.
+ * The other direction. `json_encode` writes a character outside ASCII as six
+ * bytes, so eleven source lines of 2,000 Cyrillic or CJK characters are about
+ * 130 KB on their own: no frame shed can pay for that. Shedding first would
+ * give up every frame and still have to cut the source, so the source is cut
+ * and the frames are kept.
  */
-test('the source of the throw site is cut once the frames are shed and the item is still over budget', function (): void {
+test('an error item whose throw-site source is what does not fit has that source cut and keeps its frames', function (): void {
+    $context = implode("\n", array_fill(0, 11, str_repeat('ж', 2_000)));
+    $source = ['start_line' => 1, 'lines' => array_fill(0, 11, str_repeat('s', 120))];
     $item = [
-        ...budgetErrorItem(60),
-        'context' => str_repeat(str_repeat('x', 1_999)."\n", 40),
+        'message' => 'Undefined variable $order',
+        'file' => 'resources/views/orders/show.blade.php',
+        'line' => 6,
+        'type' => 'ErrorException',
+        'trace' => 'trace',
+        'context' => $context,
         'highlight_line' => 6,
+        'frames' => array_map(static fn (int $index): array => [
+            'index' => $index,
+            'file' => "app/Services/Service{$index}.php",
+            'line' => 10 + $index,
+            'class' => "App\\Services\\Service{$index}",
+            'function' => 'handle',
+            'type' => '->',
+            'is_vendor' => false,
+            'source' => $source,
+        ], range(0, 29)),
+        'frames_omitted' => 0,
+        'previous' => null,
     ];
+
+    expect(budgetBytes($context))->toBeGreaterThan(ItemByteBudget::MAX_ITEM_BYTES)
+        ->and(budgetBytes([...$item, 'context' => '']))->toBeLessThan(ItemByteBudget::MAX_ITEM_BYTES - 20_000);
 
     $capped = itemBudget(tempDirectory())->cap('errors', $item);
 
-    expect(budgetBytes($item))->toBeGreaterThan(ItemByteBudget::MAX_ITEM_BYTES + 5_000)
-        ->and($capped['frames'])->toBe([])
-        ->and($capped['context'])->toEndWith(StringLimit::SUFFIX)
+    expect($capped['frames'])->toBe($item['frames'])
+        ->and($capped['frames_omitted'])->toBe(0)
+        ->and($capped['context'])->toBe(mb_strcut($context, 0, ItemByteBudget::MAX_ITEM_FIELD_BYTES, 'UTF-8').StringLimit::SUFFIX)
+        ->and(budgetBytes($capped))->toBeLessThanOrEqual(ItemByteBudget::MAX_ITEM_BYTES);
+});
+
+/**
+ * The throw-site source too large to keep and the frames too large as well:
+ * the source is cut, and the frames then shed only as far as they have to.
+ */
+test('an error item still over budget with its throw-site source cut sheds from its frames what is left to shed', function (): void {
+    $item = [
+        ...budgetErrorItem(200),
+        'context' => str_repeat(str_repeat('x', 1_999)."\n", 40),
+        'highlight_line' => 6,
+    ];
+    $cut = [...$item, 'context' => mb_strcut($item['context'], 0, ItemByteBudget::MAX_ITEM_FIELD_BYTES, 'UTF-8').StringLimit::SUFFIX];
+
+    $capped = itemBudget(tempDirectory())->cap('errors', $item);
+
+    expect($capped)->toBe(ErrorItemShedder::shed($cut, ItemByteBudget::MAX_ITEM_BYTES))
+        ->and(array_column($capped['frames'], 'index'))->toBe(range(0, 19))
         ->and(budgetBytes($capped))->toBeLessThanOrEqual(ItemByteBudget::MAX_ITEM_BYTES);
 });
 
