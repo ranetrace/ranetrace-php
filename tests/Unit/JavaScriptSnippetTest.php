@@ -91,6 +91,16 @@ test('a configured ignored error list replaces the defaults in the script', func
 });
 
 /**
+ * In the browser an empty pattern is found in every message, which silences
+ * every error, and an entry that is not a string throws inside the script.
+ */
+test('an ignored errors entry that is not a non-empty string never reaches the script', function (): void {
+    $rendered = snippet(['ignored_errors' => ['', null, 404, ['nested'], false, 'Only this one']])->render(['endpoint' => '/e']);
+
+    expect(capturedScriptConfig($rendered)['ignoredErrors'])->toBe(['Only this one']);
+});
+
+/**
  * The shared script can send `X-CSRF-TOKEN`, because the Laravel SDK's relay sits
  * behind CSRF middleware. This SDK's relay does a same-origin check instead, so
  * the config it emits must leave `csrfToken` out and leave the header unsent.

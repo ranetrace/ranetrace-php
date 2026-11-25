@@ -309,6 +309,22 @@ test('a configured pattern list replaces the defaults', function (): void {
 });
 
 /**
+ * The relay reads the list the script is handed (`JavaScript\IgnoredErrors`),
+ * so an entry that would silence or break the script is no pattern here
+ * either. A number is not read as its digits.
+ */
+test('an ignored errors entry that is not a non-empty string ignores nothing', function (): void {
+    $buffer = new ArrayBuffer;
+
+    $relay = relay($buffer, ['ignored_errors' => ['', null, 404, ['nested'], 'only this']]);
+
+    expect($relay->handleRequest(relayServer(), relayPayload(['message' => 'Request failed with status 404']))->body['message'])
+        ->toBe('Error received')
+        ->and($relay->handleRequest(relayServer(), relayPayload(['message' => 'ONLY THIS one']))->body['message'])
+        ->toBe('Error ignored based on pattern');
+});
+
+/**
  * The browser script draws against the sample rate before it sends a report.
  * A second draw here keeps the square of the rate, about a quarter at 0.5.
  */

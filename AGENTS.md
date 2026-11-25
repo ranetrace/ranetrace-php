@@ -160,6 +160,7 @@ echo $ranetrace->javascriptSnippet(['endpoint' => '/ranetrace/js-errors', 'nonce
 - `user_agent`, `environment`, `user_id` and `session_id` are server-added and never read from the posted payload.
 - `browser_info.name` and `browser_info.version` are derived from that server-observed user agent (`Support\BrowserIdentity`), never read from the payload: one of Edge, Opera, Samsung Internet, Firefox, Chrome or Safari, and the major version (Safari keeps major.minor), or null for anything else, crawlers included.
 - `javascript_errors.sample_rate` is applied once, in the browser: the script sends that share of the errors it sees, and the relay buffers every report it is sent. The rate is part of the rendered page, so a page served from a full-page cache keeps the rate it was rendered with until that cache expires.
+- `javascript_errors.ignored_errors` takes non-empty strings: a report whose message holds one of them, in any case, is dropped by the script before it is sent and by the relay. Any other entry (an empty string, a number, `null`, an array) is passed over on both sides, so write `'404'`, not `404`.
 - Statuses: 200 (received, or ignored by pattern), 403 (disabled or origin rejected), 422 (validation), 500 (internal). Never throws.
 
 ## Common pitfalls

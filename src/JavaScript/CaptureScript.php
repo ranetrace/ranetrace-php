@@ -70,12 +70,20 @@ final class CaptureScript
     /**
      * The script body, ready to be placed inside a `<script>` tag.
      *
+     * `ignoredErrors` is reduced to the entries {@see IgnoredErrors} keeps,
+     * whoever built the config: the script calls a string method on every
+     * entry and finds an empty string in every message.
+     *
      * @param  array<string, mixed>  $config  The runtime config the script reads. `endpoint`, `enabled`, `sampleRate`, `captureConsoleErrors`, `maxBreadcrumbs` and `ignoredErrors` are what it looks for; `csrfToken` is honoured when present.
      *
      * @throws RuntimeException When the script template cannot be read, which means a broken install.
      */
     public static function withConfig(array $config): string
     {
+        if (array_key_exists('ignoredErrors', $config)) {
+            $config['ignoredErrors'] = IgnoredErrors::patterns($config['ignoredErrors']);
+        }
+
         return str_replace(self::CONFIG_TOKEN, self::encode($config), self::template());
     }
 

@@ -47,6 +47,19 @@ test('a host-specific config key is carried through untouched', function (): voi
     expect(capturedScriptConfig($script))->toBe(['enabled' => true, 'csrfToken' => 'laravel-token']);
 });
 
+/**
+ * The Laravel SDK builds its config from Laravel's repository and renders
+ * through this class too, so the list is reduced here and not by each host.
+ */
+test('the ignored errors a host passes are reduced to the non-empty strings', function (mixed $configured, array $rendered): void {
+    expect(capturedScriptConfig(CaptureScript::withConfig(['ignoredErrors' => $configured]))['ignoredErrors'])->toBe($rendered);
+})->with([
+    'a mixed list' => [['Script error.', '', null, 404, 1.5, true, ['nested'], 'Load failed'], ['Script error.', 'Load failed']],
+    'a keyed list' => [['first' => 'Script error.', 'second' => ''], ['Script error.']],
+    'not a list at all' => ['Script error.', []],
+    'null' => [null, []],
+]);
+
 test('a sample rate of 1.0 stays spelled as a float', function (): void {
     expect(CaptureScript::withConfig(['sampleRate' => 1.0]))->toContain('{"sampleRate":1.0}');
 });

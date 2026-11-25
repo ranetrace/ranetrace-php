@@ -128,6 +128,20 @@ test('an error event without a message of its own takes the message of its error
 });
 
 /**
+ * `ignoredErrors` as a misconfigured host would hand it over. In the script an
+ * empty pattern is found in every message and a number has no string methods,
+ * so either one would end every report here.
+ */
+test('a misconfigured ignored errors list neither silences nor breaks the script', function (): void {
+    $reports = reportsPostedFor(
+        [['target' => 'window', 'message' => 'Uncaught TypeError: cart.total is not a function']],
+        ['ignoredErrors' => ['', null, 404, 'Script error.']],
+    );
+
+    expect(array_column($reports, 'message'))->toBe(['Uncaught TypeError: cart.total is not a function']);
+});
+
+/**
  * The whole path at a sample rate of 0.5: the script sends the errors whose
  * draw is at most the rate, and the relay buffers every one of those. With a
  * second draw in the relay about a quarter would arrive, not half.

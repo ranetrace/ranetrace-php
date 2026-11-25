@@ -69,12 +69,6 @@ final class Snippet
      */
     private function runtimeConfig(string $endpoint): array
     {
-        $ignored = $this->config->get('javascript_errors.ignored_errors', Config::DEFAULT_IGNORED_JAVASCRIPT_ERRORS);
-
-        if (! is_array($ignored)) {
-            $ignored = Config::DEFAULT_IGNORED_JAVASCRIPT_ERRORS;
-        }
-
         $sampleRate = $this->config->get('javascript_errors.sample_rate', 1.0);
         $maxBreadcrumbs = $this->config->get('javascript_errors.max_breadcrumbs', 20);
 
@@ -84,10 +78,9 @@ final class Snippet
             'sampleRate' => is_numeric($sampleRate) ? (float) $sampleRate : 1.0,
             'captureConsoleErrors' => $this->config->get('javascript_errors.capture_console_errors') === true,
             'maxBreadcrumbs' => is_numeric($maxBreadcrumbs) ? (int) $maxBreadcrumbs : 20,
-            'ignoredErrors' => array_values(array_map(
-                static fn (mixed $pattern): string => is_scalar($pattern) ? (string) $pattern : '',
-                $ignored,
-            )),
+            'ignoredErrors' => IgnoredErrors::patterns(
+                $this->config->get('javascript_errors.ignored_errors', Config::DEFAULT_IGNORED_JAVASCRIPT_ERRORS),
+            ),
         ];
     }
 }

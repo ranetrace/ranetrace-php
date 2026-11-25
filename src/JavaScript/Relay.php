@@ -493,23 +493,11 @@ final class Relay
 
     private function isIgnored(string $message): bool
     {
-        $patterns = $this->config->get('javascript_errors.ignored_errors', Config::DEFAULT_IGNORED_JAVASCRIPT_ERRORS);
+        $patterns = IgnoredErrors::patterns(
+            $this->config->get('javascript_errors.ignored_errors', Config::DEFAULT_IGNORED_JAVASCRIPT_ERRORS),
+        );
 
-        if (! is_array($patterns)) {
-            return false;
-        }
-
-        foreach ($patterns as $pattern) {
-            if (! is_string($pattern) || $pattern === '') {
-                continue;
-            }
-
-            if (mb_stripos($message, $pattern) !== false) {
-                return true;
-            }
-        }
-
-        return false;
+        return array_any($patterns, static fn (string $pattern): bool => mb_stripos($message, $pattern) !== false);
     }
 
     /**
