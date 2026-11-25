@@ -2,9 +2,11 @@
 
 declare(strict_types=1);
 
+use Ranetrace\Php\Errors\ErrorItemShedder;
 use Ranetrace\Php\Support\InternalLogger;
 use Ranetrace\Php\Support\ItemByteBudget;
 use Ranetrace\Php\Support\PayloadSizer;
+use Ranetrace\Php\Support\StringLimit;
 
 /**
  * The budget is the last thing that touches an item before the buffer, and the
@@ -34,6 +36,52 @@ function shrinkableItem(): array
         'stack' => str_repeat('s', 40_000),
         'channel' => 'app',
     ];
+}
+
+/**
+ * An error item with twenty frames and one previous exception of twenty frames
+ * of its own, every frame and the throw site carrying a source of eleven
+ * `$sourceLineLength`-character lines.
+ *
+ * @return array<string, mixed>
+ */
+function budgetErrorItem(int $sourceLineLength, string $message = 'boom', string $trace = 'trace'): array
+{
+    $source = ['start_line' => 1, 'lines' => array_fill(0, 11, str_repeat('s', $sourceLineLength))];
+    $frames = static fn (): array => array_map(static fn (int $index): array => [
+        'index' => $index,
+        'file' => "app/Services/Service{$index}.php",
+        'line' => 10 + $index,
+        'class' => "App\\Services\\Service{$index}",
+        'function' => 'handle',
+        'type' => '->',
+        'is_vendor' => false,
+        'source' => $source,
+    ], range(0, 19));
+
+    return [
+        'message' => $message,
+        'file' => 'app/Services/Service0.php',
+        'line' => 10,
+        'type' => 'RuntimeException',
+        'trace' => $trace,
+        'frames' => $frames(),
+        'frames_omitted' => 0,
+        'previous' => [[
+            'type' => 'LogicException',
+            'message' => 'inner',
+            'file' => 'app/Services/Service1.php',
+            'line' => 11,
+            'source' => $source,
+            'frames' => $frames(),
+            'frames_omitted' => 0,
+        ]],
+    ];
+}
+
+function budgetBytes(mixed $value): int
+{
+    return mb_strlen((string) json_encode($value), '8bit');
 }
 
 test('an item within the budget is returned byte for byte', function (): void {
@@ -148,4 +196,66 @@ test('an item still unencodable after the shrink pass is dropped, never measured
         ->toContain('Captured item could not be encoded as JSON and was dropped')
         ->toContain('"type":"javascript_errors"')
         ->not->toContain('byte budget');
+});
+
+test('a log item over budget has its oversize arrays replaced even when cutting its strings alone would bring it under', function (): void {
+    $item = itemBudget(tempDirectory())->cap('logs', [
+        'message' => str_repeat('m', 60_000),
+        'context' => ['blob' => str_repeat('c', 20_000)],
+        'channel' => 'app',
+    ]);
+
+    expect($item)->toBe([
+        'message' => str_repeat('m', ItemByteBudget::MAX_ITEM_FIELD_BYTES).StringLimit::SUFFIX,
+        'context' => ['_truncated' => 'Field exceeded the per-item budget and was removed'],
+        'channel' => 'app',
+    ]);
+});
+
+test('an error item over budget because of its long strings has them cut and keeps every frame and source', function (): void {
+    $directory = tempDirectory();
+    $item = budgetErrorItem(60, str_repeat('→', 10_000), str_repeat('t', 20_000));
+
+    expect(budgetBytes($item))->toBeGreaterThan(ItemByteBudget::MAX_ITEM_BYTES)
+        ->and(budgetBytes(budgetErrorItem(60)))->toBeLessThanOrEqual(ItemByteBudget::MAX_ITEM_BYTES);
+
+    $capped = itemBudget($directory)->cap('errors', $item);
+
+    expect($capped)->not->toBeNull()
+        ->and($capped['message'])->toBe(mb_strcut($item['message'], 0, ItemByteBudget::MAX_ITEM_FIELD_BYTES).StringLimit::SUFFIX)
+        ->and($capped['trace'])->toBe(str_repeat('t', ItemByteBudget::MAX_ITEM_FIELD_BYTES).StringLimit::SUFFIX)
+        ->and($capped['frames'])->toBe($item['frames'])
+        ->and($capped['frames_omitted'])->toBe($item['frames_omitted'])
+        ->and($capped['previous'])->toBe($item['previous'])
+        ->and(budgetBytes($capped))->toBeLessThanOrEqual(ItemByteBudget::MAX_ITEM_BYTES)
+        ->and(internalLogContents($directory))
+        ->toContain('Captured item exceeded the per-item byte budget and was shrunk')
+        ->toContain('"type":"errors"');
+});
+
+test('an error item still over budget once its strings are cut sheds frame sources as well', function (): void {
+    $item = budgetErrorItem(200, str_repeat('→', 10_000), str_repeat('t', 20_000));
+    $cut = [
+        ...$item,
+        'message' => mb_strcut($item['message'], 0, ItemByteBudget::MAX_ITEM_FIELD_BYTES).StringLimit::SUFFIX,
+        'trace' => str_repeat('t', ItemByteBudget::MAX_ITEM_FIELD_BYTES).StringLimit::SUFFIX,
+    ];
+
+    expect(budgetBytes($cut))->toBeGreaterThan(ItemByteBudget::MAX_ITEM_BYTES);
+
+    $capped = itemBudget(tempDirectory())->cap('errors', $item);
+
+    expect($capped)->toBe(ErrorItemShedder::shed($cut, ItemByteBudget::MAX_ITEM_BYTES))
+        ->and(array_column($capped['frames'], 'index'))->toBe(range(0, 19))
+        ->and($capped)->not->toBe($cut)
+        ->and(budgetBytes($capped))->toBeLessThanOrEqual(ItemByteBudget::MAX_ITEM_BYTES);
+});
+
+test('an error item over budget only because of its frames is shrunk by the shedder alone', function (): void {
+    $item = budgetErrorItem(200);
+
+    $capped = itemBudget(tempDirectory())->cap('errors', $item);
+
+    expect($capped)->toBe(ErrorItemShedder::shed($item, ItemByteBudget::MAX_ITEM_BYTES))
+        ->and($capped)->not->toBe($item);
 });

@@ -72,12 +72,16 @@ final class ItemByteBudget
      * buffered at all.
      *
      * Within budget the item is returned untouched, byte for byte. Over budget,
-     * an error item first sheds frame sources, frames and previous exceptions
-     * through {@see ErrorItemShedder}, and is returned as soon as it fits;
-     * its `frames` and `previous` are then exempt from the cut below. Then
-     * oversize strings are cut to the per-field budget and oversize sub-arrays
-     * are replaced wholesale by {@see PayloadSizer::capBytes()} (truncating a
-     * structure mid-way yields invalid JSON).
+     * an error item first has every top-level string over the per-field budget
+     * cut to it, and is returned when that makes it fit: free-form text such
+     * as the `trace`, which repeats what the structured frames carry, is
+     * cheaper to lose than a frame. Still over, it sheds frame sources, frames
+     * and previous exceptions through {@see ErrorItemShedder}, and is returned
+     * as soon as it fits; its `frames` and `previous` are exempt from the cut
+     * below. Then oversize strings are cut to the per-field budget (an error
+     * item's already are) and oversize sub-arrays are replaced wholesale by
+     * {@see PayloadSizer::capBytes()} (truncating a structure mid-way yields
+     * invalid JSON).
      *
      * An item still over budget after both is dropped outright, and is NOT
      * replaced with a marker payload: the wire shape is an allow-list per type,
@@ -89,8 +93,9 @@ final class ItemByteBudget
      * `contract/envelope.json` records both rules.
      *
      * An item JSON cannot encode is over every budget, never zero bytes, so it
-     * takes the same path: an unencodable array field gets the `_truncated`
-     * marker from {@see PayloadSizer::capBytes()}, and an item that still
+     * takes the same path, past both early returns of an error item: an
+     * unencodable array field gets the `_truncated` marker from
+     * {@see PayloadSizer::capBytes()}, and an item that still
      * cannot be encoded after that is dropped. Kept, it would fail the encode
      * of the buffer it is written to or of the batch it is sent in.
      *
@@ -110,6 +115,18 @@ final class ItemByteBudget
         $isError = $type === 'errors';
 
         if ($isError) {
+            $payload = array_map(static fn (mixed $value): mixed => is_string($value) ? self::cutString($value) : $value, $payload);
+            $cutBytes = PayloadSizer::encodedBytes($payload);
+
+            if ($encodable && $cutBytes !== null && $cutBytes <= self::MAX_ITEM_BYTES) {
+                $this->log->warning('Captured item exceeded the per-item byte budget and was shrunk', [
+                    'type' => $type,
+                    'max_bytes' => self::MAX_ITEM_BYTES,
+                ]);
+
+                return $payload;
+            }
+
             $payload = ErrorItemShedder::shed($payload, self::MAX_ITEM_BYTES);
             $shedBytes = PayloadSizer::encodedBytes($payload);
 
@@ -128,8 +145,8 @@ final class ItemByteBudget
                 continue;
             }
 
-            if (is_string($value) && mb_strlen($value, '8bit') > self::MAX_ITEM_FIELD_BYTES) {
-                $payload[$key] = mb_strcut($value, 0, self::MAX_ITEM_FIELD_BYTES).StringLimit::SUFFIX;
+            if (is_string($value)) {
+                $payload[$key] = self::cutString($value);
 
                 continue;
             }
@@ -168,5 +185,18 @@ final class ItemByteBudget
         ]);
 
         return $payload;
+    }
+
+    /**
+     * The string cut to {@see MAX_ITEM_FIELD_BYTES} bytes and suffixed when it
+     * is longer, otherwise unchanged.
+     */
+    private static function cutString(string $value): string
+    {
+        if (mb_strlen($value, '8bit') <= self::MAX_ITEM_FIELD_BYTES) {
+            return $value;
+        }
+
+        return mb_strcut($value, 0, self::MAX_ITEM_FIELD_BYTES).StringLimit::SUFFIX;
     }
 }

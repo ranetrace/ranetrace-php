@@ -6,13 +6,16 @@ namespace Ranetrace\Php\Errors;
 
 /**
  * Brings an over-budget error item under the byte budget by shedding what its
- * structured frames carry, before the generic per-field cut runs.
+ * structured frames carry, after its oversize strings are cut and before the
+ * generic per-field cut runs.
  *
- * The generic cut ({@see \Ranetrace\Php\Support\ItemByteBudget::cap()})
- * replaces every array field over 8 KB with a `_truncated` marker. Inside
- * `frames` or `previous` the backend refuses that marker, which would cost the
- * whole report, so an error item sheds here first, in this order, stopping as
- * soon as the item fits:
+ * {@see \Ranetrace\Php\Support\ItemByteBudget::cap()} first cuts every
+ * top-level string of an error item to 8 KB, and calls this only when the
+ * item is still over budget. The generic cut that follows replaces every
+ * array field over 8 KB with a `_truncated` marker. Inside `frames` or
+ * `previous` the backend refuses that marker, which would cost the whole
+ * report, so an error item sheds here before that cut, in this order,
+ * stopping as soon as the item fits:
  *
  * 1. `source` objects. The previous exceptions' frames go first, the farthest
  *    exception first, each list from its outermost frame inward; then the

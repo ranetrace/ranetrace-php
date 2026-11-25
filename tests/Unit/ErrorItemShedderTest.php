@@ -177,7 +177,10 @@ test('an error item over budget for other reasons never gets the truncation mark
     ])));
 
     $frames = array_map(static fn (int $index): array => shedFrame($index, 50, true), range(0, 49));
-    $item = shedItem($frames, [shedPrevious($frames, true)], str_repeat('m', 100_000));
+    $item = [
+        ...shedItem($frames, [shedPrevious($frames, true)], str_repeat('m', 100_000)),
+        'context' => ['blob' => str_repeat('c', 100_000)],
+    ];
 
     $capped = $budget->cap('errors', $item);
 
@@ -186,7 +189,8 @@ test('an error item over budget for other reasons never gets the truncation mark
         ->and($capped['frames_omitted'])->toBe(50)
         ->and($capped['previous'])->toBeNull()
         ->and($capped['message'])->toEndWith('... (truncated)')
-        ->and((string) json_encode($capped))->not->toContain('_truncated')
+        ->and($capped['context'])->toHaveKey('_truncated')
+        ->and((string) json_encode([$capped['frames'], $capped['previous']]))->not->toContain('_truncated')
         ->and(shedBytes($capped))->toBeLessThanOrEqual(ItemByteBudget::MAX_ITEM_BYTES);
 });
 

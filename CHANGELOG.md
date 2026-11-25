@@ -10,6 +10,7 @@ This file starts here, so releases before it are not recorded; the git history i
 - **PHP 8.6 is supported**, and the test suite runs there. No code changed: the package already ran on it.
 
 ### Changed
+- **An error over the 70 KB item budget keeps its frames when cutting its long text is enough.** Such an error dropped frame source lines, then frames, then previous exceptions, and only after that were its strings cut to 8 KB. An error that was over budget because of a very long message or text trace therefore arrived with frames missing, although cutting the text would have made it fit. Every string field above 8 KB is now cut first, and the frames are shed only when the error is still over budget after that. An error that is over budget because of its frames alone is shrunk exactly as before, and so is every other item type. Nothing to do on upgrade
 - **`AGENTS.md` says which endpoints refuse an extra key.** It said one extra key refuses any item. Only the errors endpoint allow-lists its fields. The events, logs and JavaScript errors endpoints store the item and drop a key they have no rule for, as each fixture's `strict_fields` in `contract/items` already said. Documentation only
 
 ## [1.8.1] - 2026-11-18
