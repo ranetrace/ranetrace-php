@@ -56,8 +56,9 @@ test('the ignored errors a host passes are reduced to the non-empty strings', fu
 })->with([
     'a mixed list' => [['Script error.', '', null, 404, 1.5, true, ['nested'], 'Load failed'], ['Script error.', 'Load failed']],
     'a keyed list' => [['first' => 'Script error.', 'second' => ''], ['Script error.']],
-    'not a list at all' => ['Script error.', []],
-    'null' => [null, []],
+    'an empty list' => [[], []],
+    'not a list at all' => ['Script error.', Ranetrace\Php\Config::DEFAULT_IGNORED_JAVASCRIPT_ERRORS],
+    'null' => [null, Ranetrace\Php\Config::DEFAULT_IGNORED_JAVASCRIPT_ERRORS],
 ]);
 
 test('a sample rate of 1.0 stays spelled as a float', function (): void {

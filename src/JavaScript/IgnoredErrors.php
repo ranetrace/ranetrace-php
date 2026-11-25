@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 namespace Ranetrace\Php\JavaScript;
 
+use Ranetrace\Php\Config;
+
 /**
  * The `javascript_errors.ignored_errors` list as both of its readers apply it.
  *
@@ -21,12 +23,16 @@ final class IgnoredErrors
      * strings, in their configured order. Every other entry is passed over,
      * a number included: `404` is not read as `'404'`.
      *
+     * A value that is not a list at all, such as `false` or a number, is a
+     * mistake and not a wish to ignore nothing, which an empty list says. It
+     * is read as not configured, so the built-in patterns apply.
+     *
      * @return list<string>
      */
     public static function patterns(mixed $configured): array
     {
         if (! is_array($configured)) {
-            return [];
+            return Config::DEFAULT_IGNORED_JAVASCRIPT_ERRORS;
         }
 
         return array_values(array_filter(
