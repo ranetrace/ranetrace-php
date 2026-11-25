@@ -5,6 +5,8 @@ declare(strict_types=1);
 use Monolog\Logger;
 use Ranetrace\Php\Contract\WireContract;
 use Ranetrace\Php\Ranetrace;
+use Ranetrace\Php\Support\InternalLogger;
+use Ranetrace\Php\Support\SecretScrubber;
 use Ranetrace\Php\Tests\Contract\DescriptorValidator;
 use Ranetrace\Php\Tests\Doubles\FakeHttpClient;
 
@@ -58,6 +60,60 @@ test('an error whose scrub fails is sent with its free-form strings redacted and
         ->and($item['frames'])->not->toBeEmpty()
         ->and(json_encode($item))->not->toContain('hunter2')
         ->and(DescriptorValidator::violations(WireContract::item('errors')['fields'], $item, true))->toBe([]);
+});
+
+/**
+ * One error has a message, a trace and a source window per frame, and each is
+ * a string the scrubber fails on for the same reason. A line per string filled
+ * the daily log file with one cause.
+ */
+test('an error whose scrub fails writes each cause to the internal log once, not once per string', function (): void {
+    $directory = tempDirectory();
+    $sdk = scrubFailureSdk(FakeHttpClient::respondingWith(200), [
+        'buffer_path' => $directory,
+        'internal_logging' => ['enabled' => true],
+    ]);
+
+    underThrowingErrorHandler(fn () => $sdk->report(new RuntimeException('Connection refused for password=hunter2')));
+
+    $log = internalLogContents($directory);
+
+    expect(mb_substr_count($log, 'Secret scrubbing of a free-form string failed'))->toBe(1)
+        ->and(mb_substr_count($log, 'Secret scrubbing of a source window failed'))->toBe(1)
+        ->and($log)->toContain('regular expression is too large');
+});
+
+/**
+ * PCRE gives up in two ways here, each with its own message. JIT is off and
+ * the extra key makes the pattern one no other test compiled, because a
+ * pattern PHP already holds JIT-compiled ignores the depth limit.
+ */
+test('a scrubber that fails for a second reason says so again', function (): void {
+    $directory = tempDirectory();
+    $config = testConfig(['buffer_path' => $directory, 'scrubbing' => ['extra_keys' => ['only_'.bin2hex(random_bytes(6))]]]);
+    $scrubber = new SecretScrubber($config, new InternalLogger($config));
+    $value = str_repeat('token', 400);
+
+    try {
+        ini_set('pcre.jit', '0');
+        ini_set('pcre.recursion_limit', '1');
+        $first = [$scrubber->scrubString($value), $scrubber->scrubString($value.'s')];
+
+        ini_restore('pcre.recursion_limit');
+        ini_set('pcre.backtrack_limit', '10');
+        $second = $scrubber->scrubString($value);
+    } finally {
+        ini_restore('pcre.backtrack_limit');
+        ini_restore('pcre.recursion_limit');
+        ini_restore('pcre.jit');
+    }
+
+    $log = internalLogContents($directory);
+
+    expect([...$first, $second])->toBe(['[REDACTED]', '[REDACTED]', '[REDACTED]'])
+        ->and(mb_substr_count($log, 'Secret scrubbing of a free-form string failed'))->toBe(2)
+        ->and($log)->toContain('Recursion limit exhausted')
+        ->toContain('Backtrack limit exhausted');
 });
 
 test('a source line the scrubber could not read never leaves with an error', function (): void {

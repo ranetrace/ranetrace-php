@@ -117,6 +117,14 @@ final class SecretScrubber implements Scrubber
      */
     private ?SecretTextRedactor $textRedactor = null;
 
+    /**
+     * The failures {@see reportFailure()} has written to the internal log,
+     * as keys.
+     *
+     * @var array<string, true>
+     */
+    private array $reportedFailures = [];
+
     public function __construct(
         private readonly Config $config,
         private readonly Diagnostics $log,
@@ -402,8 +410,7 @@ final class SecretScrubber implements Scrubber
         try {
             return $this->textRedactor()->redactString($value);
         } catch (Throwable $failure) {
-            $this->log->warning('Secret scrubbing of a free-form string failed, so the whole string was redacted.', [
-                'error' => $failure->getMessage(),
+            $this->reportFailure('Secret scrubbing of a free-form string failed, so the whole string was redacted.', $failure, [
                 'length' => mb_strlen($value),
             ]);
 
@@ -429,8 +436,7 @@ final class SecretScrubber implements Scrubber
         try {
             return $this->textRedactor()->redactSource($lines);
         } catch (Throwable $failure) {
-            $this->log->warning('Secret scrubbing of a source window failed, so every line of it was redacted.', [
-                'error' => $failure->getMessage(),
+            $this->reportFailure('Secret scrubbing of a source window failed, so every line of it was redacted.', $failure, [
                 'lines' => count($lines),
             ]);
 
@@ -569,6 +575,35 @@ final class SecretScrubber implements Scrubber
     }
 
     /**
+     * Write a failed scrub to the internal log, once per message and cause
+     * for this scrubber.
+     *
+     * A cause such as a pattern PCRE cannot compile fails every string alike:
+     * the message, the trace and each source window of one error, some sixty
+     * strings with a deep stack. A line for each fills the daily log file
+     * with one fact, so the first failure is written, with the size of the
+     * string it happened on, and the same failure after it is not.
+     *
+     * @param  array<string, mixed>  $context
+     */
+    private function reportFailure(string $message, Throwable $failure, array $context): void
+    {
+        $key = $message."\0".$failure->getMessage();
+
+        if (isset($this->reportedFailures[$key])) {
+            return;
+        }
+
+        $this->reportedFailures[$key] = true;
+
+        $this->log->warning($message, [
+            'error' => $failure->getMessage(),
+            ...$context,
+            'repeats' => 'Not logged again by this scrubber for the same cause.',
+        ]);
+    }
+
+    /**
      * {@see SecretTextRedactor::redactSecretValues()} for one string value of
      * {@see scrubDeep()}, failing closed for that value alone.
      */
@@ -581,8 +616,7 @@ final class SecretScrubber implements Scrubber
         try {
             return $this->textRedactor()->redactSecretValues($value);
         } catch (Throwable $failure) {
-            $this->log->warning('Secret scrubbing of a value failed, so the whole value was redacted.', [
-                'error' => $failure->getMessage(),
+            $this->reportFailure('Secret scrubbing of a value failed, so the whole value was redacted.', $failure, [
                 'length' => mb_strlen($value),
             ]);
 
