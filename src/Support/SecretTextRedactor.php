@@ -573,6 +573,12 @@ final class SecretTextRedactor
      * costs a bounded scan per `extends` rather than one to the end of the
      * text.
      *
+     * The comment body is a run from zero up, which PCRE2 10.45 to 10.47 can
+     * miss a match behind under JIT when it is a character class (see
+     * {@see redactPrivateKeyBodies()}). This one is not: PCRE2 compiles a
+     * negated single character as a character and not as a class, and the
+     * fault is in how it reads a class.
+     *
      * @param  list<string>  $lines
      *
      * @throws UnexpectedValueException when PCRE gives up
@@ -762,6 +768,19 @@ final class SecretTextRedactor
     /**
      * The sub-patterns for a sensitive key and for the name of a sensitive
      * call up to its `(`, as {@see anchorPattern()} describes them.
+     *
+     * The key's prefix is a character class repeated from zero up, behind
+     * which PCRE2 10.45 to 10.47 can miss a match under JIT (see
+     * {@see redactPrivateKeyBodies()}). Those versions go wrong when they
+     * collect the characters a match can start with: a class with a zero
+     * minimum leaves a count behind that spoils a literal they read next at
+     * an earlier position than the class. A key is safe from that only while
+     * nothing but optional items stand before it in a pattern, as the quote
+     * does: the class can then be the first character of a match, no start
+     * characters are collected at all, and the count is never used. A literal
+     * or an alternative of literals put before the key takes that away. The
+     * call name's prefix is a `\w` run, which PCRE2 does not compile as a
+     * class.
      *
      * @return array{0: string, 1: string}
      */

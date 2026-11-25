@@ -1301,22 +1301,42 @@ test('a private key marker carries a label of at most 40 characters behind the s
     'no space after BEGIN' => ['-----BEGINRSA PRIVATE KEY-----', 'short1A'],
 ]);
 
-test('no pattern repeats a character class from zero up to a bound', function (): void {
+test('no pattern repeats a character class from zero up to a bound, apart from the two that say why they may', function (): void {
     // Under JIT, PCRE2 10.45 to 10.47 can miss a match of a pattern that has
     // `[...]{0,n}` behind its start. Nothing fails to compile, so on any
     // other PCRE2 only this test tells. Write the run from 1 up, as the
-    // private key marker does.
+    // private key marker does. A bound joined on from a constant or a
+    // variable counts, and so does one written without its zero.
     $files = new RecursiveIteratorIterator(new RecursiveDirectoryIterator(dirname(__DIR__, 2).'/src', FilesystemIterator::SKIP_DOTS));
     $found = [];
 
     foreach ($files as $file) {
-        if (preg_match('/\][+?]?\{0,\d*\}/', (string) file_get_contents($file->getPathname())) === 1) {
-            $found[] = $file->getFilename();
+        preg_match_all('/\[(?:[^\]\[\\\\\n]|\\\\.)*\][+?]?\{0?,(?:\d*\}|[\'"]\s*\.)/', (string) file_get_contents($file->getPathname()), $matches);
+
+        foreach ($matches[0] as $match) {
+            $found[] = $file->getFilename().': '.$match;
         }
     }
 
-    expect($found)->toBe([]);
+    // Each of these is exempt for the reason its docblock gives:
+    // declaresCredentialSubclass() and keyAndCallPatterns().
+    expect($found)->toBe([
+        'SecretTextRedactor.php: [^\n]{0,\'.',
+        'SecretTextRedactor.php: [\w.\-]{0,\'.',
+    ]);
 });
+
+test('the guard against a class repeated from zero up reads a bound however it is written', function (string $source, int $expected): void {
+    expect(preg_match_all('/\[(?:[^\]\[\\\\\n]|\\\\.)*\][+?]?\{0?,(?:\d*\}|[\'"]\s*\.)/', $source))->toBe($expected);
+})->with([
+    'a literal bound' => ['/-----END [A-Z0-9 ]{0,40}KEY/', 1],
+    'no upper bound' => ['/x[a-z]{0,}y/', 1],
+    'the zero left out' => ['/x[a-z]{,5}y/', 1],
+    'a bound joined on from a constant' => ["'[\\w.\\-]{0,'.self::MAX_KEY_PREFIX.'}'", 1],
+    'a bound joined on in a double-quoted string' => ['"[a-z]{0,".$limit."}"', 1],
+    'a run from one up' => ['/x[a-z]{1,41}y/', 0],
+    'a class without a bound' => ['/x[a-z]*+y/', 0],
+]);
 
 test('scrubSource keeps a certificate marker and a long path readable', function (): void {
     // A certificate is public, though a base64 line of its body can still be
