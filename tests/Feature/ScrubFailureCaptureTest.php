@@ -115,6 +115,36 @@ test('a scrubber that fails for a second reason says so again', function (): voi
         ->toContain('Backtrack limit exhausted');
 });
 
+/**
+ * The internal log is a file per day, and a queue worker or an application
+ * server keeps one scrubber for as long as it runs. A cause written once for
+ * the life of the process would be missing from every file after the first,
+ * the ones somebody opens when today's items read `[REDACTED]`.
+ */
+test('a scrubber that keeps failing names the cause again on a later day', function (): void {
+    $directory = tempDirectory();
+    $config = testConfig(['buffer_path' => $directory]);
+    $scrubber = new SecretScrubber($config, new InternalLogger($config));
+    $value = str_repeat('token', 400);
+    $reported = new ReflectionProperty($scrubber, 'reportedFailures');
+
+    try {
+        ini_set('pcre.backtrack_limit', '10');
+        $scrubber->scrubString($value);
+
+        // What the scrubber holds once the day has turned: the same causes,
+        // last written on an earlier day.
+        $reported->setValue($scrubber, array_map(static fn (): string => '2026-01-01', $reported->getValue($scrubber)));
+
+        $scrubber->scrubString($value);
+        $scrubber->scrubString($value);
+    } finally {
+        ini_restore('pcre.backtrack_limit');
+    }
+
+    expect(mb_substr_count(internalLogContents($directory), 'Secret scrubbing of a free-form string failed'))->toBe(2);
+});
+
 test('a source line the scrubber could not read never leaves with an error', function (): void {
     $http = FakeHttpClient::respondingWith(200);
     $sdk = scrubFailureSdk($http);

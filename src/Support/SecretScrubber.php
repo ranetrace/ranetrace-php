@@ -119,9 +119,9 @@ final class SecretScrubber implements Scrubber
 
     /**
      * The failures {@see reportFailure()} has written to the internal log,
-     * as keys.
+     * each with the day it was last written on.
      *
-     * @var array<string, true>
+     * @var array<string, string>
      */
     private array $reportedFailures = [];
 
@@ -575,8 +575,8 @@ final class SecretScrubber implements Scrubber
     }
 
     /**
-     * Write a failed scrub to the internal log, once per message and cause
-     * for this scrubber.
+     * Write a failed scrub to the internal log, once a day per message and
+     * cause for this scrubber.
      *
      * A cause such as a pattern PCRE cannot compile fails every string alike:
      * the message, the trace and each source window of one error, some sixty
@@ -584,22 +584,27 @@ final class SecretScrubber implements Scrubber
      * with one fact, so the first failure is written, with the size of the
      * string it happened on, and the same failure after it is not.
      *
+     * Once a day and not once for good, because the log is a file per day and
+     * a long-running process keeps one scrubber: every day's file of a
+     * process that keeps failing has to name the cause.
+     *
      * @param  array<string, mixed>  $context
      */
     private function reportFailure(string $message, Throwable $failure, array $context): void
     {
         $key = $message."\0".$failure->getMessage();
+        $today = date('Y-m-d');
 
-        if (isset($this->reportedFailures[$key])) {
+        if (($this->reportedFailures[$key] ?? null) === $today) {
             return;
         }
 
-        $this->reportedFailures[$key] = true;
+        $this->reportedFailures[$key] = $today;
 
         $this->log->warning($message, [
             'error' => $failure->getMessage(),
             ...$context,
-            'repeats' => 'Not logged again by this scrubber for the same cause.',
+            'repeats' => 'Not logged again today by this scrubber for the same cause.',
         ]);
     }
 
