@@ -2,7 +2,7 @@
  * A stand-in browser page for the capture script, run by
  * tests/Unit/JavaScriptCaptureScriptBehaviourTest.php.
  *
- *     node browser.js <rendered script> <events as JSON>
+ *     node browser.js <rendered script> <events as JSON> [<draws as JSON>]
  *
  * It runs the rendered script in a page that has just enough of a browser for it
  * to start, fires the given `error` events at the listeners the script put on
@@ -12,13 +12,18 @@
  * resource that failed to load, which a browser fires on the element itself and
  * a capture-phase listener on `window` receives too). An `error` of
  * `{name, message}` becomes an error object.
+ *
+ * Draws, when given, are what `Math.random()` returns in the page: each in
+ * turn, then from the first again. That makes the script's sampling a fixed
+ * outcome a test can state.
  */
 'use strict';
 
 const fs = require('node:fs');
 const vm = require('node:vm');
 
-const [scriptPath, eventsJson] = process.argv.slice(2);
+const [scriptPath, eventsJson, drawsJson] = process.argv.slice(2);
+const draws = JSON.parse(drawsJson || '[]');
 
 const listeners = [];
 const reports = [];
@@ -40,6 +45,12 @@ const page = {
         return Promise.resolve({ status: 200 });
     },
 };
+
+if (draws.length > 0) {
+    let drawn = 0;
+
+    page.Math = Object.assign(Object.create(Math), { random: () => draws[drawn++ % draws.length] });
+}
 
 // In a browser the global object is the window, so `window.fetch` and a bare
 // `fetch` are one thing. The script relies on that when it wraps fetch.

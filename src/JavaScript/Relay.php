@@ -77,8 +77,13 @@ final class Relay
      * The order of the steps is part of the contract: gates, then the
      * same-origin check, then the Referer fallback for a blank `url` (BEFORE
      * validation, so the validator stays the single source of truth that `url`
-     * is present), then validation, then the ignore and sample filters, then
-     * the buffered item.
+     * is present), then validation, then the ignore filter, then the buffered
+     * item.
+     *
+     * `javascript_errors.sample_rate` is not applied here. The browser script
+     * draws against it before it sends a report, so what arrives is the share
+     * the rate asked for already, and a second draw here would keep the
+     * square of the rate.
      *
      * @param  array<string, mixed>  $server  Superglobal-shaped request context. `RANETRACE_SESSION_ID` is read as the caller's per-visit id and is hashed, never stored raw.
      * @param  array<string, mixed>  $payload  The decoded JSON body, entirely untrusted.
@@ -180,13 +185,6 @@ final class Relay
             return new RelayResponse(200, [
                 'success' => true,
                 'message' => 'Error ignored based on pattern',
-            ]);
-        }
-
-        if ($this->isSampledOut()) {
-            return new RelayResponse(200, [
-                'success' => true,
-                'message' => 'Error sampled out',
             ]);
         }
 
@@ -512,18 +510,6 @@ final class Relay
         }
 
         return false;
-    }
-
-    /**
-     * Server-side sampling, on top of the script's own client-side gate: a
-     * stale cached script cannot outvote a lowered sample rate.
-     */
-    private function isSampledOut(): bool
-    {
-        $rate = $this->config->get('javascript_errors.sample_rate', 1.0);
-        $rate = is_numeric($rate) ? (float) $rate : 1.0;
-
-        return $rate < 1.0 && mt_rand() / mt_getrandmax() > $rate;
     }
 
     /**

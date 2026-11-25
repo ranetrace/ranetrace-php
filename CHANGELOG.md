@@ -13,6 +13,9 @@ This file starts here, so releases before it are not recorded; the git history i
 - **An error over the 70 KB item budget keeps its frames when cutting its long text is enough.** Such an error dropped frame source lines, then frames, then previous exceptions, and only after that were its strings cut to 8 KB. An error that was over budget because of a very long message or text trace therefore arrived with frames missing, although cutting the text would have made it fit. Every string field above 8 KB is now cut first, and the frames are shed only when the error is still over budget after that. An error that is over budget because of its frames alone is shrunk exactly as before, and so is every other item type. Nothing to do on upgrade
 - **`AGENTS.md` says which endpoints refuse an extra key.** It said one extra key refuses any item. Only the errors endpoint allow-lists its fields. The events, logs and JavaScript errors endpoints store the item and drop a key they have no rule for, as each fixture's `strict_fields` in `contract/items` already said. Documentation only
 
+### Fixed
+- **`javascript_errors.sample_rate` keeps the share it names.** The rate was applied twice, by the script in the browser and again by the relay, and a report had to pass both: at `0.5` about a quarter of the errors arrived, at `0.1` about one in a hundred. The relay no longer draws. The script still does, which spares a busy site the requests to its own relay, and the relay buffers every report it is sent and no longer answers `Error sampled out`. The rate is part of the rendered page, so a page served from a full-page cache keeps the rate it was rendered with until that cache expires. On upgrade, an application that lowered the rate will receive more JavaScript errors than before, the share the rate names: set it to the share you want
+
 ## [1.8.1] - 2026-11-18
 
 ### Fixed

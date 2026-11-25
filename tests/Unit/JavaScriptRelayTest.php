@@ -308,15 +308,21 @@ test('a configured pattern list replaces the defaults', function (): void {
         ->toBe('Error ignored based on pattern');
 });
 
-test('a sampled out report is acknowledged and dropped', function (): void {
+/**
+ * The browser script draws against the sample rate before it sends a report.
+ * A second draw here keeps the square of the rate, about a quarter at 0.5.
+ */
+test('the relay buffers every report it is sent, whatever the sample rate', function (float $rate): void {
     $buffer = new ArrayBuffer;
+    $relay = relay($buffer, ['sample_rate' => $rate]);
 
-    $response = relay($buffer, ['sample_rate' => 0.0])->handleRequest(relayServer(), relayPayload());
+    foreach (range(1, 40) as $number) {
+        expect($relay->handleRequest(relayServer(), relayPayload(['message' => "Error number {$number}"]))->body)
+            ->toBe(['success' => true, 'message' => 'Error received']);
+    }
 
-    expect($response->status)->toBe(200)
-        ->and($response->body)->toBe(['success' => true, 'message' => 'Error sampled out'])
-        ->and($buffer->count('javascript_errors'))->toBe(0);
-});
+    expect($buffer->count('javascript_errors'))->toBe(40);
+})->with([0.5, 0.0]);
 
 test('it buffers exactly the sixteen wire keys, in order', function (): void {
     $buffer = new ArrayBuffer;

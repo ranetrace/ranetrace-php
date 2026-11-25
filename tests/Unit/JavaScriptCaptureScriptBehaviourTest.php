@@ -24,26 +24,29 @@ use Ranetrace\Php\JavaScript\CaptureScript;
  * script itself and not by a pattern.
  *
  * @param  list<array<string, mixed>>  $events  `target` is "window" or "element".
+ * @param  array<string, mixed>  $config  Runtime config that replaces the defaults below.
+ * @param  list<float>  $draws  What `Math.random()` returns in the page, in turn and then over again. Empty leaves it random.
  * @return list<array<string, mixed>>
  */
-function reportsPostedFor(array $events): array
+function reportsPostedFor(array $events, array $config = [], array $draws = []): array
 {
     $script = tempDirectory('ranetrace-capture-').'/capture.js';
 
-    file_put_contents($script, CaptureScript::withConfig([
+    file_put_contents($script, CaptureScript::withConfig(array_replace([
         'endpoint' => '/ranetrace/js-errors',
         'enabled' => true,
         'sampleRate' => 1.0,
         'captureConsoleErrors' => false,
         'maxBreadcrumbs' => 20,
         'ignoredErrors' => [],
-    ]));
+    ], $config)));
 
     exec(implode(' ', array_map(escapeshellarg(...), [
         'node',
         dirname(__DIR__).'/Doubles/browser.js',
         $script,
         json_encode($events, JSON_THROW_ON_ERROR),
+        json_encode($draws, JSON_THROW_ON_ERROR),
     ])).' 2>&1', $output, $status);
 
     expect($status)->toBe(0, implode("\n", $output));
@@ -122,4 +125,31 @@ test('an error event without a message of its own takes the message of its error
 
     expect($reports)->toHaveCount(1)
         ->and($reports[0])->toMatchArray(['message' => 'Invalid array length', 'type' => 'RangeError']);
+});
+
+/**
+ * The whole path at a sample rate of 0.5: the script sends the errors whose
+ * draw is at most the rate, and the relay buffers every one of those. With a
+ * second draw in the relay about a quarter would arrive, not half.
+ */
+test('at a sample rate of 0.5 half the errors reach the buffer', function (): void {
+    $events = array_map(
+        static fn (int $number): array => ['target' => 'window', 'message' => "Uncaught Error: failure {$number}"],
+        range(1, 40),
+    );
+
+    $reports = reportsPostedFor($events, ['sampleRate' => 0.5], [0.2, 0.8]);
+
+    $sdk = capturingSdk(Ranetrace\Php\Tests\Doubles\FakeHttpClient::respondingWith(200), [
+        'javascript_errors' => ['enabled' => true, 'sample_rate' => 0.5],
+    ]);
+
+    foreach ($reports as $report) {
+        $sdk->relay()->handleRequest([], $report);
+    }
+
+    expect($reports)->toHaveCount(20)
+        ->and(array_column($reports, 'message'))->toContain('Uncaught Error: failure 1')
+        ->not->toContain('Uncaught Error: failure 2')
+        ->and($sdk->buffer()->count('javascript_errors'))->toBe(20);
 });
