@@ -69,13 +69,12 @@ final class Snippet
      */
     private function runtimeConfig(string $endpoint): array
     {
-        $sampleRate = $this->config->get('javascript_errors.sample_rate', 1.0);
         $maxBreadcrumbs = $this->config->get('javascript_errors.max_breadcrumbs', 20);
 
         return [
             'endpoint' => $endpoint,
             'enabled' => true,
-            'sampleRate' => is_numeric($sampleRate) ? (float) $sampleRate : 1.0,
+            'sampleRate' => SampleRate::of($this->config->get('javascript_errors.sample_rate')),
             'captureConsoleErrors' => $this->config->get('javascript_errors.capture_console_errors') === true,
             'maxBreadcrumbs' => is_numeric($maxBreadcrumbs) ? (int) $maxBreadcrumbs : 20,
             'ignoredErrors' => IgnoredErrors::patterns(

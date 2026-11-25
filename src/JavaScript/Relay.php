@@ -509,18 +509,15 @@ final class Relay
     }
 
     /**
-     * Whether `javascript_errors.sample_rate` is zero or less, which asks for
-     * no JavaScript errors at all. The script sends none at that rate, but it
-     * is not the only thing that posts here: a page from a cache carries the
-     * rate it was rendered with, and a bot or the host's own code can post
-     * straight to the relay. A rate that is not a number switches nothing
-     * off.
+     * Whether `javascript_errors.sample_rate` asks for no JavaScript errors
+     * at all, as {@see SampleRate} reads it. The script sends none at that
+     * rate, but it is not the only thing that posts here: a page from a cache
+     * carries the rate it was rendered with, and a bot or the host's own code
+     * can post straight to the relay.
      */
     private function sampleRateIsZero(): bool
     {
-        $rate = $this->config->get('javascript_errors.sample_rate', 1.0);
-
-        return is_numeric($rate) && (float) $rate <= 0.0;
+        return SampleRate::isOff($this->config->get('javascript_errors.sample_rate'));
     }
 
     /**
