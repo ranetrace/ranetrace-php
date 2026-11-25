@@ -1301,17 +1301,31 @@ test('a private key marker carries a label of at most 40 characters behind the s
     'no space after BEGIN' => ['-----BEGINRSA PRIVATE KEY-----', 'short1A'],
 ]);
 
+/**
+ * Finds a bracket class repeated from zero up to a bound in PHP source: the
+ * shape PCRE2 10.45 to 10.47 can miss a match behind under JIT. It reads the
+ * bound as a digit, with spaces in it, with its zero left out, joined on from
+ * a constant or a variable, interpolated, or as a `sprintf` placeholder, and
+ * a class that holds a POSIX class.
+ *
+ * It cannot see a class and a bound that come from two strings (a class held
+ * in a constant or a variable, then `'{0,5}'`), nor a bound built some other
+ * way. Those need the reader.
+ */
+function zeroBoundClassGuard(): string
+{
+    return '/\[(?:[^\]\[\\\\\n]|\\\\.|\[:\^?\w+:\])*\][+?]?\{\s*0?\s*,\s*(?:\d*\s*\}|[\'"]\s*\.|%|\{?\$)/';
+}
+
 test('no pattern repeats a character class from zero up to a bound, apart from the two that say why they may', function (): void {
-    // Under JIT, PCRE2 10.45 to 10.47 can miss a match of a pattern that has
-    // `[...]{0,n}` behind its start. Nothing fails to compile, so on any
-    // other PCRE2 only this test tells. Write the run from 1 up, as the
-    // private key marker does. A bound joined on from a constant or a
-    // variable counts, and so does one written without its zero.
+    // Nothing fails to compile on the affected versions, so on any other
+    // PCRE2 only this test tells. Write the run from 1 up, as the private key
+    // marker does.
     $files = new RecursiveIteratorIterator(new RecursiveDirectoryIterator(dirname(__DIR__, 2).'/src', FilesystemIterator::SKIP_DOTS));
     $found = [];
 
     foreach ($files as $file) {
-        preg_match_all('/\[(?:[^\]\[\\\\\n]|\\\\.)*\][+?]?\{0?,(?:\d*\}|[\'"]\s*\.)/', (string) file_get_contents($file->getPathname()), $matches);
+        preg_match_all(zeroBoundClassGuard(), (string) file_get_contents($file->getPathname()), $matches);
 
         foreach ($matches[0] as $match) {
             $found[] = $file->getFilename().': '.$match;
@@ -1327,15 +1341,22 @@ test('no pattern repeats a character class from zero up to a bound, apart from t
 });
 
 test('the guard against a class repeated from zero up reads a bound however it is written', function (string $source, int $expected): void {
-    expect(preg_match_all('/\[(?:[^\]\[\\\\\n]|\\\\.)*\][+?]?\{0?,(?:\d*\}|[\'"]\s*\.)/', $source))->toBe($expected);
+    expect(preg_match_all(zeroBoundClassGuard(), $source))->toBe($expected);
 })->with([
     'a literal bound' => ['/-----END [A-Z0-9 ]{0,40}KEY/', 1],
     'no upper bound' => ['/x[a-z]{0,}y/', 1],
     'the zero left out' => ['/x[a-z]{,5}y/', 1],
+    'spaces in the bound' => ['/x[a-z]{0, 5}y/', 1],
+    'a class that holds a POSIX class' => ['/x[[:alpha:]_]{0,5}y/', 1],
+    'a POSIX class alone' => ['/x[[:alpha:]]{0,5}y/', 1],
     'a bound joined on from a constant' => ["'[\\w.\\-]{0,'.self::MAX_KEY_PREFIX.'}'", 1],
     'a bound joined on in a double-quoted string' => ['"[a-z]{0,".$limit."}"', 1],
+    'an interpolated bound' => ['"[a-z]{0,{$limit}}"', 1],
+    'an interpolated bound without braces' => ['"[a-z]{0,$limit}"', 1],
+    'a sprintf placeholder' => ["sprintf('[a-z]{0,%d}', \$limit)", 1],
     'a run from one up' => ['/x[a-z]{1,41}y/', 0],
     'a class without a bound' => ['/x[a-z]*+y/', 0],
+    'an escape that is not a bracket class' => ['/x\w{0,5}y/', 0],
 ]);
 
 test('scrubSource keeps a certificate marker and a long path readable', function (): void {
