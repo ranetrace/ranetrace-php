@@ -14,37 +14,47 @@ declare(strict_types=1);
  */
 
 /**
- * The mbstring functions that take an encoding.
+ * The mbstring functions that take an encoding, each with the position of
+ * that parameter, counted from zero.
  */
-const MBSTRING_FUNCTIONS_WITH_AN_ENCODING = [
-    'mb_strlen', 'mb_substr', 'mb_strcut', 'mb_strtolower', 'mb_strtoupper', 'mb_trim', 'mb_rtrim', 'mb_ltrim',
-    'mb_strpos', 'mb_strrpos', 'mb_stripos', 'mb_strripos', 'mb_str_pad', 'mb_scrub', 'mb_check_encoding',
-    'mb_substr_count', 'mb_str_split', 'mb_ucfirst', 'mb_lcfirst', 'mb_strwidth', 'mb_strimwidth', 'mb_strstr',
-    'mb_strrchr', 'mb_stristr', 'mb_convert_case', 'mb_ord', 'mb_chr',
+const MBSTRING_ENCODING_POSITIONS = [
+    'mb_strlen' => 1, 'mb_strtolower' => 1, 'mb_strtoupper' => 1, 'mb_scrub' => 1, 'mb_check_encoding' => 1,
+    'mb_ucfirst' => 1, 'mb_lcfirst' => 1, 'mb_strwidth' => 1, 'mb_ord' => 1, 'mb_chr' => 1,
+    'mb_trim' => 2, 'mb_rtrim' => 2, 'mb_ltrim' => 2, 'mb_substr_count' => 2, 'mb_str_split' => 2, 'mb_convert_case' => 2,
+    'mb_substr' => 3, 'mb_strcut' => 3, 'mb_strpos' => 3, 'mb_strrpos' => 3, 'mb_stripos' => 3, 'mb_strripos' => 3,
+    'mb_strstr' => 3, 'mb_strrchr' => 3, 'mb_stristr' => 3,
+    'mb_str_pad' => 4, 'mb_strimwidth' => 4,
 ];
 
 /**
  * Every call of such a function in $source that names no encoding, as
  * `function:line`. A call names one with `encoding:`, or by passing `'UTF-8'`
- * or `'8bit'`. A first-class callable (`mb_rtrim(...)`) can name none.
+ * or `'8bit'` in the place of the encoding parameter: the same words as
+ * another argument, such as a needle, name nothing. A first-class callable
+ * (`mb_rtrim(...)`) can name none.
  *
  * @return list<string>
  */
 function mbstringCallsWithoutAnEncoding(string $source): array
 {
-    $tokens = token_get_all($source);
+    $tokens = array_values(array_filter(
+        token_get_all($source),
+        static fn (array|string $token): bool => ! is_array($token) || $token[0] !== T_WHITESPACE,
+    ));
     $found = [];
 
     foreach ($tokens as $index => $token) {
-        if (! is_array($token)
-            || ! in_array($token[0], [T_STRING, T_NAME_FULLY_QUALIFIED], true)
-            || ! in_array(mb_ltrim($token[1], '\\', encoding: 'UTF-8'), MBSTRING_FUNCTIONS_WITH_AN_ENCODING, true)
-            || ($tokens[$index + 1] ?? null) !== '(') {
+        $name = is_array($token) && in_array($token[0], [T_STRING, T_NAME_FULLY_QUALIFIED], true)
+            ? mb_ltrim($token[1], '\\', encoding: 'UTF-8')
+            : null;
+
+        if ($name === null || ! isset(MBSTRING_ENCODING_POSITIONS[$name]) || ($tokens[$index + 1] ?? null) !== '(') {
             continue;
         }
 
         $depth = 0;
         $named = false;
+        $arguments = [[]];
 
         for ($position = $index + 1; isset($tokens[$position]); $position++) {
             $current = $tokens[$position];
@@ -53,14 +63,25 @@ function mbstringCallsWithoutAnEncoding(string $source): array
                 $depth++;
             } elseif (in_array($current, [')', ']', '}'], true) && --$depth === 0) {
                 break;
-            } elseif ($depth === 1 && is_array($current)) {
-                $named = $named
-                    || ($current[0] === T_STRING && $current[1] === 'encoding' && ($tokens[$position + 1] ?? null) === ':')
-                    || ($current[0] === T_CONSTANT_ENCAPSED_STRING && in_array($current[1], ["'UTF-8'", "'8bit'"], true));
             }
+
+            if ($depth !== 1 || $position === $index + 1) {
+                continue;
+            }
+
+            if ($current === ',') {
+                $arguments[] = [];
+
+                continue;
+            }
+
+            $arguments[array_key_last($arguments)][] = is_array($current) ? $current[1] : $current;
+            $named = $named || (is_array($current) && $current[0] === T_STRING && $current[1] === 'encoding' && ($tokens[$position + 1] ?? null) === ':');
         }
 
-        if (! $named) {
+        $positional = $arguments[MBSTRING_ENCODING_POSITIONS[$name]] ?? [];
+
+        if (! $named && ! (count($positional) === 1 && in_array(mb_trim($positional[0], '\'"', encoding: 'UTF-8'), ['UTF-8', '8bit'], true))) {
             $found[] = $token[1].':'.$token[2];
         }
     }
@@ -92,4 +113,9 @@ test('the guard reads a call with and without an encoding', function (string $ca
     'a first-class callable' => ['array_map(mb_rtrim(...), $lines)', ['mb_rtrim:2']],
     'a fully qualified call' => ['\mb_strlen($value)', ['\mb_strlen:2']],
     'a function that takes no encoding' => ["mb_substitute_character('none')", []],
+    'an encoding name passed as another argument' => ["mb_strpos(\$value, 'UTF-8')", ['mb_strpos:2']],
+    'an encoding name one place too early' => ["mb_substr(\$value, 0, 'UTF-8')", ['mb_substr:2']],
+    'a space before the bracket' => ['mb_strlen ($value)', ['mb_strlen:2']],
+    'a space before the bracket, with an encoding' => ["mb_strlen (\$value, encoding: 'UTF-8')", []],
+    'a double-quoted encoding' => ['mb_strlen($value, "UTF-8")', []],
 ]);
