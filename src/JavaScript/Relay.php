@@ -80,10 +80,11 @@ final class Relay
      * is present), then validation, then the ignore filter, then the buffered
      * item.
      *
-     * `javascript_errors.sample_rate` is not applied here. The browser script
-     * draws against it before it sends a report, so what arrives is the share
-     * the rate asked for already, and a second draw here would keep the
-     * square of the rate.
+     * No draw against `javascript_errors.sample_rate` is made here. The
+     * browser script draws before it sends a report, so what arrives is the
+     * share the rate asked for already, and a second draw here would keep the
+     * square of the rate. A rate of zero is the one value honoured here too,
+     * see {@see sampleRateIsZero()}.
      *
      * @param  array<string, mixed>  $server  Superglobal-shaped request context. `RANETRACE_SESSION_ID` is read as the caller's per-visit id and is hashed, never stored raw.
      * @param  array<string, mixed>  $payload  The decoded JSON body, entirely untrusted.
@@ -185,6 +186,13 @@ final class Relay
             return new RelayResponse(200, [
                 'success' => true,
                 'message' => 'Error ignored based on pattern',
+            ]);
+        }
+
+        if ($this->sampleRateIsZero()) {
+            return new RelayResponse(200, [
+                'success' => true,
+                'message' => 'Error sampled out',
             ]);
         }
 
@@ -498,6 +506,21 @@ final class Relay
         );
 
         return array_any($patterns, static fn (string $pattern): bool => mb_stripos($message, $pattern, encoding: 'UTF-8') !== false);
+    }
+
+    /**
+     * Whether `javascript_errors.sample_rate` is zero or less, which asks for
+     * no JavaScript errors at all. The script sends none at that rate, but it
+     * is not the only thing that posts here: a page from a cache carries the
+     * rate it was rendered with, and a bot or the host's own code can post
+     * straight to the relay. A rate that is not a number switches nothing
+     * off.
+     */
+    private function sampleRateIsZero(): bool
+    {
+        $rate = $this->config->get('javascript_errors.sample_rate', 1.0);
+
+        return is_numeric($rate) && (float) $rate <= 0.0;
     }
 
     /**

@@ -347,7 +347,31 @@ test('the relay buffers every report it is sent, whatever the sample rate', func
     }
 
     expect($buffer->count('javascript_errors'))->toBe(40);
-})->with([0.5, 0.0]);
+})->with([0.5, 0.01]);
+
+/**
+ * A rate of zero asks for no JavaScript errors at all, and the script is not
+ * the only thing that can post here: a page from a cache still carries the
+ * rate it was rendered with, and a bot or the host's own code can post
+ * straight to the relay.
+ */
+test('at a sample rate of zero the relay stores nothing', function (int|float|string $rate): void {
+    $buffer = new ArrayBuffer;
+
+    $response = relay($buffer, ['sample_rate' => $rate])->handleRequest(relayServer(), relayPayload());
+
+    expect($response->status)->toBe(200)
+        ->and($response->body)->toBe(['success' => true, 'message' => 'Error sampled out'])
+        ->and($buffer->count('javascript_errors'))->toBe(0);
+})->with(['a float' => [0.0], 'an integer' => [0], 'below zero' => [-1.0], 'a numeric string' => ['0']]);
+
+test('a sample rate that is not a number samples nothing out', function (): void {
+    $buffer = new ArrayBuffer;
+
+    relay($buffer, ['sample_rate' => 'half'])->handleRequest(relayServer(), relayPayload());
+
+    expect($buffer->count('javascript_errors'))->toBe(1);
+});
 
 test('it buffers exactly the sixteen wire keys, in order', function (): void {
     $buffer = new ArrayBuffer;
