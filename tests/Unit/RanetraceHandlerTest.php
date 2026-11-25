@@ -201,13 +201,8 @@ test('it stays silent when the buffer refuses the write', function (): void {
 });
 
 test('it never throws back into the call site that logged', function (): void {
-    $buffer = new class extends ArrayBuffer
-    {
-        public function addItem(string $type, array $data): bool
-        {
-            throw new RuntimeException('Buffer exploded');
-        }
-    };
+    $buffer = new ArrayBuffer;
+    $buffer->throwOnWrite = true;
 
     logHandler($buffer)->handle(logRecord());
 

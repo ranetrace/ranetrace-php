@@ -283,6 +283,12 @@ test('a dropped event with a sink that throws is still dropped without throwing'
 test('an item over the limit without a properties key is dropped', function (): void {
     $item = limitedEvent([], 'https://shop.test/'.str_repeat('é', 1_900));
     unset($item['properties']);
+    $log = new RecordingDiagnostics;
 
-    expect((new EventLimits(new RecordingDiagnostics))->fit($item))->toBeNull();
+    expect((new EventLimits($log))->fit($item))->toBeNull()
+        ->and($log->records)->toBe([[
+            'level' => 'warning',
+            'message' => 'Event exceeded the events endpoint limits and was dropped',
+            'context' => ['event_name' => 'checkout_completed', 'max_item_bytes' => EventLimits::MAX_ITEM_BYTES],
+        ]]);
 });

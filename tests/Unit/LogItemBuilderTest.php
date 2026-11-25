@@ -104,15 +104,11 @@ test('a project root holding an invalid byte is still taken off the message, the
     // A path names the root in the same raw bytes the configured root holds.
     // Repaired first, the path holds U+FFFD where the root holds the byte, and
     // the two no longer match.
-    $config = testConfig(['project_root' => "/srv/caf\xB1/app"]);
-
-    $item = (new LogItemBuilder($config, new SecretScrubber($config, new InternalLogger($config))))->build(
-        'error',
-        "Import failed for /srv/caf\xB1/app/storage/import.csv",
+    $item = logItem(
         ['file' => "/srv/caf\xB1/app/storage/import.csv", 'nested' => ['script' => "/srv/caf\xB1/app/artisan"]],
-        'stack',
-        '2026-08-19T10:00:00+00:00',
         ['script' => "/srv/caf\xB1/app/artisan"],
+        message: "Import failed for /srv/caf\xB1/app/storage/import.csv",
+        config: ['project_root' => "/srv/caf\xB1/app"],
     );
 
     expect($item['message'])->toBe('Import failed for storage/import.csv')
@@ -122,15 +118,11 @@ test('a project root holding an invalid byte is still taken off the message, the
 });
 
 test('an invalid byte outside the project root is still repaired once the root is off', function (): void {
-    $config = testConfig(['project_root' => "/srv/caf\xB1/app"]);
-
-    $item = (new LogItemBuilder($config, new SecretScrubber($config, new InternalLogger($config))))->build(
-        'error',
-        "Bad \xB1 byte in /srv/caf\xB1/app/data.csv",
+    $item = logItem(
         ["key\xB1" => "Bad \xB1 byte in /srv/caf\xB1/app/data.csv"],
-        'stack',
-        '2026-08-19T10:00:00+00:00',
         ['note' => "Bad \xB1 byte"],
+        message: "Bad \xB1 byte in /srv/caf\xB1/app/data.csv",
+        config: ['project_root' => "/srv/caf\xB1/app"],
     );
 
     expect($item['message'])->toBe("Bad \u{FFFD} byte in data.csv")

@@ -5,7 +5,7 @@ declare(strict_types=1);
 use Monolog\Logger;
 use Ranetrace\Php\Tests\Doubles\FakeHttpClient;
 
-/**
+/*
  * A float JSON has no spelling for (INF, -INF, NAN), followed from capture
  * through the file buffer, the worker and the API client to the request body
  * the API would receive.
@@ -16,6 +16,7 @@ use Ranetrace\Php\Tests\Doubles\FakeHttpClient;
  * pin that the item arrives with the float spelled as a string and that the
  * valid item captured beside it arrives untouched.
  */
+
 test('a log record with INF in its context is sent with the string INF, beside a valid one', function (): void {
     $http = FakeHttpClient::respondingWith(200);
     $sdk = capturingSdk($http, ['logging' => ['enabled' => true]]);

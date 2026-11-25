@@ -2,7 +2,6 @@
 
 declare(strict_types=1);
 
-use Ranetrace\Php\Contract\WireContract;
 use Ranetrace\Php\Support\InternalLogger;
 use Ranetrace\Php\Support\Scrubber;
 use Ranetrace\Php\Support\SecretScrubber;
@@ -247,7 +246,7 @@ test('a scrubber that hands back one window of lines without the lookbehind cost
         ->and($payload['previous'][0]['line'])->toBe(80)
         ->and($payload['previous'][0]['source'])->toBeNull()
         ->and(frameDiagnostics($root))->toContain('The scrubber returned 11 lines for a window of 61')
-        ->and(DescriptorValidator::violations(WireContract::item('errors')['fields'], $payload, true))->toBe([]);
+        ->and(DescriptorValidator::violationsOf('errors', $payload))->toBe([]);
 });
 
 test('an opener misread in the lookbehind redacts the window rather than misnumbering or dropping it', function (): void {

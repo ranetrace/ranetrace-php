@@ -5,7 +5,7 @@ declare(strict_types=1);
 use Monolog\Logger;
 use Ranetrace\Php\Tests\Doubles\FakeHttpClient;
 
-/**
+/*
  * One invalid UTF-8 byte, followed from capture through the file buffer, the
  * worker and the API client to the request body the API would receive.
  *
@@ -14,6 +14,7 @@ use Ranetrace\Php\Tests\Doubles\FakeHttpClient;
  * string in it is not UTF-8, so these tests pin that the item arrives with the
  * byte replaced and that the valid item captured beside it arrives untouched.
  */
+
 test('an error whose message holds an invalid byte is sent with the byte replaced, beside a valid one', function (): void {
     $http = FakeHttpClient::respondingWith(200);
     $sdk = capturingSdk($http);

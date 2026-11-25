@@ -2546,8 +2546,8 @@ test('it leaves a look-alike of a telegram bot token readable', function (string
 ]);
 
 /*
- * The Slack URLs below are joined from two parts, so that this file holds no
- * string a secret scanner takes for a live webhook.
+ * The Slack URLs below are joined from two parts, because the push check
+ * refuses a commit that holds some of these shapes written whole.
  */
 test('scrubString redacts the secret part of a webhook url and keeps what says whose it is', function (string $value, string $expected): void {
     expect(scrubber()->scrubString($value))->toBe($expected)

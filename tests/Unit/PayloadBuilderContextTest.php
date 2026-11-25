@@ -5,7 +5,7 @@ declare(strict_types=1);
 use Ranetrace\Php\Errors\ErrorContext;
 use Ranetrace\Php\Support\StringLimit;
 
-/**
+/*
  * The framework-adapter half of the shared error builder.
  *
  * `ranetrace/ranetrace-laravel` does not read a superglobal: it states what its
@@ -14,6 +14,7 @@ use Ranetrace\Php\Support\StringLimit;
  * plain-PHP reporter can never reach it: it has no router to resolve a path
  * secret from and no clock but its own.
  */
+
 test('a host that states its own request has that request shaped, not a superglobal', function (): void {
     $payload = errorBuilder()->build(new RuntimeException('Something broke'), ErrorContext::provided(
         isConsole: false,

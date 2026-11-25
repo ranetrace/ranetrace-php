@@ -2,7 +2,6 @@
 
 declare(strict_types=1);
 
-use Ranetrace\Php\Contract\WireContract;
 use Ranetrace\Php\Support\Scrubber;
 use Ranetrace\Php\Support\SecretScrubber;
 use Ranetrace\Php\Tests\Contract\DescriptorValidator;
@@ -31,7 +30,7 @@ function hardenedPayload(string $root, Throwable $throwable, ?Scrubber $scrubber
  */
 function contractViolations(array $payload): array
 {
-    return DescriptorValidator::violations(WireContract::item('errors')['fields'], $payload, true);
+    return DescriptorValidator::violationsOf('errors', $payload);
 }
 
 /**

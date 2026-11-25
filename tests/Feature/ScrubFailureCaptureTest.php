@@ -3,7 +3,6 @@
 declare(strict_types=1);
 
 use Monolog\Logger;
-use Ranetrace\Php\Contract\WireContract;
 use Ranetrace\Php\Ranetrace;
 use Ranetrace\Php\Support\InternalLogger;
 use Ranetrace\Php\Support\SecretScrubber;
@@ -59,7 +58,7 @@ test('an error whose scrub fails is sent with its free-form strings redacted and
         ->and($item['file'])->toEndWith('ScrubFailureCaptureTest.php')
         ->and($item['frames'])->not->toBeEmpty()
         ->and(json_encode($item))->not->toContain('hunter2')
-        ->and(DescriptorValidator::violations(WireContract::item('errors')['fields'], $item, true))->toBe([]);
+        ->and(DescriptorValidator::violationsOf('errors', $item))->toBe([]);
 });
 
 /**
