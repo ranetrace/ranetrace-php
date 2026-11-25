@@ -41,7 +41,7 @@ function requestsDocumentedAs(bool $strict): array
     $names = [];
 
     foreach ($fixtures as $key => $fixture) {
-        if (($fixture['strict_fields'] ?? false) === $strict) {
+        if (fixtureIsStrict($key, $fixture) === $strict) {
             $names[] = STRICTNESS_DOC_NAMES[$key];
         }
     }
@@ -49,6 +49,22 @@ function requestsDocumentedAs(bool $strict): array
     sort($names);
 
     return $names;
+}
+
+/**
+ * What a fixture says of an extra key. A fixture that does not say is not
+ * read as tolerant: it would then be documented as an endpoint that drops the
+ * key, on no evidence.
+ *
+ * @param  array<string, mixed>  $fixture
+ */
+function fixtureIsStrict(string $key, array $fixture): bool
+{
+    if (! is_bool($fixture['strict_fields'] ?? null)) {
+        throw new UnexpectedValueException("The {$key} fixture does not say `strict_fields` as true or false.");
+    }
+
+    return $fixture['strict_fields'];
 }
 
 /**
@@ -84,9 +100,17 @@ function requestsNamedIn(string $sentence): array
     return $names;
 }
 
-test('every fixture is strict or tolerant, so the lists below are complete', function (): void {
+test('every fixture says whether it is strict, so the lists below are complete', function (): void {
     expect([...requestsDocumentedAs(true), ...requestsDocumentedAs(false)])->toHaveCount(count(STRICTNESS_DOC_NAMES));
 });
+
+test('a fixture that does not say whether it is strict is refused, not read as tolerant', function (array $fixture): void {
+    expect(fn (): bool => fixtureIsStrict('events', $fixture))->toThrow(UnexpectedValueException::class);
+})->with([
+    'no key' => [['fields' => []]],
+    'null' => [['strict_fields' => null]],
+    'a word' => [['strict_fields' => 'yes']],
+]);
 
 test('CLAUDE.md names the requests that refuse an extra key and the ones that drop it as the fixtures do', function (): void {
     expect(requestsNamedIn(strictnessDocSentence('CLAUDE.md', '(`strict_fields: true`)')))->toBe(requestsDocumentedAs(true))
