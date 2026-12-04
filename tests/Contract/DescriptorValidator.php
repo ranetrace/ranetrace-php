@@ -71,7 +71,7 @@ final class DescriptorValidator
 
             foreach (array_keys($item) as $key) {
                 if (! in_array((string) $key, $allowed, true)) {
-                    $violations[] = "unexpected field '{$key}' (the endpoint allow-lists its field set)";
+                    $violations[] = "unexpected field '{$key}' (outside the field spec)";
                 }
             }
         }
