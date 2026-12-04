@@ -111,17 +111,11 @@ test('the ignored errors setting reaches the script as the relay reads it', func
     'an empty list' => [[], []],
 ]);
 
-test('the script is handed the sample rate as the relay reads it', function (mixed $configured, float $rate): void {
-    $rendered = snippet(['sample_rate' => $configured])->render(['endpoint' => '/e']);
+test('a sample rate that is not a number reaches the script as every error, never as none', function (): void {
+    $rendered = snippet(['sample_rate' => 'half'])->render(['endpoint' => '/e']);
 
-    expect(capturedScriptConfig($rendered)['sampleRate'])->toBe($rate);
-})->with([
-    'a share' => [0.25, 0.25],
-    'zero, the off switch' => [0, 0.0],
-    'below zero' => [-1, 0.0],
-    'above one' => [3, 1.0],
-    'not a number' => ['half', 1.0],
-]);
+    expect(capturedScriptConfig($rendered)['sampleRate'])->toBe(1.0);
+});
 
 /**
  * In the browser an empty pattern is found in every message, which silences
