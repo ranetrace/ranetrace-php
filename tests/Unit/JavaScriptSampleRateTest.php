@@ -4,12 +4,6 @@ declare(strict_types=1);
 
 use Ranetrace\Php\JavaScript\SampleRate;
 
-/*
- * `javascript_errors.sample_rate` has four readers: the snippet and the relay
- * here, the view and the route in the Laravel SDK. Each read it its own way
- * once, and an environment variable left empty then switched capture off in
- * one SDK and on in the other. They all read it through this class.
- */
 test('a configured sample rate is read as the share of errors to send', function (mixed $configured, float $rate): void {
     expect(SampleRate::of($configured))->toBe($rate)
         ->and(SampleRate::isOff($configured))->toBe($rate === 0.0);
