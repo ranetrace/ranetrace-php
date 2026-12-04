@@ -39,6 +39,28 @@ function shrinkableItem(): array
 }
 
 /**
+ * `$count` frames in app code, each carrying a source of eleven
+ * `$sourceLineLength`-character lines.
+ *
+ * @return list<array<string, mixed>>
+ */
+function budgetFrames(int $count, int $sourceLineLength): array
+{
+    $source = ['start_line' => 1, 'lines' => array_fill(0, 11, str_repeat('s', $sourceLineLength))];
+
+    return array_map(static fn (int $index): array => [
+        'index' => $index,
+        'file' => "app/Services/Service{$index}.php",
+        'line' => 10 + $index,
+        'class' => "App\\Services\\Service{$index}",
+        'function' => 'handle',
+        'type' => '->',
+        'is_vendor' => false,
+        'source' => $source,
+    ], range(0, $count - 1));
+}
+
+/**
  * An error item with twenty frames and one previous exception of twenty frames
  * of its own, every frame and the throw site carrying a source of eleven
  * `$sourceLineLength`-character lines.
@@ -48,16 +70,6 @@ function shrinkableItem(): array
 function budgetErrorItem(int $sourceLineLength, string $message = 'boom', string $trace = 'trace'): array
 {
     $source = ['start_line' => 1, 'lines' => array_fill(0, 11, str_repeat('s', $sourceLineLength))];
-    $frames = static fn (): array => array_map(static fn (int $index): array => [
-        'index' => $index,
-        'file' => "app/Services/Service{$index}.php",
-        'line' => 10 + $index,
-        'class' => "App\\Services\\Service{$index}",
-        'function' => 'handle',
-        'type' => '->',
-        'is_vendor' => false,
-        'source' => $source,
-    ], range(0, 19));
 
     return [
         'message' => $message,
@@ -65,7 +77,7 @@ function budgetErrorItem(int $sourceLineLength, string $message = 'boom', string
         'line' => 10,
         'type' => 'RuntimeException',
         'trace' => $trace,
-        'frames' => $frames(),
+        'frames' => budgetFrames(20, $sourceLineLength),
         'frames_omitted' => 0,
         'previous' => [[
             'type' => 'LogicException',
@@ -73,7 +85,7 @@ function budgetErrorItem(int $sourceLineLength, string $message = 'boom', string
             'file' => 'app/Services/Service1.php',
             'line' => 11,
             'source' => $source,
-            'frames' => $frames(),
+            'frames' => budgetFrames(20, $sourceLineLength),
             'frames_omitted' => 0,
         ]],
     ];
@@ -290,7 +302,6 @@ test('an error item still over budget once its strings are cut sheds frame sourc
  */
 test('an error item over budget keeps the source of its throw site whole and sheds a frame source for it', function (): void {
     $context = implode("\n", array_map(static fn (int $line): string => mb_str_pad("line {$line} ", 1_900, 'x', encoding: 'UTF-8'), range(1, 11)));
-    $source = ['start_line' => 1, 'lines' => array_fill(0, 11, str_repeat('s', 290))];
     $item = [
         'message' => 'Undefined variable $order',
         'file' => 'resources/views/orders/show.blade.php',
@@ -299,16 +310,7 @@ test('an error item over budget keeps the source of its throw site whole and she
         'trace' => 'trace',
         'context' => $context,
         'highlight_line' => 6,
-        'frames' => array_map(static fn (int $index): array => [
-            'index' => $index,
-            'file' => "app/Services/Service{$index}.php",
-            'line' => 10 + $index,
-            'class' => "App\\Services\\Service{$index}",
-            'function' => 'handle',
-            'type' => '->',
-            'is_vendor' => false,
-            'source' => $source,
-        ], range(0, 14)),
+        'frames' => budgetFrames(15, 290),
         'frames_omitted' => 0,
         'previous' => null,
     ];
@@ -335,7 +337,6 @@ test('an error item over budget keeps the source of its throw site whole and she
 test('an error item whose throw-site source is what does not fit has that source cut and keeps its frames', function (): void {
     $lines = throwSiteLines(2_000);
     $context = implode("\n", $lines);
-    $source = ['start_line' => 1, 'lines' => array_fill(0, 11, str_repeat('s', 120))];
     $item = [
         'message' => 'Undefined variable $order',
         'file' => 'resources/views/orders/show.blade.php',
@@ -344,16 +345,7 @@ test('an error item whose throw-site source is what does not fit has that source
         'trace' => 'trace',
         'context' => $context,
         'highlight_line' => 6,
-        'frames' => array_map(static fn (int $index): array => [
-            'index' => $index,
-            'file' => "app/Services/Service{$index}.php",
-            'line' => 10 + $index,
-            'class' => "App\\Services\\Service{$index}",
-            'function' => 'handle',
-            'type' => '->',
-            'is_vendor' => false,
-            'source' => $source,
-        ], range(0, 29)),
+        'frames' => budgetFrames(30, 120),
         'frames_omitted' => 0,
         'previous' => null,
     ];
