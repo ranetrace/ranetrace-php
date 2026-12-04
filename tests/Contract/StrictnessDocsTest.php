@@ -30,13 +30,11 @@ const STRICTNESS_DOC_NAMES = [
  */
 function requestsDocumentedAs(bool $strict): array
 {
-    $fixtures = ['heartbeat' => json_decode((string) file_get_contents(dirname(__DIR__, 2).'/contract/heartbeat.json'), true, 512, JSON_THROW_ON_ERROR)];
+    $fixtures = ['heartbeat' => WireContract::heartbeat()];
 
-    foreach (WireContract::itemTypes() as $type) {
+    foreach (WireContract::describedItemTypes() as $type) {
         $fixtures[$type] = WireContract::item($type);
     }
-
-    $fixtures['page_visits'] = json_decode((string) file_get_contents(dirname(__DIR__, 2).'/contract/items/page_visits.json'), true, 512, JSON_THROW_ON_ERROR);
 
     $names = [];
 
