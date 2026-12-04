@@ -67,11 +67,19 @@ final class ItemByteBudget
 
     /**
      * The error item's throw-site source: the lines around the line that
-     * threw, as one string that `highlight_line` points into. Cut from its
-     * end it loses that line, so {@see shrunkError()} keeps it whole while
-     * shedding from the frames can pay for it.
+     * threw, each ending in a newline but perhaps the last, as one string
+     * that {@see ERROR_THROW_SITE_LINE_FIELD} points into. It holds the line a
+     * reader looks at first, so {@see shrunkError()} keeps it whole while
+     * shedding from the frames can pay for it, and otherwise cuts it to the
+     * lines around that one.
      */
     private const string ERROR_THROW_SITE_FIELD = 'context';
+
+    /**
+     * The 1-based position of the line that threw within
+     * {@see ERROR_THROW_SITE_FIELD}.
+     */
+    private const string ERROR_THROW_SITE_LINE_FIELD = 'highlight_line';
 
     public function __construct(private readonly Diagnostics $log) {}
 
@@ -196,8 +204,9 @@ final class ItemByteBudget
      * 3. When that does not fit, the throw-site source is itself what is too
      *    large, and no shedding pays for it: eleven lines of 2,000 characters
      *    outside ASCII encode to about 130 KB. The shedding is undone, the
-     *    throw-site source is cut to the per-field budget, and only what then
-     *    still has to go is shed.
+     *    throw-site source is cut to the whole lines around the line that
+     *    threw that fit the per-field budget ({@see withThrowSiteCut()}), and
+     *    only what then still has to go is shed.
      *
      * What comes back from the last step may still be over budget, because of
      * the item's array fields: the caller's generic cut handles those.
@@ -220,13 +229,110 @@ final class ItemByteBudget
         $shed = ErrorItemShedder::shed($payload, self::MAX_ITEM_BYTES);
         $throwSite = $payload[self::ERROR_THROW_SITE_FIELD] ?? null;
 
-        if (self::fits($shed) || ! is_string($throwSite) || self::cutString($throwSite) === $throwSite) {
+        if (self::fits($shed) || ! is_string($throwSite) || mb_strlen($throwSite, '8bit') <= self::MAX_ITEM_FIELD_BYTES) {
             return $shed;
         }
 
-        $payload[self::ERROR_THROW_SITE_FIELD] = self::cutString($throwSite);
+        $payload = self::withThrowSiteCut($payload, $throwSite);
 
         return self::fits($payload) ? $payload : ErrorItemShedder::shed($payload, self::MAX_ITEM_BYTES);
+    }
+
+    /**
+     * The error item with its throw-site source cut to the field budget.
+     *
+     * The backend splits the source into lines, shows the one the highlight
+     * names as the line that threw, and numbers the first line
+     * `line - highlight_line + 1`. A highlight outside the lines shows no
+     * source at all. So the cut keeps whole lines around the line that threw:
+     * one before and one after in turn while both sides have lines, each side
+     * stopping at its first line that does not fit. The highlight moves up by
+     * the lines dropped above it. The window takes no truncation suffix,
+     * which would be shown as a line of source.
+     *
+     * The line that threw alone over the field budget is kept alone, cut,
+     * with a highlight of 1. A highlight that is not the position of one of
+     * the lines leaves no line to keep around: the source is cut from its end
+     * and the highlight left as it is.
+     *
+     * @param  array<string, mixed>  $payload
+     * @return array<string, mixed>
+     */
+    private static function withThrowSiteCut(array $payload, string $throwSite): array
+    {
+        $lines = self::linesOf($throwSite);
+        $highlightLine = $payload[self::ERROR_THROW_SITE_LINE_FIELD] ?? null;
+
+        if (! is_int($highlightLine) || $highlightLine < 1 || $highlightLine > count($lines)) {
+            $payload[self::ERROR_THROW_SITE_FIELD] = self::cutString($throwSite);
+
+            return $payload;
+        }
+
+        $first = $last = $highlightLine - 1;
+        $bytes = mb_strlen($lines[$first], '8bit');
+
+        if ($bytes > self::MAX_ITEM_FIELD_BYTES) {
+            $payload[self::ERROR_THROW_SITE_FIELD] = self::cutString($lines[$first]);
+            $payload[self::ERROR_THROW_SITE_LINE_FIELD] = 1;
+
+            return $payload;
+        }
+
+        $growsBefore = $first > 0;
+        $growsAfter = $last < count($lines) - 1;
+        $beforesTurn = true;
+
+        while ($growsBefore || $growsAfter) {
+            if ($growsBefore && ($beforesTurn || ! $growsAfter)) {
+                $lineBytes = mb_strlen($lines[$first - 1], '8bit');
+                $growsBefore = $bytes + $lineBytes <= self::MAX_ITEM_FIELD_BYTES;
+
+                if ($growsBefore) {
+                    $first--;
+                    $bytes += $lineBytes;
+                    $growsBefore = $first > 0;
+                }
+
+                $beforesTurn = false;
+
+                continue;
+            }
+
+            $lineBytes = mb_strlen($lines[$last + 1], '8bit');
+            $growsAfter = $bytes + $lineBytes <= self::MAX_ITEM_FIELD_BYTES;
+
+            if ($growsAfter) {
+                $last++;
+                $bytes += $lineBytes;
+                $growsAfter = $last < count($lines) - 1;
+            }
+
+            $beforesTurn = true;
+        }
+
+        $payload[self::ERROR_THROW_SITE_FIELD] = implode('', array_slice($lines, $first, $last - $first + 1));
+        $payload[self::ERROR_THROW_SITE_LINE_FIELD] = $highlightLine - $first;
+
+        return $payload;
+    }
+
+    /**
+     * The lines of a text, each with the newline that ends it.
+     *
+     * @return list<string>
+     */
+    private static function linesOf(string $text): array
+    {
+        $lines = explode("\n", $text);
+        $lastLine = array_pop($lines);
+        $lines = array_map(static fn (string $line): string => $line."\n", $lines);
+
+        if ($lastLine !== '') {
+            $lines[] = $lastLine;
+        }
+
+        return $lines;
     }
 
     /**

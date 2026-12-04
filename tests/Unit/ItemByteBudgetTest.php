@@ -84,6 +84,41 @@ function budgetBytes(mixed $value): int
     return mb_strlen((string) json_encode($value), '8bit');
 }
 
+/**
+ * Eleven source lines, each starting with its line number and padded to
+ * `$length` characters with a character outside ASCII: two bytes in UTF-8,
+ * six once JSON escapes it.
+ *
+ * @return list<string>
+ */
+function throwSiteLines(int $length): array
+{
+    return array_map(static fn (int $line): string => mb_str_pad("line {$line} ", $length, 'ж', encoding: 'UTF-8'), range(1, 11));
+}
+
+/**
+ * An error item with no frames whose throw-site source keeps it over budget
+ * once its message is cut: eleven lines of 1,000 characters outside ASCII are
+ * about 66 KB as JSON, and the cut message is about 24 KB more.
+ *
+ * @return array<string, mixed>
+ */
+function throwSiteItem(string $context, mixed $highlightLine): array
+{
+    return [
+        'message' => str_repeat('ж', 5_000),
+        'file' => 'resources/views/orders/show.blade.php',
+        'line' => 6,
+        'type' => 'ErrorException',
+        'trace' => 'trace',
+        'context' => $context,
+        'highlight_line' => $highlightLine,
+        'frames' => [],
+        'frames_omitted' => 0,
+        'previous' => null,
+    ];
+}
+
 test('an item within the budget is returned byte for byte', function (): void {
     $directory = tempDirectory();
     $item = ['message' => 'Payment gateway timed out', 'context' => ['order' => 42]];
@@ -300,10 +335,11 @@ test('an error item over budget keeps the source of its throw site whole and she
  * bytes, so eleven source lines of 2,000 Cyrillic or CJK characters are about
  * 130 KB on their own: no frame shed can pay for that. Shedding first would
  * give up every frame and still have to cut the source, so the source is cut
- * and the frames are kept.
+ * to the lines around the one that threw, and the frames are kept.
  */
 test('an error item whose throw-site source is what does not fit has that source cut and keeps its frames', function (): void {
-    $context = implode("\n", array_fill(0, 11, str_repeat('ж', 2_000)));
+    $lines = throwSiteLines(2_000);
+    $context = implode("\n", $lines);
     $source = ['start_line' => 1, 'lines' => array_fill(0, 11, str_repeat('s', 120))];
     $item = [
         'message' => 'Undefined variable $order',
@@ -334,8 +370,86 @@ test('an error item whose throw-site source is what does not fit has that source
 
     expect($capped['frames'])->toBe($item['frames'])
         ->and($capped['frames_omitted'])->toBe(0)
-        ->and($capped['context'])->toBe(mb_strcut($context, 0, ItemByteBudget::MAX_ITEM_FIELD_BYTES, 'UTF-8').StringLimit::SUFFIX)
+        ->and($capped['context'])->toBe($lines[4]."\n".$lines[5]."\n")
+        ->and($capped['highlight_line'])->toBe(2)
         ->and(budgetBytes($capped))->toBeLessThanOrEqual(ItemByteBudget::MAX_ITEM_BYTES);
+});
+
+test('a throw-site source cut to fit keeps whole lines from both sides of the line that threw', function (): void {
+    $lines = throwSiteLines(1_000);
+    $item = throwSiteItem(implode("\n", $lines), 6);
+
+    expect(PayloadSizer::encodedBytes([...$item, 'message' => mb_strcut($item['message'], 0, ItemByteBudget::MAX_ITEM_FIELD_BYTES, 'UTF-8').StringLimit::SUFFIX]))
+        ->toBeGreaterThan(ItemByteBudget::MAX_ITEM_BYTES);
+
+    $capped = itemBudget(tempDirectory())->cap('errors', $item);
+
+    expect($capped['context'])->toBe(implode("\n", array_slice($lines, 3, 4))."\n")
+        ->and($capped['highlight_line'])->toBe(3)
+        ->and(explode("\n", $capped['context'])[$capped['highlight_line'] - 1])->toBe($lines[5])
+        ->and($capped['line'] - $capped['highlight_line'] + 1)->toBe(4)
+        ->and(mb_strlen($capped['context'], '8bit'))->toBeLessThanOrEqual(ItemByteBudget::MAX_ITEM_FIELD_BYTES)
+        ->and(PayloadSizer::encodedBytes($capped))->toBeLessThanOrEqual(ItemByteBudget::MAX_ITEM_BYTES);
+});
+
+test('a throw-site source cut to fit takes its lines from one side when the line that threw is at an end', function (int $highlightLine, int $firstLine, int $lastLine, int $windowHighlightLine): void {
+    $lines = throwSiteLines(1_000);
+
+    $capped = itemBudget(tempDirectory())->cap('errors', throwSiteItem(implode("\n", $lines), $highlightLine));
+
+    expect($capped['context'])->toBe(implode("\n", array_slice($lines, $firstLine - 1, $lastLine - $firstLine + 1)).($lastLine < 11 ? "\n" : ''))
+        ->and($capped['highlight_line'])->toBe($windowHighlightLine)
+        ->and(explode("\n", $capped['context'])[$windowHighlightLine - 1])->toBe($lines[$highlightLine - 1]);
+})->with([
+    'the first line' => [1, 1, 4, 1],
+    'the last line' => [11, 8, 11, 4],
+]);
+
+test('a throw-site source cut to fit keeps taking lines from one side once the other has a line that does not fit', function (): void {
+    $lines = throwSiteLines(1_000);
+    $lines[4] = 'line 5 '.str_repeat('→', 3_000);
+
+    $capped = itemBudget(tempDirectory())->cap('errors', throwSiteItem(implode("\n", $lines), 6));
+
+    expect($capped['context'])->toBe(implode("\n", array_slice($lines, 5, 4))."\n")
+        ->and($capped['highlight_line'])->toBe(1);
+});
+
+test('a line that threw too long for the field budget on its own is kept alone and cut', function (): void {
+    $lines = throwSiteLines(1_000);
+    $lines[5] = 'line 6 '.str_repeat('→', 3_000);
+
+    $capped = itemBudget(tempDirectory())->cap('errors', throwSiteItem(implode("\n", $lines), 6));
+
+    expect($capped['context'])->toBe(mb_strcut($lines[5]."\n", 0, ItemByteBudget::MAX_ITEM_FIELD_BYTES, 'UTF-8').StringLimit::SUFFIX)
+        ->and($capped['highlight_line'])->toBe(1);
+});
+
+test('a throw-site source whose highlight names none of its lines is cut from its end', function (mixed $highlightLine): void {
+    $context = implode("\n", throwSiteLines(1_000));
+
+    $capped = itemBudget(tempDirectory())->cap('errors', throwSiteItem($context, $highlightLine));
+
+    expect($capped['context'])->toBe(mb_strcut($context, 0, ItemByteBudget::MAX_ITEM_FIELD_BYTES, 'UTF-8').StringLimit::SUFFIX)
+        ->and($capped['highlight_line'])->toBe($highlightLine);
+})->with([
+    'null' => [null],
+    'a numeric string' => ['6'],
+    'zero' => [0],
+    'past the last line' => [12],
+]);
+
+test('a throw-site source with no highlight is cut from its end, and the item gets no highlight', function (): void {
+    $item = throwSiteItem(implode("\n", throwSiteLines(1_000)), 6);
+    unset($item['highlight_line']);
+
+    $capped = itemBudget(tempDirectory())->cap('errors', $item);
+
+    expect($capped)->toBe([
+        ...$item,
+        'message' => mb_strcut($item['message'], 0, ItemByteBudget::MAX_ITEM_FIELD_BYTES, 'UTF-8').StringLimit::SUFFIX,
+        'context' => mb_strcut($item['context'], 0, ItemByteBudget::MAX_ITEM_FIELD_BYTES, 'UTF-8').StringLimit::SUFFIX,
+    ]);
 });
 
 /**
@@ -343,12 +457,13 @@ test('an error item whose throw-site source is what does not fit has that source
  * the source is cut, and the frames then shed only as far as they have to.
  */
 test('an error item still over budget with its throw-site source cut sheds from its frames what is left to shed', function (): void {
+    $line = str_repeat('x', 1_999)."\n";
     $item = [
         ...budgetErrorItem(200),
-        'context' => str_repeat(str_repeat('x', 1_999)."\n", 40),
+        'context' => str_repeat($line, 40),
         'highlight_line' => 6,
     ];
-    $cut = [...$item, 'context' => mb_strcut($item['context'], 0, ItemByteBudget::MAX_ITEM_FIELD_BYTES, 'UTF-8').StringLimit::SUFFIX];
+    $cut = [...$item, 'context' => str_repeat($line, 4), 'highlight_line' => 3];
 
     $capped = itemBudget(tempDirectory())->cap('errors', $item);
 
