@@ -324,7 +324,7 @@ test('an ignored errors entry that is not a non-empty string ignores nothing', f
         ->toBe('Error ignored based on pattern');
 });
 
-test('an ignored errors value that is not a list leaves the relay on the built-in patterns, as it leaves the script', function (mixed $configured): void {
+test('an ignored errors value that is not a list leaves the relay on the built-in patterns', function (mixed $configured): void {
     $relay = relay(new ArrayBuffer, ['ignored_errors' => $configured]);
 
     expect($relay->handleRequest(relayServer(), relayPayload(['message' => 'Script error.']))->body['message'])
@@ -349,7 +349,7 @@ test('an empty ignored errors list ignores nothing at the relay', function (): v
  * The browser script draws against the sample rate before it sends a report.
  * A second draw here keeps the square of the rate, about a quarter at 0.5.
  */
-test('the relay buffers every report it is sent, whatever the sample rate', function (float $rate): void {
+test('at any rate above zero the relay buffers every report it is sent', function (float|string $rate): void {
     $buffer = new ArrayBuffer;
     $relay = relay($buffer, ['sample_rate' => $rate]);
 
@@ -359,7 +359,11 @@ test('the relay buffers every report it is sent, whatever the sample rate', func
     }
 
     expect($buffer->count('javascript_errors'))->toBe(40);
-})->with([0.5, 0.01]);
+})->with([
+    'a half' => [0.5],
+    'a hundredth' => [0.01],
+    'not a number' => ['half'],
+]);
 
 /**
  * A rate of zero asks for no JavaScript errors at all, and the script is not
@@ -376,14 +380,6 @@ test('at a sample rate of zero the relay stores nothing', function (int|float|st
         ->and($response->body)->toBe(['success' => true, 'message' => 'Error sampled out'])
         ->and($buffer->count('javascript_errors'))->toBe(0);
 })->with(['a float' => [0.0], 'an integer' => [0], 'below zero' => [-1.0], 'a numeric string' => ['0']]);
-
-test('a sample rate that is not a number samples nothing out', function (): void {
-    $buffer = new ArrayBuffer;
-
-    relay($buffer, ['sample_rate' => 'half'])->handleRequest(relayServer(), relayPayload());
-
-    expect($buffer->count('javascript_errors'))->toBe(1);
-});
 
 test('it buffers exactly the sixteen wire keys, in order', function (): void {
     $buffer = new ArrayBuffer;
