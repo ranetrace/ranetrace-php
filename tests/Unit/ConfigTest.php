@@ -59,6 +59,25 @@ test('the default ignored javascript errors match the fifteen shipped patterns',
         ->and($ignored)->toContain('Illegal invocation');
 });
 
+/**
+ * `IgnoredErrors` reads this value in both SDKs, and the Laravel SDK hands it
+ * over as Laravel's config holds it. A coercion here would make `null`, `''`
+ * or a comma string mean something else in this SDK than in that one.
+ */
+test('the ignored javascript errors are handed on as configured', function (mixed $configured): void {
+    $config = new Config(['javascript_errors' => ['ignored_errors' => $configured]]);
+
+    expect($config->get('javascript_errors.ignored_errors'))->toBe($configured);
+})->with([
+    'null' => [null],
+    'an empty string' => [''],
+    'a comma string' => ['Script error.,Load failed'],
+    'a string spelling an environment file can hold' => ['null'],
+    'false' => [false],
+    'an empty list' => [[]],
+    'a list' => [['Only this one']],
+]);
+
 test('buffer path defaults under the system temp directory', function (): void {
     expect((new Config)->get('buffer_path'))->toBe(sys_get_temp_dir().'/ranetrace-buffer');
 });

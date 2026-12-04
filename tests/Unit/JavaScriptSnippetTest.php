@@ -90,6 +90,17 @@ test('a configured ignored error list replaces the defaults in the script', func
     expect(capturedScriptConfig($rendered)['ignoredErrors'])->toBe(['Only this one']);
 });
 
+test('the ignored errors setting reaches the script as the relay reads it', function (mixed $configured, array $patterns): void {
+    $rendered = snippet(['ignored_errors' => $configured])->render(['endpoint' => '/e']);
+
+    expect(capturedScriptConfig($rendered)['ignoredErrors'])->toBe($patterns);
+})->with([
+    'null' => [null, Config::DEFAULT_IGNORED_JAVASCRIPT_ERRORS],
+    'an empty string' => ['', Config::DEFAULT_IGNORED_JAVASCRIPT_ERRORS],
+    'a comma string' => ['a,b', Config::DEFAULT_IGNORED_JAVASCRIPT_ERRORS],
+    'an empty list' => [[], []],
+]);
+
 test('the script is handed the sample rate as the relay reads it', function (mixed $configured, float $rate): void {
     $rendered = snippet(['sample_rate' => $configured])->render(['endpoint' => '/e']);
 

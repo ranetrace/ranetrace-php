@@ -324,12 +324,24 @@ test('an ignored errors entry that is not a non-empty string ignores nothing', f
         ->toBe('Error ignored based on pattern');
 });
 
-test('an ignored errors value that is not a list leaves the relay on the built-in patterns, as it leaves the script', function (): void {
-    $relay = relay(new ArrayBuffer, ['ignored_errors' => false]);
+test('an ignored errors value that is not a list leaves the relay on the built-in patterns, as it leaves the script', function (mixed $configured): void {
+    $relay = relay(new ArrayBuffer, ['ignored_errors' => $configured]);
 
     expect($relay->handleRequest(relayServer(), relayPayload(['message' => 'Script error.']))->body['message'])
         ->toBe('Error ignored based on pattern')
         ->and($relay->handleRequest(relayServer(), relayPayload(['message' => 'cart.total is not a function']))->body['message'])
+        ->toBe('Error received');
+})->with([
+    'false' => [false],
+    'null' => [null],
+    'an empty string' => [''],
+    'a comma string' => ['a,b'],
+]);
+
+test('an empty ignored errors list ignores nothing at the relay', function (): void {
+    $relay = relay(new ArrayBuffer, ['ignored_errors' => []]);
+
+    expect($relay->handleRequest(relayServer(), relayPayload(['message' => 'Script error.']))->body['message'])
         ->toBe('Error received');
 });
 

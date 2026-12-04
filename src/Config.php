@@ -236,7 +236,7 @@ final class Config
             'javascript_errors.timeout' => ['env' => 'RANETRACE_JAVASCRIPT_ERRORS_TIMEOUT', 'default' => 10, 'type' => 'int'],
             'javascript_errors.throttle' => ['env' => 'RANETRACE_JAVASCRIPT_ERRORS_THROTTLE', 'default' => '60,1', 'type' => 'string'],
             'javascript_errors.sample_rate' => ['env' => 'RANETRACE_JAVASCRIPT_ERRORS_SAMPLE_RATE', 'default' => 1.0, 'type' => 'float'],
-            'javascript_errors.ignored_errors' => ['env' => null, 'default' => self::DEFAULT_IGNORED_JAVASCRIPT_ERRORS, 'type' => 'array'],
+            'javascript_errors.ignored_errors' => ['env' => null, 'default' => self::DEFAULT_IGNORED_JAVASCRIPT_ERRORS, 'type' => 'as-configured'],
             'javascript_errors.capture_console_errors' => ['env' => 'RANETRACE_JAVASCRIPT_ERRORS_CAPTURE_CONSOLE_ERRORS', 'default' => false, 'type' => 'bool'],
             'javascript_errors.max_breadcrumbs' => ['env' => 'RANETRACE_JAVASCRIPT_ERRORS_MAX_BREADCRUMBS', 'default' => 20, 'type' => 'int'],
             'javascript_errors.allowed_origins' => ['env' => 'RANETRACE_JAVASCRIPT_ERRORS_ALLOWED_ORIGINS', 'default' => [], 'type' => 'array'],
@@ -332,10 +332,18 @@ final class Config
      * but whitespace then reads as missing everywhere, instead of switching
      * capture on and going out as a Bearer token the API refuses.
      *
+     * An `as-configured` value is handed on untouched, because its reader holds
+     * the rule for it and the Laravel SDK hands that reader the value raw: see
+     * {@see JavaScript\IgnoredErrors::patterns()}.
+     *
      * @throws InvalidArgumentException
      */
     private static function coerce(mixed $value, string $type, string $dotKey): mixed
     {
+        if ($type === 'as-configured') {
+            return $value;
+        }
+
         if ($type === 'key') {
             if ($value === null) {
                 return '';
