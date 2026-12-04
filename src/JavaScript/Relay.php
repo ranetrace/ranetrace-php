@@ -84,7 +84,7 @@ final class Relay
      * browser script draws before it sends a report, so what arrives is the
      * share the rate asked for already, and a second draw here would keep the
      * square of the rate. A rate of zero is the one value honoured here too,
-     * see {@see sampleRateIsZero()}.
+     * see {@see sampleRateIsOff()}.
      *
      * @param  array<string, mixed>  $server  Superglobal-shaped request context. `RANETRACE_SESSION_ID` is read as the caller's per-visit id and is hashed, never stored raw.
      * @param  array<string, mixed>  $payload  The decoded JSON body, entirely untrusted.
@@ -189,7 +189,7 @@ final class Relay
             ]);
         }
 
-        if ($this->sampleRateIsZero()) {
+        if ($this->sampleRateIsOff()) {
             return new RelayResponse(200, [
                 'success' => true,
                 'message' => 'Error sampled out',
@@ -506,7 +506,7 @@ final class Relay
      * carries the rate it was rendered with, and a bot or the host's own code
      * can post straight to the relay.
      */
-    private function sampleRateIsZero(): bool
+    private function sampleRateIsOff(): bool
     {
         return SampleRate::isOff($this->config->get('javascript_errors.sample_rate'));
     }
