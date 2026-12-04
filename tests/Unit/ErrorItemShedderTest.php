@@ -6,6 +6,7 @@ use Ranetrace\Php\Errors\ErrorItemShedder;
 use Ranetrace\Php\Errors\FrameCap;
 use Ranetrace\Php\Support\InternalLogger;
 use Ranetrace\Php\Support\ItemByteBudget;
+use Ranetrace\Php\Support\StringLimit;
 
 /**
  * How an over-budget error item gives up its frame fields: sources first, then
@@ -178,7 +179,7 @@ test('an error item over budget for other reasons never gets the truncation mark
 
     $frames = array_map(static fn (int $index): array => shedFrame($index, 50, true), range(0, 49));
     $item = [
-        ...shedItem($frames, [shedPrevious($frames, true)], str_repeat('m', 100_000)),
+        ...shedItem($frames, [shedPrevious($frames, true)], 'a'.str_repeat('→', 100_000)),
         'exception_context' => ['blob' => str_repeat('c', 100_000)],
     ];
 
@@ -188,7 +189,7 @@ test('an error item over budget for other reasons never gets the truncation mark
         ->and($capped['frames'])->toBe([])
         ->and($capped['frames_omitted'])->toBe(50)
         ->and($capped['previous'])->toBeNull()
-        ->and($capped['message'])->toEndWith('... (truncated)')
+        ->and($capped['message'])->toBe(mb_strcut($item['message'], 0, ItemByteBudget::MAX_ITEM_FIELD_BYTES, 'UTF-8').StringLimit::SUFFIX)
         ->and($capped['exception_context'])->toHaveKey('_truncated')
         ->and((string) json_encode([$capped['frames'], $capped['previous']]))->not->toContain('_truncated')
         ->and(shedBytes($capped))->toBeLessThanOrEqual(ItemByteBudget::MAX_ITEM_BYTES);

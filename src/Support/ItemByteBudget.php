@@ -82,10 +82,14 @@ final class ItemByteBudget
      * Within budget the item is returned untouched, byte for byte. Over budget,
      * an error item is first shrunk by {@see shrunkError()}, which keeps as
      * much of the error as fits, and is returned when that makes it fit; its
-     * `frames` and `previous` are exempt from the cut below. Then oversize
-     * strings are cut to the per-field budget and oversize sub-arrays are
-     * replaced wholesale by {@see PayloadSizer::capBytes()} (truncating a
-     * structure mid-way yields invalid JSON).
+     * strings, `frames` and `previous` are exempt from the cut below.
+     * {@see shrunkError()} has cut every string it should, and a string cut
+     * short of the field budget at a character boundary is over it with its
+     * suffix, so a second cut would keep part of that suffix. Then oversize
+     * strings of the other item types are cut to the per-field budget, and
+     * oversize sub-arrays are replaced wholesale by
+     * {@see PayloadSizer::capBytes()} (truncating a structure mid-way yields
+     * invalid JSON).
      *
      * An item still over budget after both is dropped outright, and is NOT
      * replaced with a marker payload: the wire shape is an allow-list per type,
@@ -132,7 +136,7 @@ final class ItemByteBudget
         }
 
         foreach ($payload as $key => $value) {
-            if ($isError && in_array($key, self::ERROR_FRAME_FIELDS, true)) {
+            if ($isError && (is_string($value) || in_array($key, self::ERROR_FRAME_FIELDS, true))) {
                 continue;
             }
 

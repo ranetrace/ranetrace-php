@@ -365,3 +365,57 @@ test('an error item over budget only because of its frames is shrunk by the shed
     expect($capped)->toBe(ErrorItemShedder::shed($item, ItemByteBudget::MAX_ITEM_BYTES))
         ->and($capped)->not->toBe($item);
 });
+
+test('an error item JSON cannot encode has its long strings cut once', function (): void {
+    $directory = tempDirectory();
+    $item = [
+        'message' => 'a'.str_repeat('→', 10_000),
+        'file' => 'app/Services/Service0.php',
+        'line' => 10,
+        'type' => 'RuntimeException',
+        'trace' => 'trace',
+        'exception_context' => ['ratio' => INF],
+        'frames' => [],
+        'frames_omitted' => 0,
+        'previous' => null,
+    ];
+
+    $capped = itemBudget($directory)->cap('errors', $item);
+
+    expect($capped)->toBe([
+        ...$item,
+        'message' => mb_strcut($item['message'], 0, ItemByteBudget::MAX_ITEM_FIELD_BYTES, 'UTF-8').StringLimit::SUFFIX,
+        'exception_context' => ['_truncated' => PayloadSizer::UNENCODABLE_REASON],
+    ])
+        ->and(internalLogContents($directory))->toContain('Captured item could not be encoded as JSON and a field was removed');
+});
+
+/**
+ * The bytes JSON cannot encode sit past the cut of the message, so the cut
+ * alone makes the item fit, and the throw-site source within it stays whole.
+ */
+test('an error item that fits once the bytes JSON cannot encode are cut away keeps its throw-site source whole', function (): void {
+    $context = str_repeat(str_repeat('x', 999)."\n", 11);
+    $item = [
+        'message' => 'a'.str_repeat('→', 5_000)."\xFF",
+        'file' => 'resources/views/orders/show.blade.php',
+        'line' => 6,
+        'type' => 'ErrorException',
+        'trace' => 'trace',
+        'context' => $context,
+        'highlight_line' => 6,
+        'frames' => [],
+        'frames_omitted' => 0,
+        'previous' => null,
+    ];
+
+    expect(PayloadSizer::encodedBytes($item))->toBeNull()
+        ->and(mb_strlen($context, '8bit'))->toBeGreaterThan(ItemByteBudget::MAX_ITEM_FIELD_BYTES);
+
+    $capped = itemBudget(tempDirectory())->cap('errors', $item);
+
+    expect($capped)->toBe([
+        ...$item,
+        'message' => mb_strcut($item['message'], 0, ItemByteBudget::MAX_ITEM_FIELD_BYTES, 'UTF-8').StringLimit::SUFFIX,
+    ]);
+});
