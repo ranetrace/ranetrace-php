@@ -3,6 +3,7 @@
 declare(strict_types=1);
 
 use Ranetrace\Php\JavaScript\CaptureScript;
+use Ranetrace\Php\Tests\Doubles\FakeHttpClient;
 
 /*
  * `JavaScriptCaptureScriptTest` and `JavaScriptCaptureScriptBuildTest` read the
@@ -154,7 +155,7 @@ test('at a sample rate of 0.5 half the errors reach the buffer', function (): vo
 
     $reports = reportsPostedFor($events, ['sampleRate' => 0.5], [0.2, 0.8]);
 
-    $sdk = capturingSdk(Ranetrace\Php\Tests\Doubles\FakeHttpClient::respondingWith(200), [
+    $sdk = capturingSdk(FakeHttpClient::respondingWith(200), [
         'javascript_errors' => ['enabled' => true, 'sample_rate' => 0.5],
     ]);
 

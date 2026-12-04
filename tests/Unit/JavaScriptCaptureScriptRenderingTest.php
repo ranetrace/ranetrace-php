@@ -2,6 +2,7 @@
 
 declare(strict_types=1);
 
+use Ranetrace\Php\Config;
 use Ranetrace\Php\JavaScript\CaptureScript;
 
 /**
@@ -57,8 +58,8 @@ test('the ignored errors a host passes are reduced to the non-empty strings', fu
     'a mixed list' => [['Script error.', '', null, 404, 1.5, true, ['nested'], 'Load failed'], ['Script error.', 'Load failed']],
     'a keyed list' => [['first' => 'Script error.', 'second' => ''], ['Script error.']],
     'an empty list' => [[], []],
-    'not a list at all' => ['Script error.', Ranetrace\Php\Config::DEFAULT_IGNORED_JAVASCRIPT_ERRORS],
-    'null' => [null, Ranetrace\Php\Config::DEFAULT_IGNORED_JAVASCRIPT_ERRORS],
+    'not a list at all' => ['Script error.', Config::DEFAULT_IGNORED_JAVASCRIPT_ERRORS],
+    'null' => [null, Config::DEFAULT_IGNORED_JAVASCRIPT_ERRORS],
 ]);
 
 test('the sample rate a host passes is read as the share of errors to send', function (mixed $configured, float $rendered): void {
