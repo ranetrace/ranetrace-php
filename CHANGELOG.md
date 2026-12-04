@@ -6,6 +6,8 @@ This file starts here, so releases before it are not recorded; the git history i
 
 ## [Unreleased]
 
+## [1.9.0] - 2026-12-04
+
 ### Added
 - **PHP 8.6 is supported**, and the test suite runs there. No code changed: the package already ran on it.
 
