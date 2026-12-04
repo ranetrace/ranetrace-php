@@ -62,6 +62,6 @@ final class StringLimit
             return $value;
         }
 
-        return mb_strcut($value, 0, $maxBytes - mb_strlen(self::SUFFIX, '8bit'), 'UTF-8').self::SUFFIX;
+        return mb_strcut($value, 0, $maxBytes - mb_strlen(self::SUFFIX, '8bit'), encoding: 'UTF-8').self::SUFFIX;
     }
 }
