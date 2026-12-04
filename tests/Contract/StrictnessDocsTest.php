@@ -3,6 +3,7 @@
 declare(strict_types=1);
 
 use Ranetrace\Php\Contract\WireContract;
+use Ranetrace\Php\Tests\Contract\DescriptorValidator;
 
 /*
  * `CLAUDE.md` and `AGENTS.md` each say which requests the API refuses for an
@@ -39,7 +40,7 @@ function requestsDocumentedAs(bool $strict): array
     $names = [];
 
     foreach ($fixtures as $key => $fixture) {
-        if (fixtureIsStrict($key, $fixture) === $strict) {
+        if (DescriptorValidator::isStrict($key, $fixture) === $strict) {
             $names[] = STRICTNESS_DOC_NAMES[$key];
         }
     }
@@ -47,22 +48,6 @@ function requestsDocumentedAs(bool $strict): array
     sort($names);
 
     return $names;
-}
-
-/**
- * What a fixture says of an extra key. A fixture that does not say is not
- * read as tolerant: it would then be documented as an endpoint that drops the
- * key, on no evidence.
- *
- * @param  array<string, mixed>  $fixture
- */
-function fixtureIsStrict(string $key, array $fixture): bool
-{
-    if (! is_bool($fixture['strict_fields'] ?? null)) {
-        throw new UnexpectedValueException("The {$key} fixture does not say `strict_fields` as true or false.");
-    }
-
-    return $fixture['strict_fields'];
 }
 
 /**
@@ -101,14 +86,6 @@ function requestsNamedIn(string $sentence): array
 test('every fixture has the name the two files call it by', function (): void {
     expect(array_keys(STRICTNESS_DOC_NAMES))->toEqualCanonicalizing(['heartbeat', ...WireContract::describedItemTypes()]);
 });
-
-test('a fixture that does not say whether it is strict is refused, not read as tolerant', function (array $fixture): void {
-    expect(fn (): bool => fixtureIsStrict('events', $fixture))->toThrow(UnexpectedValueException::class);
-})->with([
-    'no key' => [['fields' => []]],
-    'null' => [['strict_fields' => null]],
-    'a word' => [['strict_fields' => 'yes']],
-]);
 
 test('CLAUDE.md names the requests that refuse an extra key and the ones that drop it as the fixtures do', function (): void {
     expect(requestsNamedIn(strictnessDocSentence('CLAUDE.md', '(`strict_fields: true`)')))->toBe(requestsDocumentedAs(true))

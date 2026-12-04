@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Ranetrace\Php\Tests\Contract;
 
 use Ranetrace\Php\Contract\WireContract;
+use UnexpectedValueException;
 
 /**
  * Checks a fixture example against the field descriptors in the same fixture.
@@ -99,7 +100,25 @@ final class DescriptorValidator
     {
         $spec = WireContract::item($type);
 
-        return self::violations($spec['fields'], $item, ($spec['strict_fields'] ?? false) === true);
+        return self::violations($spec['fields'], $item, self::isStrict($type, $spec));
+    }
+
+    /**
+     * What a fixture says of an extra key. A fixture that does not say is not
+     * read as tolerant: it would then be held and documented as an endpoint
+     * that drops the key, on no evidence.
+     *
+     * @param  array<string, mixed>  $fixture
+     *
+     * @throws UnexpectedValueException When `strict_fields` is not true or false.
+     */
+    public static function isStrict(string $name, array $fixture): bool
+    {
+        if (! is_bool($fixture['strict_fields'] ?? null)) {
+            throw new UnexpectedValueException("The {$name} fixture does not say `strict_fields` as true or false.");
+        }
+
+        return $fixture['strict_fields'];
     }
 
     /**

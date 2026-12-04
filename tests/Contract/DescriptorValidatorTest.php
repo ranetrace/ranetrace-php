@@ -4,6 +4,14 @@ declare(strict_types=1);
 
 use Ranetrace\Php\Tests\Contract\DescriptorValidator;
 
+test('a fixture that does not say whether it is strict is refused, not read as tolerant', function (array $fixture): void {
+    expect(fn (): bool => DescriptorValidator::isStrict('events', $fixture))->toThrow(UnexpectedValueException::class);
+})->with([
+    'no key' => [['fields' => []]],
+    'null' => [['strict_fields' => null]],
+    'a word' => [['strict_fields' => 'yes']],
+]);
+
 /**
  * The union `type` is the lint's own notation, so what it accepts is pinned
  * here rather than left to whichever fixture happens to use it.
