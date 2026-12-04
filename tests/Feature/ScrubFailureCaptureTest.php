@@ -66,7 +66,7 @@ test('an error whose scrub fails is sent with its free-form strings redacted and
  * a string the scrubber fails on for the same reason. A line per string would
  * fill the daily log file with one cause.
  */
-test('an error whose scrub fails writes each cause to the internal log once, not once per string', function (): void {
+test('an error whose scrub fails writes one line per kind of string, not one per string', function (): void {
     $directory = tempDirectory();
     $sdk = scrubFailureSdk(FakeHttpClient::respondingWith(200), [
         'buffer_path' => $directory,
