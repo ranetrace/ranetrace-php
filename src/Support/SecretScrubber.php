@@ -581,8 +581,9 @@ final class SecretScrubber implements Scrubber
      * A cause such as a pattern PCRE cannot compile fails every string alike:
      * the message, the trace and each source window of one error, some sixty
      * strings with a deep stack. A line for each fills the daily log file
-     * with one fact, so the first failure is written, with the size of the
-     * string it happened on, and the same failure after it is not.
+     * with one fact, so the first failure is written, with the length of the
+     * string or the line count of the window it happened on, and the same
+     * failure after it is not.
      *
      * Once a day and not once for good, because the log is a file per day and
      * a long-running process keeps one scrubber: every day's file of a
