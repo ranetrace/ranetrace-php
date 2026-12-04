@@ -8,9 +8,9 @@ namespace Ranetrace\Php\JavaScript;
  * `javascript_errors.sample_rate` as every one of its readers applies it.
  *
  * The browser script draws against the rate before it sends a report, and the
- * relay stores nothing at a rate of zero. Both take the rate from here, and
- * so do the view and the route of the Laravel SDK, so a value that is not a
- * rate cannot switch capture off in one place and leave it on in another.
+ * relay stores nothing at a rate of zero. Every reader of the rate, in either
+ * SDK, reads it here, so a value that is not a rate cannot switch capture off
+ * in one place and leave it on in another.
  */
 final class SampleRate
 {
