@@ -1312,7 +1312,7 @@ final class SecretTextRedactor
     {
         $from = max(0, $offset - 16);
 
-        return str_ends_with(mb_rtrim(mb_substr($text, $from, $offset - $from, '8bit'), " \t", encoding: 'UTF-8'), '<<<');
+        return str_ends_with(mb_rtrim(mb_substr($text, $from, $offset - $from, '8bit'), " \t", '8bit'), '<<<');
     }
 
     /**
@@ -1534,7 +1534,7 @@ final class SecretTextRedactor
         }
 
         $read = mb_substr($line, 0, $matches[0][1], '8bit');
-        $read = mb_trim($read, " \t", encoding: 'UTF-8') === '' ? $lineBefore : $read;
+        $read = mb_trim($read, " \t", '8bit') === '' ? $lineBefore : $read;
 
         if ($read === '') {
             return null;
