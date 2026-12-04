@@ -98,8 +98,8 @@ function requestsNamedIn(string $sentence): array
     return $names;
 }
 
-test('every fixture says whether it is strict, so the lists below are complete', function (): void {
-    expect([...requestsDocumentedAs(true), ...requestsDocumentedAs(false)])->toHaveCount(count(STRICTNESS_DOC_NAMES));
+test('every fixture has the name the two files call it by', function (): void {
+    expect(array_keys(STRICTNESS_DOC_NAMES))->toEqualCanonicalizing(['heartbeat', ...WireContract::describedItemTypes()]);
 });
 
 test('a fixture that does not say whether it is strict is refused, not read as tolerant', function (array $fixture): void {
