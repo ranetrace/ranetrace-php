@@ -61,6 +61,28 @@ test('the ignored errors a host passes are reduced to the non-empty strings', fu
     'null' => [null, Ranetrace\Php\Config::DEFAULT_IGNORED_JAVASCRIPT_ERRORS],
 ]);
 
+test('the sample rate a host passes is read as the share of errors to send', function (mixed $configured, float $rendered): void {
+    expect(capturedScriptConfig(CaptureScript::withConfig(['sampleRate' => $configured]))['sampleRate'])->toBe($rendered);
+})->with([
+    'a share' => [0.25, 0.25],
+    'a numeric string' => ['0.25', 0.25],
+    'an empty string' => ['', 1.0],
+    'a word' => ['half', 1.0],
+    'null' => [null, 1.0],
+    'zero' => [0, 0.0],
+    'above one' => [3, 1.0],
+]);
+
+test('the breadcrumb count a host passes is read as a whole number', function (mixed $configured, int $rendered): void {
+    expect(capturedScriptConfig(CaptureScript::withConfig(['maxBreadcrumbs' => $configured]))['maxBreadcrumbs'])->toBe($rendered);
+})->with([
+    'a number' => [5, 5],
+    'a numeric string' => ['5', 5],
+    'an empty string' => ['', 20],
+    'null' => [null, 20],
+    'a word' => ['many', 20],
+]);
+
 test('a sample rate of 1.0 stays spelled as a float', function (): void {
     expect(CaptureScript::withConfig(['sampleRate' => 1.0]))->toContain('{"sampleRate":1.0}');
 });

@@ -84,6 +84,16 @@ test('it defaults to the shared ignored error list so the script and the relay f
         ->and($config['maxBreadcrumbs'])->toBe(20);
 });
 
+test('an environment variable left empty gives the script the default sample rate and breadcrumb count', function (): void {
+    withEnv('RANETRACE_JAVASCRIPT_ERRORS_SAMPLE_RATE', '');
+    withEnv('RANETRACE_JAVASCRIPT_ERRORS_MAX_BREADCRUMBS', '');
+
+    $config = capturedScriptConfig(snippet()->render(['endpoint' => '/e']));
+
+    expect($config['sampleRate'])->toBe(1.0)
+        ->and($config['maxBreadcrumbs'])->toBe(20);
+});
+
 test('a configured ignored error list replaces the defaults in the script', function (): void {
     $rendered = snippet(['ignored_errors' => ['Only this one']])->render(['endpoint' => '/e']);
 

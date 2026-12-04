@@ -70,9 +70,13 @@ final class CaptureScript
     /**
      * The script body, ready to be placed inside a `<script>` tag.
      *
-     * `ignoredErrors` is reduced to the entries {@see IgnoredErrors} keeps,
-     * whoever built the config: the script calls a string method on every
-     * entry and finds an empty string in every message.
+     * `sampleRate`, `maxBreadcrumbs` and `ignoredErrors` are read here,
+     * whoever built the config, through {@see SampleRate::of()},
+     * {@see MaxBreadcrumbs::of()} and {@see IgnoredErrors::patterns()}, which
+     * say why each value is read the way it is. A key the host leaves out
+     * stays out. `captureConsoleErrors` is left to each host, because Laravel's
+     * `env()` leaves `'1'` a string, which a strict reading here would take as
+     * off.
      *
      * @param  array<string, mixed>  $config  The runtime config the script reads. `endpoint`, `enabled`, `sampleRate`, `captureConsoleErrors`, `maxBreadcrumbs` and `ignoredErrors` are what it looks for; `csrfToken` is honoured when present.
      *
@@ -80,6 +84,14 @@ final class CaptureScript
      */
     public static function withConfig(array $config): string
     {
+        if (array_key_exists('sampleRate', $config)) {
+            $config['sampleRate'] = SampleRate::of($config['sampleRate']);
+        }
+
+        if (array_key_exists('maxBreadcrumbs', $config)) {
+            $config['maxBreadcrumbs'] = MaxBreadcrumbs::of($config['maxBreadcrumbs']);
+        }
+
         if (array_key_exists('ignoredErrors', $config)) {
             $config['ignoredErrors'] = IgnoredErrors::patterns($config['ignoredErrors']);
         }

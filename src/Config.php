@@ -6,6 +6,7 @@ namespace Ranetrace\Php;
 
 use Composer\Autoload\ClassLoader;
 use InvalidArgumentException;
+use Ranetrace\Php\JavaScript\MaxBreadcrumbs;
 use ReflectionClass;
 
 /**
@@ -238,7 +239,7 @@ final class Config
             'javascript_errors.sample_rate' => ['env' => 'RANETRACE_JAVASCRIPT_ERRORS_SAMPLE_RATE', 'default' => 1.0, 'type' => 'float'],
             'javascript_errors.ignored_errors' => ['env' => null, 'default' => self::DEFAULT_IGNORED_JAVASCRIPT_ERRORS, 'type' => 'as-configured'],
             'javascript_errors.capture_console_errors' => ['env' => 'RANETRACE_JAVASCRIPT_ERRORS_CAPTURE_CONSOLE_ERRORS', 'default' => false, 'type' => 'bool'],
-            'javascript_errors.max_breadcrumbs' => ['env' => 'RANETRACE_JAVASCRIPT_ERRORS_MAX_BREADCRUMBS', 'default' => 20, 'type' => 'int'],
+            'javascript_errors.max_breadcrumbs' => ['env' => 'RANETRACE_JAVASCRIPT_ERRORS_MAX_BREADCRUMBS', 'default' => MaxBreadcrumbs::DEFAULT, 'type' => 'int'],
             'javascript_errors.allowed_origins' => ['env' => 'RANETRACE_JAVASCRIPT_ERRORS_ALLOWED_ORIGINS', 'default' => [], 'type' => 'array'],
 
             'batch.max_buffer_size' => ['env' => 'RANETRACE_BATCH_MAX_BUFFER_SIZE', 'default' => 5000, 'type' => 'int'],

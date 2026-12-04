@@ -63,23 +63,21 @@ final class Snippet
     }
 
     /**
-     * The runtime config the browser script reads.
+     * The runtime config the browser script reads. `sampleRate`,
+     * `maxBreadcrumbs` and `ignoredErrors` are handed over as configured,
+     * because {@see CaptureScript::withConfig()} reads them for every host.
      *
-     * @return array{endpoint: string, enabled: bool, sampleRate: float, captureConsoleErrors: bool, maxBreadcrumbs: int, ignoredErrors: array<int, string>}
+     * @return array{endpoint: string, enabled: bool, sampleRate: mixed, captureConsoleErrors: bool, maxBreadcrumbs: mixed, ignoredErrors: mixed}
      */
     private function runtimeConfig(string $endpoint): array
     {
-        $maxBreadcrumbs = $this->config->get('javascript_errors.max_breadcrumbs', 20);
-
         return [
             'endpoint' => $endpoint,
             'enabled' => true,
-            'sampleRate' => SampleRate::of($this->config->get('javascript_errors.sample_rate')),
+            'sampleRate' => $this->config->get('javascript_errors.sample_rate'),
             'captureConsoleErrors' => $this->config->get('javascript_errors.capture_console_errors') === true,
-            'maxBreadcrumbs' => is_numeric($maxBreadcrumbs) ? (int) $maxBreadcrumbs : 20,
-            'ignoredErrors' => IgnoredErrors::patterns(
-                $this->config->get('javascript_errors.ignored_errors', Config::DEFAULT_IGNORED_JAVASCRIPT_ERRORS),
-            ),
+            'maxBreadcrumbs' => $this->config->get('javascript_errors.max_breadcrumbs'),
+            'ignoredErrors' => $this->config->get('javascript_errors.ignored_errors'),
         ];
     }
 }
