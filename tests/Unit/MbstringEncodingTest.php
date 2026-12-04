@@ -60,7 +60,8 @@ function mbstringCallsWithoutAnEncoding(string $source): array
         for ($position = $index + 1; isset($tokens[$position]); $position++) {
             $current = $tokens[$position];
 
-            if (in_array($current, ['(', '[', '{'], true)) {
+            // An interpolation opens with a token of its own and closes with a plain `}`.
+            if (in_array($current, ['(', '[', '{'], true) || (is_array($current) && in_array($current[0], [T_CURLY_OPEN, T_DOLLAR_OPEN_CURLY_BRACES], true))) {
                 $depth++;
             } elseif (in_array($current, [')', ']', '}'], true) && --$depth === 0) {
                 break;
@@ -129,4 +130,7 @@ test('the guard reads a call with and without an encoding', function (string $ca
     'a named encoding from a variable' => ['mb_strlen($value, encoding: $encoding)', ['mb_strlen:2']],
     'a named encoding that is not one of the two' => ["mb_strlen(\$value, encoding: 'ASCII')", ['mb_strlen:2']],
     'a named encoding in the place of another argument' => ["mb_substr(\$value, 0, encoding: '8bit')", []],
+    'an interpolated argument before an inner encoding' => ["mb_strtolower(htmlspecialchars(\"{\$name}\", encoding: 'UTF-8'))", ['mb_strtolower:2']],
+    'an interpolated argument with an encoding' => ["mb_strlen(\"{\$name}\", 'UTF-8')", []],
+    'a dollar-brace interpolation before an inner encoding' => ["mb_strtolower(htmlspecialchars(\"\${name}\", encoding: 'UTF-8'))", ['mb_strtolower:2']],
 ]);
