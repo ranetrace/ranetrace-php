@@ -21,13 +21,6 @@ function scrubSourceLine(string $line): string
     return scrubber()->scrubSource([$line])[0];
 }
 
-function scrubberInternalLog(string $directory): string
-{
-    $files = glob($directory.'/internal-*.log') ?: [];
-
-    return $files === [] ? '' : (string) file_get_contents($files[0]);
-}
-
 /**
  * How many times longer the large input of a shape may take to scrub than the
  * small one. The large input is four times the small one, so a linear scrub
@@ -1465,7 +1458,7 @@ test('scrubSource redacts the whole window when PCRE gives up, and says so in th
     }
 
     expect($result)->toBe(['[REDACTED]', '[REDACTED]', '[REDACTED]'])
-        ->and(scrubberInternalLog($directory))->toContain('source window failed');
+        ->and(internalLogContents($directory))->toContain('source window failed');
 });
 
 test('the growth check tells fourfold growth from sixteenfold', function (int $small, int $large, bool $isLinear): void {
@@ -1764,8 +1757,69 @@ test('scrubString redacts the whole value when PCRE gives up, and says so in the
     }
 
     expect($result)->toBe('[REDACTED]')
-        ->and(scrubberInternalLog($directory))->toContain('WARNING')
+        ->and(internalLogContents($directory))->toContain('WARNING')
         ->toContain('Backtrack limit');
+});
+
+/**
+ * PCRE gives up in two ways here, each with its own message. JIT is off and
+ * the extra key makes the pattern one no other test compiled, because a
+ * pattern PHP already holds JIT-compiled ignores the depth limit.
+ */
+test('a scrubber that fails for a second reason says so again', function (): void {
+    $directory = tempDirectory();
+    $scrubber = scrubber(['buffer_path' => $directory, 'scrubbing' => ['extra_keys' => ['only_'.bin2hex(random_bytes(6))]]]);
+    $value = str_repeat('token', 400);
+
+    try {
+        ini_set('pcre.jit', '0');
+        ini_set('pcre.recursion_limit', '1');
+        $first = [$scrubber->scrubString($value), $scrubber->scrubString($value.'s')];
+
+        ini_restore('pcre.recursion_limit');
+        ini_set('pcre.backtrack_limit', '10');
+        $second = $scrubber->scrubString($value);
+    } finally {
+        ini_restore('pcre.backtrack_limit');
+        ini_restore('pcre.recursion_limit');
+        ini_restore('pcre.jit');
+    }
+
+    $log = internalLogContents($directory);
+
+    expect([...$first, $second])->toBe(['[REDACTED]', '[REDACTED]', '[REDACTED]'])
+        ->and(mb_substr_count($log, 'Secret scrubbing of a free-form string failed'))->toBe(2)
+        ->and($log)->toContain('Recursion limit exhausted')
+        ->toContain('Backtrack limit exhausted');
+});
+
+/**
+ * The internal log is a file per day, and a queue worker or an application
+ * server keeps one scrubber for as long as it runs. A cause written once for
+ * the life of the process would be missing from every file after the first,
+ * the ones somebody opens when today's items read `[REDACTED]`.
+ */
+test('a scrubber that keeps failing names the cause again on a later day', function (): void {
+    $directory = tempDirectory();
+    $scrubber = scrubber(['buffer_path' => $directory]);
+    $value = str_repeat('token', 400);
+    $reported = new ReflectionProperty($scrubber, 'reportedFailures');
+
+    try {
+        ini_set('pcre.backtrack_limit', '10');
+        $scrubber->scrubString($value);
+
+        // What the scrubber holds once the day has turned: the same causes,
+        // last written on an earlier day.
+        $reported->setValue($scrubber, array_map(static fn (): string => '2026-01-01', $reported->getValue($scrubber)));
+
+        $scrubber->scrubString($value);
+        $scrubber->scrubString($value);
+    } finally {
+        ini_restore('pcre.backtrack_limit');
+    }
+
+    expect(mb_substr_count(internalLogContents($directory), 'Secret scrubbing of a free-form string failed'))->toBe(2);
 });
 
 test('scrubString stays linear on long runs of word characters', function (Closure $shape): void {
@@ -2059,7 +2113,7 @@ test('a resolver that throws leaves the path unscrubbed instead of breaking the 
     );
 
     expect($result)->toBe(['url' => '/reset-password/AAA?token=[REDACTED]'])
-        ->and(scrubberInternalLog($directory))->toContain('the router is not booted');
+        ->and(internalLogContents($directory))->toContain('the router is not booted');
 });
 
 test('scrubUrl redacts a query-shaped fragment', function (string $url, string $expected): void {
@@ -2855,5 +2909,5 @@ test('scrubDeep redacts a value whose value pass fails, and says so in the inter
     }
 
     expect($result)->toBe(['note' => '[REDACTED]', 'count' => 3])
-        ->and(scrubberInternalLog($directory))->toContain('Secret scrubbing of a value failed');
+        ->and(internalLogContents($directory))->toContain('Secret scrubbing of a value failed');
 });
