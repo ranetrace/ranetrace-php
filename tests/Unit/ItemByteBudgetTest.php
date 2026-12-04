@@ -452,6 +452,8 @@ test('an error item still over budget with its throw-site source cut sheds from 
     ];
     $cut = [...$item, 'context' => str_repeat($line, 4), 'highlight_line' => 3];
 
+    expect(PayloadSizer::encodedBytes($cut))->toBeGreaterThan(ItemByteBudget::MAX_ITEM_BYTES);
+
     $capped = itemBudget(tempDirectory())->cap('errors', $item);
 
     expect($capped)->toBe(ErrorItemShedder::shed($cut, ItemByteBudget::MAX_ITEM_BYTES))
