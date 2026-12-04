@@ -62,8 +62,8 @@ function budgetFrames(int $count, int $sourceLineLength): array
 
 /**
  * An error item with twenty frames and one previous exception of twenty frames
- * of its own, every frame and the throw site carrying a source of eleven
- * `$sourceLineLength`-character lines.
+ * of its own, every frame and the previous exception's throw site carrying a
+ * source of eleven `$sourceLineLength`-character lines. It has no `context`.
  *
  * @return array<string, mixed>
  */
