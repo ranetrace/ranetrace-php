@@ -14,10 +14,23 @@ use Ranetrace\Php\Config;
  * here, so a misconfigured entry cannot mean one thing on the server and
  * another in the browser: there an empty string is found in every message,
  * which silences every error, and anything that is not a string throws inside
- * the script's own capture path.
+ * the script's own capture path. A relay asks {@see matches()}, so the server
+ * side of the match is written once for both SDKs.
  */
 final class IgnoredErrors
 {
+    /**
+     * Whether the message holds one of the {@see patterns()}, in any case: the
+     * match the browser script makes before it sends a report.
+     */
+    public static function matches(mixed $configured, string $message): bool
+    {
+        return array_any(
+            self::patterns($configured),
+            static fn (string $pattern): bool => mb_stripos($message, $pattern, encoding: 'UTF-8') !== false,
+        );
+    }
+
     /**
      * The entries that can be matched against a message: the non-empty
      * strings, in their configured order. Every other entry is passed over,

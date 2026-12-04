@@ -182,7 +182,7 @@ final class Relay
 
         $message = (string) $payload['message'];
 
-        if ($this->isIgnored($message)) {
+        if (IgnoredErrors::matches($this->config->get('javascript_errors.ignored_errors', Config::DEFAULT_IGNORED_JAVASCRIPT_ERRORS), $message)) {
             return new RelayResponse(200, [
                 'success' => true,
                 'message' => 'Error ignored based on pattern',
@@ -497,15 +497,6 @@ final class Relay
         }
 
         return is_array($value) && $value === [];
-    }
-
-    private function isIgnored(string $message): bool
-    {
-        $patterns = IgnoredErrors::patterns(
-            $this->config->get('javascript_errors.ignored_errors', Config::DEFAULT_IGNORED_JAVASCRIPT_ERRORS),
-        );
-
-        return array_any($patterns, static fn (string $pattern): bool => mb_stripos($message, $pattern, encoding: 'UTF-8') !== false);
     }
 
     /**
