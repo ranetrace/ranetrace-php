@@ -2,6 +2,7 @@
 
 declare(strict_types=1);
 
+use Ranetrace\Php\Contract\WireContract;
 use Ranetrace\Php\Tests\Contract\DescriptorValidator;
 
 test('a fixture that does not say whether it is strict is refused, not read as tolerant', function (array $fixture): void {
@@ -11,6 +12,13 @@ test('a fixture that does not say whether it is strict is refused, not read as t
     'null' => [['strict_fields' => null]],
     'a word' => [['strict_fields' => 'yes']],
 ]);
+
+test('an emitted item is refused an extra key that its tolerant endpoint would drop', function (): void {
+    $item = [...WireContract::item('events')['examples']['full'], 'extra' => 1];
+
+    expect(DescriptorValidator::violationsOf('events', $item))->toBe([])
+        ->and(DescriptorValidator::violationsOfEmitted('events', $item))->toHaveCount(1);
+});
 
 /**
  * The union `type` is the lint's own notation, so what it accepts is pinned
