@@ -80,29 +80,11 @@ function contractEmittedPayloads(): array
     return $payloads;
 }
 
-test('every emitted key is a field the endpoint declares', function (string $type): void {
+test('every emitted item satisfies its field spec, with no key outside it', function (string $type): void {
     $payload = contractEmittedPayloads()[$type];
-    $declared = DescriptorValidator::topLevelKeys(WireContract::item($type)['fields']);
 
     expect($payload)->not->toBe([])
-        ->and(array_diff(array_keys($payload), $declared))->toBe([]);
-})->with(WireContract::itemTypes());
-
-test('every field the endpoint requires is emitted and not null', function (string $type): void {
-    $payload = contractEmittedPayloads()[$type];
-    $missing = [];
-
-    foreach (WireContract::item($type)['fields'] as $field => $descriptor) {
-        if (str_contains((string) $field, '.') || ($descriptor['required'] ?? false) !== true) {
-            continue;
-        }
-
-        if (! array_key_exists($field, $payload) || $payload[$field] === null) {
-            $missing[] = (string) $field;
-        }
-    }
-
-    expect($missing)->toBe([]);
+        ->and(DescriptorValidator::violationsOfEmitted($type, $payload))->toBe([]);
 })->with(WireContract::itemTypes());
 
 /**
@@ -137,37 +119,20 @@ test('the emitted browser info keys are exactly the ones the fixture declares', 
         ->toBe([...ErrorItemBuilder::BROWSER_INFO_KEYS, 'name', 'version']);
 });
 
-test('the emitted javascript error satisfies the field spec, its id and the browser name and version included', function (): void {
-    $payload = contractEmittedPayloads()['javascript_errors'];
-
-    expect($payload)->toHaveKey('id')
-        ->and($payload['browser_info'])
+test('the emitted javascript error names the browser and its version', function (): void {
+    expect(contractEmittedPayloads()['javascript_errors']['browser_info'])
         ->name->toBe('Chrome')
-        ->version->toBe('140')
-        ->and(DescriptorValidator::violationsOfEmitted('javascript_errors', $payload))->toBe([]);
+        ->version->toBe('140');
 });
 
 /**
- * The event's `id` is the one field the backend checks for its form alone, so
- * the id the builder makes is held to the fixture's rule for it.
+ * The fixtures mark `id` as not required, so the field spec passes an item
+ * without one. The builder makes one for each item, and the field spec holds
+ * its form.
  */
-test('the emitted event satisfies the field spec, its id included', function (): void {
-    $payload = contractEmittedPayloads()['events'];
-
-    expect($payload)->toHaveKey('id')
-        ->and(DescriptorValidator::violationsOfEmitted('events', $payload))->toBe([]);
-});
-
-/**
- * The errors endpoint allow-lists its fields, so the error item's `id` is held
- * to the fixture's strict field set as well as to its rule for the form.
- */
-test('the emitted error satisfies the strict field spec, its id included', function (): void {
-    $payload = contractEmittedPayloads()['errors'];
-
-    expect($payload)->toHaveKey('id')
-        ->and(DescriptorValidator::violationsOfEmitted('errors', $payload))->toBe([]);
-});
+test('the emitted item carries an id', function (string $type): void {
+    expect(contractEmittedPayloads()[$type])->toHaveKey('id');
+})->with(['errors', 'events', 'javascript_errors']);
 
 /**
  * The SDK cuts an event to the events endpoint's two size checks, so its
