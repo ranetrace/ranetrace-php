@@ -10,13 +10,8 @@ use Ranetrace\Php\Errors\ErrorItemShedder;
  * Holds one captured item to the per-item JSON byte budget, on its way to the
  * buffer.
  *
- * Ported from `ranetrace/ranetrace-laravel`
- * (`src/Jobs/BaseRanetraceJob::capItemBytes()`), where every capture path runs
- * through one base job. The budget, the per-field budget, the truncation suffix
- * and the drop decision are shared semantics and must not drift between the two
- * SDKs: the same oversize item has to be shrunk or dropped identically, or the
- * two produce different payloads for the same input and the difference surfaces
- * as a backend rejection rather than as a test failure here.
+ * Both SDKs hold their items to the budget through this class,
+ * `ranetrace/ranetrace-laravel` from `BaseRanetraceJob`.
  *
  * Why the budget exists at all: the worker's batch trimmer always keeps at
  * least one item, because a single item cannot be split. So one item above the
@@ -100,12 +95,11 @@ final class ItemByteBudget
      * invalid JSON).
      *
      * An item still over budget after both is dropped outright, and is NOT
-     * replaced with a marker payload: the wire shape is an allow-list per type,
-     * so a top-level marker key belongs to no type and the backend's strict
-     * field matching would refuse the item anyway, out of the SDK's sight.
-     * Dropping it here loses the same one item, and the internal log keeps
-     * that loss visible. The nested `_truncated`
-     * marker inside a free-shape field is a different thing and stays allowed;
+     * replaced with a marker payload: a marker payload has none of the
+     * type's required fields, so every endpoint would refuse it anyway, out
+     * of the SDK's sight. Dropping it here loses the same one item, and the
+     * internal log keeps that loss visible. The nested `_truncated` marker
+     * inside a free-shape field is a different thing and stays allowed;
      * `contract/envelope.json` records both rules.
      *
      * An item JSON cannot encode is over every budget, never zero bytes, so it
