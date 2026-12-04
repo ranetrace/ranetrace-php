@@ -682,7 +682,8 @@ test('an error item over the per-item byte budget is shrunk before it is buffere
 
     expect(array_keys($payload))->toBe(errorPayloadKeys())
         ->and($payload['message'])->toEndWith('... (truncated)')
-        ->and($payload['context'])->toEndWith('... (truncated)')
+        ->and($payload['context'])->toBe(str_repeat('→', 2_000)."\n")
+        ->and($payload['highlight_line'])->toBe(1)
         ->and($payload)->not->toHaveKey('_truncated')
         ->and(mb_strlen((string) json_encode($payload), '8bit'))->toBeLessThanOrEqual(ItemByteBudget::MAX_ITEM_BYTES);
 });
