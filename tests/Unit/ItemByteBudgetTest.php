@@ -92,6 +92,14 @@ function budgetErrorItem(int $sourceLineLength, string $message = 'boom', string
 }
 
 /**
+ * The value as the budget cuts a string over the field budget.
+ */
+function budgetFieldCut(string $value): string
+{
+    return mb_strcut($value, 0, ItemByteBudget::MAX_ITEM_FIELD_BYTES, encoding: 'UTF-8').StringLimit::SUFFIX;
+}
+
+/**
  * Eleven source lines, each starting with its line number and padded to
  * `$length` characters with a character outside ASCII: two bytes in UTF-8,
  * six once JSON escapes it.
@@ -264,7 +272,7 @@ test('an error item over budget because of its long strings has them cut and kee
     $capped = itemBudget($directory)->cap('errors', $item);
 
     expect($capped)->not->toBeNull()
-        ->and($capped['message'])->toBe(mb_strcut($item['message'], 0, ItemByteBudget::MAX_ITEM_FIELD_BYTES).StringLimit::SUFFIX)
+        ->and($capped['message'])->toBe(budgetFieldCut($item['message']))
         ->and($capped['trace'])->toBe($item['trace'])
         ->and($capped['frames'])->toBe($item['frames'])
         ->and($capped['frames_omitted'])->toBe($item['frames_omitted'])
@@ -279,8 +287,8 @@ test('an error item still over budget once its strings are cut sheds frame sourc
     $item = budgetErrorItem(200, str_repeat('→', 10_000), str_repeat('→', 5_000));
     $cut = [
         ...$item,
-        'message' => mb_strcut($item['message'], 0, ItemByteBudget::MAX_ITEM_FIELD_BYTES).StringLimit::SUFFIX,
-        'trace' => mb_strcut($item['trace'], 0, ItemByteBudget::MAX_ITEM_FIELD_BYTES).StringLimit::SUFFIX,
+        'message' => budgetFieldCut($item['message']),
+        'trace' => budgetFieldCut($item['trace']),
     ];
 
     expect(PayloadSizer::encodedBytes($cut))->toBeGreaterThan(ItemByteBudget::MAX_ITEM_BYTES);
@@ -366,7 +374,7 @@ test('a throw-site source cut to fit keeps whole lines from both sides of the li
     $lines = throwSiteLines(1_000);
     $item = throwSiteItem(implode("\n", $lines), 6);
 
-    expect(PayloadSizer::encodedBytes([...$item, 'message' => mb_strcut($item['message'], 0, ItemByteBudget::MAX_ITEM_FIELD_BYTES, 'UTF-8').StringLimit::SUFFIX]))
+    expect(PayloadSizer::encodedBytes([...$item, 'message' => budgetFieldCut($item['message'])]))
         ->toBeGreaterThan(ItemByteBudget::MAX_ITEM_BYTES);
 
     $capped = itemBudget(tempDirectory())->cap('errors', $item);
@@ -408,7 +416,7 @@ test('a line that threw too long for the field budget on its own is kept alone a
 
     $capped = itemBudget(tempDirectory())->cap('errors', throwSiteItem(implode("\n", $lines), 6));
 
-    expect($capped['context'])->toBe(mb_strcut($lines[5]."\n", 0, ItemByteBudget::MAX_ITEM_FIELD_BYTES, 'UTF-8').StringLimit::SUFFIX)
+    expect($capped['context'])->toBe(budgetFieldCut($lines[5]."\n"))
         ->and($capped['highlight_line'])->toBe(1);
 });
 
@@ -417,7 +425,7 @@ test('a throw-site source whose highlight names none of its lines is cut from it
 
     $capped = itemBudget(tempDirectory())->cap('errors', throwSiteItem($context, $highlightLine));
 
-    expect($capped['context'])->toBe(mb_strcut($context, 0, ItemByteBudget::MAX_ITEM_FIELD_BYTES, 'UTF-8').StringLimit::SUFFIX)
+    expect($capped['context'])->toBe(budgetFieldCut($context))
         ->and($capped['highlight_line'])->toBe($highlightLine);
 })->with([
     'null' => [null],
@@ -434,8 +442,8 @@ test('a throw-site source with no highlight is cut from its end, and the item ge
 
     expect($capped)->toBe([
         ...$item,
-        'message' => mb_strcut($item['message'], 0, ItemByteBudget::MAX_ITEM_FIELD_BYTES, 'UTF-8').StringLimit::SUFFIX,
-        'context' => mb_strcut($item['context'], 0, ItemByteBudget::MAX_ITEM_FIELD_BYTES, 'UTF-8').StringLimit::SUFFIX,
+        'message' => budgetFieldCut($item['message']),
+        'context' => budgetFieldCut($item['context']),
     ]);
 });
 
@@ -488,7 +496,7 @@ test('an error item JSON cannot encode has its long strings cut once', function 
 
     expect($capped)->toBe([
         ...$item,
-        'message' => mb_strcut($item['message'], 0, ItemByteBudget::MAX_ITEM_FIELD_BYTES, 'UTF-8').StringLimit::SUFFIX,
+        'message' => budgetFieldCut($item['message']),
         'exception_context' => ['_truncated' => PayloadSizer::UNENCODABLE_REASON],
     ])
         ->and(internalLogContents($directory))->toContain('Captured item could not be encoded as JSON and a field was removed');
@@ -520,6 +528,6 @@ test('an error item that fits once the bytes JSON cannot encode are cut away kee
 
     expect($capped)->toBe([
         ...$item,
-        'message' => mb_strcut($item['message'], 0, ItemByteBudget::MAX_ITEM_FIELD_BYTES, 'UTF-8').StringLimit::SUFFIX,
+        'message' => budgetFieldCut($item['message']),
     ]);
 });
