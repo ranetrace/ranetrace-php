@@ -63,10 +63,11 @@ final class ItemByteBudget
     /**
      * The error item's throw-site source: the lines around the line that
      * threw, each ending in a newline but perhaps the last, as one string
-     * that {@see ERROR_THROW_SITE_LINE_FIELD} points into. It holds the line a
-     * reader looks at first, so {@see shrunkError()} keeps it whole while
-     * shedding from the frames can pay for it, and otherwise cuts it to the
-     * lines around that one.
+     * that {@see ERROR_THROW_SITE_LINE_FIELD} points into. It holds the line
+     * that threw, the one a reader looks at first, so a frame's source goes
+     * before it: {@see shrunkError()} keeps it whole while shedding from the
+     * frames can pay for it, and otherwise cuts it to the lines around that
+     * line.
      */
     private const string ERROR_THROW_SITE_FIELD = 'context';
 
@@ -193,8 +194,7 @@ final class ItemByteBudget
      *    trace made mostly of multibyte characters. The end of a long message
      *    is cheaper to lose than a frame.
      * 2. Frame sources, frames and previous exceptions are shed through
-     *    {@see ErrorItemShedder}, with the throw-site source whole: it holds
-     *    the line that threw, so a frame's source goes before it does.
+     *    {@see ErrorItemShedder}, with the throw-site source whole.
      * 3. When that does not fit, the throw-site source is itself what is too
      *    large, and no shedding pays for it: eleven lines of 2,000 characters
      *    outside ASCII encode to about 130 KB. The shedding is undone, the
