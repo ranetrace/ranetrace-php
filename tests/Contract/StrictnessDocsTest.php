@@ -66,7 +66,8 @@ function strictnessDocSentence(string $file, string $marker): string
 }
 
 /**
- * The names of STRICTNESS_DOC_NAMES that $sentence mentions.
+ * The names of STRICTNESS_DOC_NAMES that $sentence mentions, the words of a
+ * name split by any whitespace, so a line wrap inside one still reads.
  *
  * @return list<string>
  */
@@ -75,7 +76,7 @@ function requestsNamedIn(string $sentence): array
     $names = array_values(array_filter(
         STRICTNESS_DOC_NAMES,
         // "errors" alone, not the one inside "JavaScript errors".
-        static fn (string $name): bool => preg_match('/(?<!JavaScript )\b'.preg_quote($name, '/').'\b/', $sentence) === 1,
+        static fn (string $name): bool => preg_match('/(?<!JavaScript\s)\b'.str_replace(' ', '\s+', preg_quote($name, '/')).'\b/', $sentence) === 1,
     ));
 
     sort($names);
@@ -86,6 +87,14 @@ function requestsNamedIn(string $sentence): array
 test('every fixture has the name the two files call it by', function (): void {
     expect(array_keys(STRICTNESS_DOC_NAMES))->toEqualCanonicalizing(['heartbeat', ...WireContract::describedItemTypes()]);
 });
+
+test('a name is read across a line wrap', function (string $sentence, array $names): void {
+    expect(requestsNamedIn($sentence))->toBe($names);
+})->with([
+    'on one line' => ['The JavaScript errors and page visits endpoints drop it.', ['JavaScript errors', 'page visits']],
+    'wrapped inside a name' => ["The JavaScript\nerrors and page\nvisits endpoints drop it.", ['JavaScript errors', 'page visits']],
+    'errors alone' => ['The errors endpoint refuses it.', ['errors']],
+]);
 
 test('CLAUDE.md names the requests that refuse an extra key and the ones that drop it as the fixtures do', function (): void {
     expect(requestsNamedIn(strictnessDocSentence('CLAUDE.md', '(`strict_fields: true`)')))->toBe(requestsDocumentedAs(true))
