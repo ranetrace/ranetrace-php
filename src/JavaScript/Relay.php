@@ -182,7 +182,7 @@ final class Relay
 
         $message = (string) $payload['message'];
 
-        if (IgnoredErrors::matches($this->config->get('javascript_errors.ignored_errors', Config::DEFAULT_IGNORED_JAVASCRIPT_ERRORS), $message)) {
+        if (IgnoredErrors::matches($this->config->get('javascript_errors.ignored_errors'), $message)) {
             return new RelayResponse(200, [
                 'success' => true,
                 'message' => 'Error ignored based on pattern',

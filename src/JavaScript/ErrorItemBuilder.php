@@ -204,8 +204,7 @@ final class ErrorItemBuilder
             return [];
         }
 
-        $max = $this->config->get('javascript_errors.max_breadcrumbs', 20);
-        $max = is_numeric($max) ? (int) $max : 20;
+        $max = MaxBreadcrumbs::of($this->config->get('javascript_errors.max_breadcrumbs'));
 
         $kept = $max > 0 ? array_slice(array_values($breadcrumbs), -$max) : [];
 

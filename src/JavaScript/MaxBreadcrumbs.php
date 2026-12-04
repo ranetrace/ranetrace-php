@@ -5,11 +5,13 @@ declare(strict_types=1);
 namespace Ranetrace\Php\JavaScript;
 
 /**
- * `javascript_errors.max_breadcrumbs` as the browser script is handed it.
+ * `javascript_errors.max_breadcrumbs` as the browser script and the relay
+ * apply it.
  *
- * {@see CaptureScript::withConfig()} reads the value here for every host, so
- * the same setting keeps the same number of breadcrumbs whichever SDK renders
- * the script.
+ * The script keeps that many breadcrumbs, and the relay keeps that many of the
+ * ones it is sent. {@see CaptureScript::withConfig()} reads the value here for
+ * every host and {@see ErrorItemBuilder} reads it here for the relay, so the
+ * same setting keeps the same number of breadcrumbs wherever it is read.
  */
 final class MaxBreadcrumbs
 {
