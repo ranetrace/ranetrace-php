@@ -104,11 +104,11 @@ final class ItemByteBudget
      * `contract/envelope.json` records both rules.
      *
      * An item JSON cannot encode is over every budget, never zero bytes, so it
-     * takes the same path, past both early returns of an error item: an
-     * unencodable array field gets the `_truncated` marker from
-     * {@see PayloadSizer::capBytes()}, and an item that still
-     * cannot be encoded after that is dropped. Kept, it would fail the encode
-     * of the buffer it is written to or of the batch it is sent in.
+     * takes the same path, past the within-budget return and the return of a
+     * shrunk error item that fits: an unencodable array field gets the
+     * `_truncated` marker from {@see PayloadSizer::capBytes()}, and an item
+     * that still cannot be encoded after that is dropped. Kept, it would fail
+     * the encode of the buffer it is written to or of the batch it is sent in.
      *
      * @param  string  $type  Buffer type, for the diagnostics entry.
      * @param  array<string, mixed>  $payload
