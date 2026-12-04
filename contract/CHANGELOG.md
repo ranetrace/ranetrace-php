@@ -14,7 +14,7 @@ The fixtures next to this file describe the contract as it stands. This file rec
 
 **The backend must accept a new shape before either SDK ships it.**
 
-The ingest endpoints validate every item on its own, and the errors endpoint additionally allow-lists its field set. One wrong key in an item refuses that item: the server does not store it and counts it as failed, which the client treats as final. There is no additive-field tolerance, and an SDK puts the same keys on every item of a type, so an SDK that ships a field the backend has not learned yet does not degrade, it goes dark: every item of that type it sends is refused.
+The ingest endpoints validate every item on its own. A missing required key or a wrong type refuses that item: the server does not store it and counts it as failed, which the client treats as final. An extra key is treated per endpoint, as each fixture's `strict_fields` says. The errors endpoint and the heartbeat allow-list their fields, so an extra key refuses the error item, or the heartbeat, like a missing one. The events, logs, JavaScript errors and page visits endpoints keep only the keys they have a rule for, so the item is stored and the extra key is dropped. Neither way is there additive-field tolerance, and an SDK puts the same keys on every item of a type, so an SDK that ships a field the backend has not learned yet loses it on every item of that type: every error item and heartbeat it sends is refused, and on the other endpoints the field's value never arrives, without an error anywhere.
 
 That makes the ordering non-negotiable:
 
