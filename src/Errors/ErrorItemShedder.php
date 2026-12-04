@@ -41,9 +41,6 @@ namespace Ranetrace\Php\Errors;
  * with a fresh encode whenever the running total says the item fits. Encoding
  * uses `JSON_PARTIAL_OUTPUT_ON_ERROR`, so an unencodable field elsewhere in
  * the item cannot stop the frames from being measured.
- *
- * Public and static so `ranetrace/ranetrace-laravel`, which holds items to the
- * same budget in its own job class, sheds with the same order.
  */
 final class ErrorItemShedder
 {
