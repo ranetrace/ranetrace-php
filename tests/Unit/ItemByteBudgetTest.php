@@ -531,3 +531,20 @@ test('an error item that fits once the bytes JSON cannot encode are cut away kee
         'message' => budgetFieldCut($item['message']),
     ]);
 });
+
+/**
+ * An error item JSON cannot encode is never returned early, so the generic
+ * cut runs over it with its frames still in place. A `_truncated` marker
+ * inside `frames` or `previous` is refused by the errors endpoint, which
+ * would cost the whole error.
+ */
+test('an error item JSON cannot encode keeps its frames and previous exceptions out of the generic cut', function (): void {
+    $item = [...budgetErrorItem(60), 'exception_context' => ['ratio' => INF]];
+
+    expect(PayloadSizer::encodedBytes($item['frames']))->toBeGreaterThan(ItemByteBudget::MAX_ITEM_FIELD_BYTES)
+        ->and(PayloadSizer::encodedBytes($item['previous']))->toBeGreaterThan(ItemByteBudget::MAX_ITEM_FIELD_BYTES);
+
+    $capped = itemBudget(tempDirectory())->cap('errors', $item);
+
+    expect($capped)->toBe([...$item, 'exception_context' => ['_truncated' => PayloadSizer::UNENCODABLE_REASON]]);
+});
