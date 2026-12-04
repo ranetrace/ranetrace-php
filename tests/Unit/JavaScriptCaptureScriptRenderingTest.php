@@ -60,6 +60,8 @@ test('the ignored errors a host passes are reduced to the non-empty strings', fu
     'an empty list' => [[], []],
     'not a list at all' => ['Script error.', Config::DEFAULT_IGNORED_JAVASCRIPT_ERRORS],
     'null' => [null, Config::DEFAULT_IGNORED_JAVASCRIPT_ERRORS],
+    'false' => [false, Config::DEFAULT_IGNORED_JAVASCRIPT_ERRORS],
+    'a number' => [5, Config::DEFAULT_IGNORED_JAVASCRIPT_ERRORS],
 ]);
 
 test('the sample rate a host passes is read as the share of errors to send', function (mixed $configured, float $rendered): void {

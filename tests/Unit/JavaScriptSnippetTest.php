@@ -118,32 +118,6 @@ test('a sample rate that is not a number reaches the script as every error, neve
 });
 
 /**
- * In the browser an empty pattern is found in every message, which silences
- * every error, and an entry that is not a string throws inside the script.
- */
-test('an ignored errors entry that is not a non-empty string never reaches the script', function (): void {
-    $rendered = snippet(['ignored_errors' => ['', null, 404, ['nested'], false, 'Only this one']])->render(['endpoint' => '/e']);
-
-    expect(capturedScriptConfig($rendered)['ignoredErrors'])->toBe(['Only this one']);
-});
-
-/**
- * `false` or a number where the list belongs is a mistake, not a wish to
- * ignore nothing: that is written as an empty list.
- */
-test('an ignored errors value that is not a list gives the script the built-in patterns', function (mixed $configured): void {
-    $rendered = snippet(['ignored_errors' => $configured])->render(['endpoint' => '/e']);
-
-    expect(capturedScriptConfig($rendered)['ignoredErrors'])->toBe(Config::DEFAULT_IGNORED_JAVASCRIPT_ERRORS);
-})->with(['false' => [false], 'a number' => [5]]);
-
-test('an empty ignored errors list ignores nothing in the script', function (): void {
-    $rendered = snippet(['ignored_errors' => []])->render(['endpoint' => '/e']);
-
-    expect(capturedScriptConfig($rendered)['ignoredErrors'])->toBe([]);
-});
-
-/**
  * The shared script can send `X-CSRF-TOKEN`, because the Laravel SDK's relay sits
  * behind CSRF middleware. This SDK's relay does a same-origin check instead, so
  * the config it emits must leave `csrfToken` out and leave the header unsent.
