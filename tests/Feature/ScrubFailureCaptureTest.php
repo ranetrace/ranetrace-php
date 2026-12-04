@@ -58,7 +58,7 @@ test('an error whose scrub fails is sent with its free-form strings redacted and
         ->and($item['file'])->toEndWith('ScrubFailureCaptureTest.php')
         ->and($item['frames'])->not->toBeEmpty()
         ->and(json_encode($item))->not->toContain('hunter2')
-        ->and(DescriptorValidator::violationsOf('errors', $item))->toBe([]);
+        ->and(DescriptorValidator::violationsOfEmitted('errors', $item))->toBe([]);
 });
 
 /**

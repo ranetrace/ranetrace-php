@@ -250,7 +250,7 @@ test('no field of a view error holds the project root, and the backend still acc
     ));
 
     expect(json_encode($payload, JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR))->not->toContain($root)
-        ->and(DescriptorValidator::violationsOf('errors', $payload))->toBe([]);
+        ->and(DescriptorValidator::violationsOfEmitted('errors', $payload))->toBe([]);
 });
 
 test('the root is taken off the message before it is cut to length, so a cut cannot leave half of it', function (): void {
@@ -439,7 +439,7 @@ test('an anonymous exception class declared under a long path is typed within th
         ->and(mb_strlen($payload['type']))->toBe(255)
         ->and($payload['type'])->toStartWith('RuntimeException@anonymous '.$root.'/deeply-nested-directory/')
         ->and($payload['type'])->toEndWith('... (truncated)')
-        ->and(DescriptorValidator::violationsOf('errors', $payload))->toBe([]);
+        ->and(DescriptorValidator::violationsOfEmitted('errors', $payload))->toBe([]);
 });
 
 test('an ordinary exception class is typed exactly as PHP names it', function (): void {

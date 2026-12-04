@@ -30,7 +30,7 @@ function hardenedPayload(string $root, Throwable $throwable, ?Scrubber $scrubber
  */
 function contractViolations(array $payload): array
 {
-    return DescriptorValidator::violationsOf('errors', $payload);
+    return DescriptorValidator::violationsOfEmitted('errors', $payload);
 }
 
 /**
