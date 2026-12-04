@@ -6,6 +6,7 @@ use Ranetrace\Php\Errors\ErrorItemShedder;
 use Ranetrace\Php\Errors\FrameCap;
 use Ranetrace\Php\Support\InternalLogger;
 use Ranetrace\Php\Support\ItemByteBudget;
+use Ranetrace\Php\Support\PayloadSizer;
 use Ranetrace\Php\Support\StringLimit;
 
 /**
@@ -66,15 +67,10 @@ function shedItem(array $frames, ?array $previous, string $message = 'boom'): ar
     ];
 }
 
-function shedBytes(mixed $value): int
-{
-    return mb_strlen((string) json_encode($value), '8bit');
-}
-
 test('an item within budget is returned untouched', function (): void {
     $item = shedItem([shedFrame(0, 0, true)], [shedPrevious([shedFrame(0, 0, true)], true)]);
 
-    expect(ErrorItemShedder::shed($item, shedBytes($item)))->toBe($item);
+    expect(ErrorItemShedder::shed($item, PayloadSizer::encodedBytes($item)))->toBe($item);
 });
 
 /**
@@ -100,8 +96,8 @@ test('sources are shed in order, the first app frame and the throw sites last', 
         ['previous', 1], ['previous', 0],
     ];
 
-    $saving = shedBytes(['start_line' => 5, 'lines' => [str_repeat('s', 1_000)]]) - 4;
-    $shedItem = ErrorItemShedder::shed($item, shedBytes($item) - ($shed - 1) * $saving - 1);
+    $saving = PayloadSizer::encodedBytes(['start_line' => 5, 'lines' => [str_repeat('s', 1_000)]]) - 4;
+    $shedItem = ErrorItemShedder::shed($item, PayloadSizer::encodedBytes($item) - ($shed - 1) * $saving - 1);
 
     foreach ($order as $position => $path) {
         $owner = $shedItem;
@@ -122,8 +118,8 @@ test('with every source gone, frame lists shrink from the middle, the previous l
     $item = shedItem($frames(), [shedPrevious($frames()), shedPrevious($frames())]);
     $item['previous'][1]['frames_omitted'] = 7;
 
-    $frameBytes = shedBytes(shedFrame(0, 100)) + 1;
-    $budget = shedBytes($item) - 50 * $frameBytes - 20 * $frameBytes;
+    $frameBytes = PayloadSizer::encodedBytes(shedFrame(0, 100)) + 1;
+    $budget = PayloadSizer::encodedBytes($item) - 50 * $frameBytes - 20 * $frameBytes;
 
     $shedItem = ErrorItemShedder::shed($item, $budget);
     $near = $shedItem['previous'][0];
@@ -136,14 +132,14 @@ test('with every source gone, frame lists shrink from the middle, the previous l
         ->and(array_column($near['frames'], 'index'))->toBe(FrameCap::positions(50, $kept))
         ->and($shedItem['frames'])->toHaveCount(50)
         ->and($shedItem['frames_omitted'])->toBe(0)
-        ->and(shedBytes($shedItem))->toBeLessThanOrEqual($budget);
+        ->and(PayloadSizer::encodedBytes($shedItem))->toBeLessThanOrEqual($budget);
 });
 
 test('the item own frames shrink last, keeping both ends', function (): void {
     $item = shedItem(array_map(static fn (int $index): array => shedFrame($index, 100), range(0, 49)), null);
     $item['frames_omitted'] = 30;
 
-    $shedItem = ErrorItemShedder::shed($item, intdiv(shedBytes($item), 2));
+    $shedItem = ErrorItemShedder::shed($item, intdiv(PayloadSizer::encodedBytes($item), 2));
     $kept = count($shedItem['frames']);
 
     expect(array_column($shedItem['frames'], 'index'))->toBe(FrameCap::positions(50, $kept))
@@ -192,7 +188,7 @@ test('an error item over budget for other reasons never gets the truncation mark
         ->and($capped['message'])->toBe(mb_strcut($item['message'], 0, ItemByteBudget::MAX_ITEM_FIELD_BYTES, 'UTF-8').StringLimit::SUFFIX)
         ->and($capped['exception_context'])->toHaveKey('_truncated')
         ->and((string) json_encode([$capped['frames'], $capped['previous']]))->not->toContain('_truncated')
-        ->and(shedBytes($capped))->toBeLessThanOrEqual(ItemByteBudget::MAX_ITEM_BYTES);
+        ->and(PayloadSizer::encodedBytes($capped))->toBeLessThanOrEqual(ItemByteBudget::MAX_ITEM_BYTES);
 });
 
 test('a real error item whose sources overflow the budget keeps its frames, its first app frame and its throw sites', function (): void {
@@ -202,7 +198,7 @@ test('a real error item whose sources overflow the budget keeps its frames, its 
 
     $item = framePayload(frameBuilder($root), $exception);
 
-    expect(shedBytes($item))->toBeGreaterThan(ItemByteBudget::MAX_ITEM_BYTES);
+    expect(PayloadSizer::encodedBytes($item))->toBeGreaterThan(ItemByteBudget::MAX_ITEM_BYTES);
 
     $capped = (new ItemByteBudget(new InternalLogger(testConfig(['buffer_path' => $root, 'internal_logging' => ['enabled' => false]]))))
         ->cap('errors', $item);
@@ -212,7 +208,7 @@ test('a real error item whose sources overflow the budget keeps its frames, its 
     $firstOwnAppFrame = array_values(array_filter($item['frames'], static fn (array $frame): bool => $frame['source'] !== null))[0];
 
     expect($capped)->not->toBeNull()
-        ->and(shedBytes($capped))->toBeLessThanOrEqual(ItemByteBudget::MAX_ITEM_BYTES)
+        ->and(PayloadSizer::encodedBytes($capped))->toBeLessThanOrEqual(ItemByteBudget::MAX_ITEM_BYTES)
         ->and((string) json_encode($capped))->not->toContain('_truncated')
         ->and($capped['frames'])->toHaveCount(count($item['frames']))
         ->and($capped['previous'][0]['frames'])->toHaveCount(50)

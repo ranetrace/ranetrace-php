@@ -79,11 +79,6 @@ function budgetErrorItem(int $sourceLineLength, string $message = 'boom', string
     ];
 }
 
-function budgetBytes(mixed $value): int
-{
-    return mb_strlen((string) json_encode($value), '8bit');
-}
-
 /**
  * Eleven source lines, each starting with its line number and padded to
  * `$length` characters with a character outside ASCII: two bytes in UTF-8,
@@ -251,8 +246,8 @@ test('an error item over budget because of its long strings has them cut and kee
     $directory = tempDirectory();
     $item = budgetErrorItem(60, str_repeat('→', 10_000), str_repeat('t', 5_000));
 
-    expect(budgetBytes($item))->toBeGreaterThan(ItemByteBudget::MAX_ITEM_BYTES)
-        ->and(budgetBytes(budgetErrorItem(60)))->toBeLessThanOrEqual(ItemByteBudget::MAX_ITEM_BYTES);
+    expect(PayloadSizer::encodedBytes($item))->toBeGreaterThan(ItemByteBudget::MAX_ITEM_BYTES)
+        ->and(PayloadSizer::encodedBytes(budgetErrorItem(60)))->toBeLessThanOrEqual(ItemByteBudget::MAX_ITEM_BYTES);
 
     $capped = itemBudget($directory)->cap('errors', $item);
 
@@ -262,7 +257,7 @@ test('an error item over budget because of its long strings has them cut and kee
         ->and($capped['frames'])->toBe($item['frames'])
         ->and($capped['frames_omitted'])->toBe($item['frames_omitted'])
         ->and($capped['previous'])->toBe($item['previous'])
-        ->and(budgetBytes($capped))->toBeLessThanOrEqual(ItemByteBudget::MAX_ITEM_BYTES)
+        ->and(PayloadSizer::encodedBytes($capped))->toBeLessThanOrEqual(ItemByteBudget::MAX_ITEM_BYTES)
         ->and(internalLogContents($directory))
         ->toContain('Captured item exceeded the per-item byte budget and was shrunk')
         ->toContain('"type":"errors"');
@@ -276,14 +271,14 @@ test('an error item still over budget once its strings are cut sheds frame sourc
         'trace' => mb_strcut($item['trace'], 0, ItemByteBudget::MAX_ITEM_FIELD_BYTES).StringLimit::SUFFIX,
     ];
 
-    expect(budgetBytes($cut))->toBeGreaterThan(ItemByteBudget::MAX_ITEM_BYTES);
+    expect(PayloadSizer::encodedBytes($cut))->toBeGreaterThan(ItemByteBudget::MAX_ITEM_BYTES);
 
     $capped = itemBudget(tempDirectory())->cap('errors', $item);
 
     expect($capped)->toBe(ErrorItemShedder::shed($cut, ItemByteBudget::MAX_ITEM_BYTES))
         ->and(array_column($capped['frames'], 'index'))->toBe(range(0, 19))
         ->and($capped)->not->toBe($cut)
-        ->and(budgetBytes($capped))->toBeLessThanOrEqual(ItemByteBudget::MAX_ITEM_BYTES);
+        ->and(PayloadSizer::encodedBytes($capped))->toBeLessThanOrEqual(ItemByteBudget::MAX_ITEM_BYTES);
 });
 
 /**
@@ -318,7 +313,7 @@ test('an error item over budget keeps the source of its throw site whole and she
         'previous' => null,
     ];
 
-    expect(budgetBytes($item))->toBeGreaterThan(ItemByteBudget::MAX_ITEM_BYTES)
+    expect(PayloadSizer::encodedBytes($item))->toBeGreaterThan(ItemByteBudget::MAX_ITEM_BYTES)
         ->and(mb_strlen($context, '8bit'))->toBeGreaterThan(ItemByteBudget::MAX_ITEM_FIELD_BYTES);
 
     $capped = itemBudget(tempDirectory())->cap('errors', $item);
@@ -327,7 +322,7 @@ test('an error item over budget keeps the source of its throw site whole and she
         ->and(explode("\n", $capped['context'])[$capped['highlight_line'] - 1])->toStartWith('line 6 ')
         ->and($capped)->toBe(ErrorItemShedder::shed($item, ItemByteBudget::MAX_ITEM_BYTES))
         ->and(array_filter(array_column($capped['frames'], 'source')))->toHaveCount(14)
-        ->and(budgetBytes($capped))->toBeLessThanOrEqual(ItemByteBudget::MAX_ITEM_BYTES);
+        ->and(PayloadSizer::encodedBytes($capped))->toBeLessThanOrEqual(ItemByteBudget::MAX_ITEM_BYTES);
 });
 
 /**
@@ -363,8 +358,8 @@ test('an error item whose throw-site source is what does not fit has that source
         'previous' => null,
     ];
 
-    expect(budgetBytes($context))->toBeGreaterThan(ItemByteBudget::MAX_ITEM_BYTES)
-        ->and(budgetBytes([...$item, 'context' => '']))->toBeLessThan(ItemByteBudget::MAX_ITEM_BYTES - 20_000);
+    expect(PayloadSizer::encodedBytes($context))->toBeGreaterThan(ItemByteBudget::MAX_ITEM_BYTES)
+        ->and(PayloadSizer::encodedBytes([...$item, 'context' => '']))->toBeLessThan(ItemByteBudget::MAX_ITEM_BYTES - 20_000);
 
     $capped = itemBudget(tempDirectory())->cap('errors', $item);
 
@@ -372,7 +367,7 @@ test('an error item whose throw-site source is what does not fit has that source
         ->and($capped['frames_omitted'])->toBe(0)
         ->and($capped['context'])->toBe($lines[4]."\n".$lines[5]."\n")
         ->and($capped['highlight_line'])->toBe(2)
-        ->and(budgetBytes($capped))->toBeLessThanOrEqual(ItemByteBudget::MAX_ITEM_BYTES);
+        ->and(PayloadSizer::encodedBytes($capped))->toBeLessThanOrEqual(ItemByteBudget::MAX_ITEM_BYTES);
 });
 
 test('a throw-site source cut to fit keeps whole lines from both sides of the line that threw', function (): void {
@@ -469,7 +464,7 @@ test('an error item still over budget with its throw-site source cut sheds from 
 
     expect($capped)->toBe(ErrorItemShedder::shed($cut, ItemByteBudget::MAX_ITEM_BYTES))
         ->and(array_column($capped['frames'], 'index'))->toBe(range(0, 19))
-        ->and(budgetBytes($capped))->toBeLessThanOrEqual(ItemByteBudget::MAX_ITEM_BYTES);
+        ->and(PayloadSizer::encodedBytes($capped))->toBeLessThanOrEqual(ItemByteBudget::MAX_ITEM_BYTES);
 });
 
 test('an error item over budget only because of its frames is shrunk by the shedder alone', function (): void {
