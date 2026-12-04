@@ -8,8 +8,8 @@ use Ranetrace\Php\Tests\Contract\DescriptorValidator;
 /*
  * `CLAUDE.md` and `AGENTS.md` each say which requests the API refuses for an
  * extra key and which it stores with the key dropped. The fixtures hold the
- * answer as `strict_fields`, per item type and for the heartbeat, and the two
- * files said something else once. These hold each file to the fixtures.
+ * answer as `strict_fields`, per item type and for the heartbeat. These hold
+ * each file to the fixtures.
  */
 
 /**

@@ -63,8 +63,8 @@ test('an error whose scrub fails is sent with its free-form strings redacted and
 
 /**
  * One error has a message, a trace and a source window per frame, and each is
- * a string the scrubber fails on for the same reason. A line per string filled
- * the daily log file with one cause.
+ * a string the scrubber fails on for the same reason. A line per string would
+ * fill the daily log file with one cause.
  */
 test('an error whose scrub fails writes each cause to the internal log once, not once per string', function (): void {
     $directory = tempDirectory();
