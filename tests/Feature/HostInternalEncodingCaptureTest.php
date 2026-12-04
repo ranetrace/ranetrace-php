@@ -59,7 +59,7 @@ function itemsCapturedUnder(string $encoding): array
 
     $items = [];
 
-    foreach ($http->requests as $index => $request) {
+    foreach (array_keys($http->requests) as $index) {
         foreach ($http->payload($index) as $type => $sent) {
             foreach ($sent as $item) {
                 unset($item['id'], $item['timestamp'], $item['time'], $item['trace']);
@@ -78,9 +78,5 @@ test('a host with a non-UTF-8 internal encoding sends the items a UTF-8 host sen
     [$expected, $items] = array_map(itemsCapturedUnder(...), ['UTF-8', $encoding]);
 
     expect(array_keys($expected))->toBe(['errors', 'events', 'javascript_errors', 'logs'])
-        ->and(array_keys($items))->toBe(array_keys($expected));
-
-    foreach ($expected as $type => $sent) {
-        expect($items[$type])->toBe($sent);
-    }
+        ->and($items)->toBe($expected);
 })->with(['ISO-8859-1', 'SJIS', 'ASCII']);
