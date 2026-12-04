@@ -77,8 +77,8 @@ final class Relay
      * The order of the steps is part of the contract: gates, then the
      * same-origin check, then the Referer fallback for a blank `url` (BEFORE
      * validation, so the validator stays the single source of truth that `url`
-     * is present), then validation, then the ignore filter, then the buffered
-     * item.
+     * is present), then validation, then the ignore filter, then the off
+     * switch of a zero sample rate, then the buffered item.
      *
      * No draw against `javascript_errors.sample_rate` is made here. The
      * browser script draws before it sends a report, so what arrives is the
