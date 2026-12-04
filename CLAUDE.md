@@ -19,7 +19,7 @@ An extra key is treated differently per endpoint, and each fixture's `strict_fie
 - The errors endpoint and the heartbeat allow-list their fields (`strict_fields: true`): one key outside the list refuses the error item, or the heartbeat, like a missing one.
 - The events, logs, JavaScript errors and page visits endpoints keep only the keys they have a rule for (`strict_fields: false`): the item is stored and the extra key is dropped, so a new field sent too early loses its value on every item without an error anywhere.
 
-Neither way is there additive-field tolerance to build on. What the SDK emits is held to the exact field set on every type, whatever its endpoint tolerates (`DescriptorValidator::violationsOfEmitted()` and the key-set tests in `tests/Contract/EmittersConformTest.php`): every key in an item should be one somebody decided to send.
+Neither way is there additive-field tolerance to build on. What the SDK emits is held to the exact field set on every type, whatever its endpoint tolerates (`DescriptorValidator::violationsOfEmitted()` and the field spec test in `tests/Contract/EmittersConformTest.php`): every key in an item should be one somebody decided to send.
 
 The contract is written down in `contract/`, which ships with the package so the Laravel SDK and the backend application can test against the same artifact rather than three drifting descriptions of it:
 
