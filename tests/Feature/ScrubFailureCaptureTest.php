@@ -9,7 +9,7 @@ use Ranetrace\Php\Support\SecretScrubber;
 use Ranetrace\Php\Tests\Contract\DescriptorValidator;
 use Ranetrace\Php\Tests\Doubles\FakeHttpClient;
 
-/**
+/*
  * A scrub that fails, followed from capture to the request body the API would
  * receive, on a host that turns every PHP warning into an exception the way
  * Laravel and Symfony do.
@@ -20,6 +20,10 @@ use Ranetrace\Php\Tests\Doubles\FakeHttpClient;
  * what leaves the scrubber is an ErrorException. These tests pin that the
  * capture is still sent, with every string the scrubber could not read
  * replaced by the placeholder and every other field as it was.
+ */
+
+/**
+ * An SDK whose `scrubbing.extra_keys` PCRE cannot compile.
  *
  * @param  array<string, mixed>  $overrides
  */
