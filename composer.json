@@ -1,15 +1,26 @@
 {
     "name": "ranetrace/ranetrace-php",
-    "description": "Framework-agnostic PHP SDK for Ranetrace: error tracking, logging, event tracking and frontend JavaScript error capture.",
+    "description": "Error tracking, logs, events and JavaScript errors for any PHP application, sent to Ranetrace. Framework-agnostic: buffers to a local file and sends in batches.",
     "keywords": [
         "ranetrace",
         "php",
         "error-tracking",
+        "error-monitoring",
+        "exception-tracking",
         "logging",
-        "monitoring"
+        "monolog",
+        "event-tracking",
+        "javascript-errors",
+        "monitoring",
+        "framework-agnostic"
     ],
-    "homepage": "https://github.com/ranetrace/ranetrace-php",
+    "homepage": "https://ranetrace.com",
     "license": "MIT",
+    "support": {
+        "issues": "https://github.com/ranetrace/ranetrace-php/issues",
+        "source": "https://github.com/ranetrace/ranetrace-php",
+        "docs": "https://ranetrace.com/docs/php-installation"
+    },
     "authors": [
         {
             "name": "Ranetrace",
