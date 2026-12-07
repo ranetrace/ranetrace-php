@@ -47,12 +47,25 @@ test('the page visit fixture refuses what the endpoint refuses', function (array
     'a referrer one character over its limit' => [['referrer' => 'https://a.test/'.str_repeat('a', 2034)], "'referrer'"],
     'a campaign value one character over its limit' => [['utm_campaign' => str_repeat('a', 256)], "'utm_campaign'"],
     'a session hash that is not 64 characters' => [['session_id_hash' => 'abc'], "'session_id_hash'"],
-    'a lower-case country code' => [['country_code' => 'nl'], "'country_code'"],
-    'a country code of digits' => [['country_code' => '12'], "'country_code'"],
-    'a country code with a digit, as Cloudflare\'s Tor code has' => [['country_code' => 'T1'], "'country_code'"],
     'a device type outside the list' => [['device_type' => 'tv'], "'device_type'"],
     'a score over 100' => [['human_probability_score' => 101], "'human_probability_score'"],
     'a verdict that is not a boolean' => [['verified_human' => 'yes'], "'verified_human'"],
+]);
+
+/*
+ * The endpoint keeps such a visit and saves it without a country, so these are
+ * not refusals of the endpoint: they are values no SDK may send.
+ */
+test('the page visit fixture holds a country code to two capital letters', function (string $country): void {
+    $spec = WireContract::item('page_visits');
+
+    expect(DescriptorValidator::violations($spec['fields'], [...$spec['examples']['full'], 'country_code' => $country]))
+        ->toHaveCount(1)
+        ->sequence(fn ($message) => $message->toContain("'country_code'"));
+})->with([
+    'lower case' => ['nl'],
+    'digits' => ['12'],
+    'a digit, as Cloudflare\'s Tor code has' => ['T1'],
 ]);
 
 test('the errors fixture keeps the retired laravel_version key out entirely', function (): void {
