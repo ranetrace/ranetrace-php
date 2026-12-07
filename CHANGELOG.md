@@ -6,6 +6,9 @@ This file starts here, so releases before it are not recorded; the git history i
 
 ## [Unreleased]
 
+### Changed
+- **The wire contract holds a page visit's `country_code` to two capital letters A to Z.** `contract/items/page_visits.json` let any two characters without a lower-case letter conform, such as `12` or Cloudflare's `T1`. The backend keeps a visit that carries anything else, or Cloudflare's `XX`, and saves it without a country. No released SDK sends such a value: `ranetrace/ranetrace-laravel` sends a country from 1.11.0, and only two capital letters. `contract/CHANGELOG.md` has the entry
+
 ## [1.9.0] - 2026-12-04
 
 ### Added
