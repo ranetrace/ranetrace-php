@@ -48,6 +48,8 @@ test('the page visit fixture refuses what the endpoint refuses', function (array
     'a campaign value one character over its limit' => [['utm_campaign' => str_repeat('a', 256)], "'utm_campaign'"],
     'a session hash that is not 64 characters' => [['session_id_hash' => 'abc'], "'session_id_hash'"],
     'a lower-case country code' => [['country_code' => 'nl'], "'country_code'"],
+    'a country code of digits' => [['country_code' => '12'], "'country_code'"],
+    'a country code with a digit, as Cloudflare\'s Tor code has' => [['country_code' => 'T1'], "'country_code'"],
     'a device type outside the list' => [['device_type' => 'tv'], "'device_type'"],
     'a score over 100' => [['human_probability_score' => 101], "'human_probability_score'"],
     'a verdict that is not a boolean' => [['verified_human' => 'yes'], "'verified_human'"],
