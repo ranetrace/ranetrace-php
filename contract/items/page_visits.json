@@ -9,7 +9,7 @@
         "`url` is accepted and then dropped: a visit keeps its `path` and has no column for a URL. The Laravel SDK stopped sending the key in 1.5.0, and the `with_url` example is a visit as an older release sends it.",
         "`session_id_hash` and `user_agent_hash` are required and 64 characters. Unlike on an event they are never null: the Laravel SDK tracks no request without a user agent.",
         "`path`, `referrer` and the five `utm_*` values refuse the item past their `max`, counted in characters. The Laravel SDK cuts each to its first characters, with no suffix, after the secret scrub. A value within its `max` that is longer than its column is clipped by the backend when it saves the visit.",
-        "`country_code` is two capital letters, A to Z. From 1.11.0 the Laravel SDK reads Cloudflare's `CF-IPCountry` header on a request from a trusted proxy and sends the country, null otherwise; earlier releases send null. It looks up no IP address.",
+        "`country_code` is two capital letters, A to Z. The backend keeps a visit whose `country_code` is anything else, or `XX`, and saves it without a country. From 1.11.0 the Laravel SDK reads Cloudflare's `CF-IPCountry` header on a request from a trusted proxy and sends the country, null otherwise; earlier releases send null. It looks up no IP address.",
         "`human_probability_score` is the SDK's own estimate from the request, 0 to 100, and `human_probability_reasons` the findings behind it. `verified_human` is the beacon's verdict: true when the browser answered, false when it did not. A visit without the key is one the SDK could not ask about, which the backend judges by the score."
     ],
     "fields": {
