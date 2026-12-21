@@ -364,14 +364,6 @@ test('event name validation accepts and rejects the documented shapes', function
     ['sale now', false],
 ]);
 
-test('validation can be bypassed for a name that must be preserved', function (): void {
-    $buffer = new ArrayBuffer;
-
-    eventTracker($buffer)->track('Legacy Name', [], null, false);
-
-    expect(firstEvent($buffer)['event_name'])->toBe('Legacy Name');
-});
-
 test('an invalid name does not throw while events are disabled, because the gate runs first', function (): void {
     $buffer = new ArrayBuffer;
 
@@ -565,18 +557,6 @@ test('pageView merges additional properties over the page name', function (): vo
 test('custom validates the event name', function (): void {
     eventTracker(new ArrayBuffer)->custom('NOT VALID');
 })->throws(InvalidArgumentException::class);
-
-test('customUnsafe skips validation', function (): void {
-    $buffer = new ArrayBuffer;
-
-    eventTracker($buffer)->customUnsafe('NOT VALID', ['a' => 1], 5);
-
-    $event = firstEvent($buffer);
-
-    expect($event['event_name'])->toBe('NOT VALID')
-        ->and($event['properties'])->toBe(['a' => 1])
-        ->and($event['user'])->toBe(['id' => 5]);
-});
 
 /**
  * The events endpoint's own limits are far below the per-item budget, so the

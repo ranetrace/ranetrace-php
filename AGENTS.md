@@ -46,8 +46,8 @@ $logger->pushHandler($ranetrace->monologHandler());
 | `Ranetrace::instance(): ?self` | The remembered instance, or null. |
 | `registerErrorHandlers(): void` | Install the exception and fatal-shutdown handlers. Idempotent. |
 | `report(Throwable $e): void` | Capture one throwable. Never throws. |
-| `trackEvent(string $name, array $properties = [], int\|string\|null $userId = null, bool $validate = true): void` | Buffer one event. Throws `InvalidArgumentException` on an invalid name. |
-| `events(): Events\EventTracker` | `sale()`, `productAddedToCart()`, `userRegistered()`, `userLoggedIn()`, `pageView()`, `custom()`, `customUnsafe()`. |
+| `trackEvent(string $name, array $properties = [], int\|string\|null $userId = null): void` | Buffer one event. Throws `InvalidArgumentException` on an invalid name. |
+| `events(): Events\EventTracker` | `sale()`, `productAddedToCart()`, `userRegistered()`, `userLoggedIn()`, `pageView()`, `custom()`. |
 | `monologHandler(int\|string\|Level\|null $level = null): Logging\RanetraceHandler` | Monolog handler; default level is `logging.level` (`notice`), not Monolog's `debug`. |
 | `javascriptSnippet(array $options = []): string` | `<script>` tag. `endpoint` is **required** (throws without it); `nonce` optional. Empty string when the feature is off. |
 | `relay(): JavaScript\Relay` | `handle()` for superglobals (reads `php://input` + `$_SERVER`, echoes JSON), `handleRequest(array $server, array $payload): RelayResponse` for a framework. |
@@ -57,7 +57,7 @@ $logger->pushHandler($ranetrace->monologHandler());
 | `config(): Config`, `buffer(): Buffer\FileBuffer`, `pauses(): Buffer\PauseStore` | Diagnostics. |
 | `withHttpClient(HttpClientInterface $http): self` | Replace the transport (proxy, mTLS, tests). |
 
-Event names must be snake_case, 3 to 50 characters, starting with a letter: `/^[a-z][a-z0-9_]*$/`.
+Event names must be snake_case, 3 to 50 characters, starting with a letter: `/^[a-z][a-z0-9_]*$/`. The API refuses every other name, so there is no option to skip the check. To keep a name from another system, track the event under a valid name and put the original in a property.
 
 ## Environment variables
 

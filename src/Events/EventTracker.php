@@ -113,7 +113,10 @@ final class EventTracker
 
     /**
      * Whether an event name follows the naming convention: snake_case, 3 to 50
-     * characters, starting with a letter, letters/digits/underscores only.
+     * characters, starting with a letter, letters/digits/underscores only. It
+     * is the rule the events endpoint refuses an event by, `event_name` in
+     * `contract/items/events.json`, so there is no way around it: an event
+     * under any other name would be captured, sent and lost.
      */
     public static function validateEventName(string $eventName): bool
     {
@@ -143,19 +146,16 @@ final class EventTracker
      *
      * @param  array<array-key, mixed>  $properties  Free-form; sanitized and secret-scrubbed before it leaves the host.
      * @param  int|string|null  $userId  Explicit user id; when null the configured `user_resolver` is asked.
-     * @param  bool  $validate  Pass false to accept a name that breaks the convention (see {@see customUnsafe()}).
      *
-     * @throws InvalidArgumentException When $validate is true and the name breaks the convention.
+     * @throws InvalidArgumentException When the name breaks the convention.
      */
-    public function track(string $name, array $properties = [], int|string|null $userId = null, bool $validate = true): void
+    public function track(string $name, array $properties = [], int|string|null $userId = null): void
     {
         if (! $this->config->enabled(self::BUFFER_TYPE)) {
             return;
         }
 
-        if ($validate) {
-            self::ensureValidEventName($name);
-        }
+        self::ensureValidEventName($name);
 
         try {
             // The finished, already scrubbed item is held to the events
@@ -303,18 +303,6 @@ final class EventTracker
         self::ensureValidEventName($eventName);
 
         $this->track($eventName, $properties, $userId);
-    }
-
-    /**
-     * Track an event whose name breaks the naming convention. Only reach for
-     * this when an existing external name has to be preserved: unconventional
-     * names make the events dashboard harder to read for everyone after you.
-     *
-     * @param  array<array-key, mixed>  $properties
-     */
-    public function customUnsafe(string $eventName, array $properties = [], int|string|null $userId = null): void
-    {
-        $this->track($eventName, $properties, $userId, false);
     }
 
     /**

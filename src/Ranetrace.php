@@ -180,9 +180,9 @@ final class Ranetrace
     /**
      * @param  array<string, mixed>  $properties
      */
-    public function trackEvent(string $name, array $properties = [], int|string|null $userId = null, bool $validate = true): void
+    public function trackEvent(string $name, array $properties = [], int|string|null $userId = null): void
     {
-        $this->events()->track($name, $properties, $userId, $validate);
+        $this->events()->track($name, $properties, $userId);
     }
 
     /**

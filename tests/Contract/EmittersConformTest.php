@@ -135,6 +135,31 @@ test('the emitted item carries an id', function (string $type): void {
 })->with(['errors', 'events', 'javascript_errors']);
 
 /**
+ * A name the SDK takes and the endpoint refuses is an event that is captured,
+ * sent and lost; one the SDK refuses and the endpoint takes throws in the
+ * host's code for nothing.
+ */
+test('the event name check takes exactly the names the contract takes', function (string $name): void {
+    $item = [...WireContract::item('events')['examples']['minimal'], 'event_name' => $name];
+
+    expect(EventTracker::validateEventName($name))->toBe(DescriptorValidator::violationsOf('events', $item) === []);
+})->with([
+    'the shortest' => ['abc'],
+    'one character short' => ['ab'],
+    'the longest' => [str_repeat('a', 50)],
+    'one character long' => [str_repeat('a', 51)],
+    'digits and underscores' => ['a1_b2'],
+    'a leading digit' => ['1sale'],
+    'a leading underscore' => ['_sale'],
+    'a capital' => ['Legacy_signup'],
+    'a dot' => ['legacy.signup'],
+    'a dash' => ['legacy-signup'],
+    'a space' => ['legacy signup'],
+    'a letter outside ascii' => ['verkocht_één'],
+    'nothing' => [''],
+]);
+
+/**
  * The SDK cuts an event to the events endpoint's two size checks, so its
  * numbers must be the endpoint's: a limit above the endpoint's lets a refused
  * event through, and one below it cuts events the endpoint would take.
