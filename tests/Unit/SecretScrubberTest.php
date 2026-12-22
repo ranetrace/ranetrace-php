@@ -2715,6 +2715,58 @@ test('it leaves a url that only looks like a webhook readable', function (string
     'the discord docs' => ['see https://discord.com/developers/docs/resources/webhook'],
 ]);
 
+/** A bcrypt hash as password_hash() writes one, with a `/` and a `.` in it. */
+const BCRYPT_HASH = '$2y$12$Q8zTq5rXx/0dYw3c.Vb2LeJk7Nf9aHs4uPmGi6oRt1BvCyDxEz5Wq';
+
+const ARGON2ID_HASH = '$argon2id$v=19$m=65536,t=4,p=1$ZHVtbXlzYWx0MTIzNA$k7Jw+2n/3hR0m1YxQe5sVb8uTz4pLc6dGf9aHiKoWqE';
+
+test('it redacts a password hash wherever it stands', function (string $text, string $expected): void {
+    expect(scrubber()->scrubString($text))->toBe($expected)
+        ->and(scrubber()->scrubDeep(['value' => $text]))->toBe(['value' => $expected]);
+})->with([
+    'the values of an insert' => [
+        'insert into `users` (`email`, `password`) values (a@b.test, '.BCRYPT_HASH.')',
+        'insert into `users` (`email`, `password`) values (a@b.test, [REDACTED])',
+    ],
+    'argon2id in the values of an insert' => [
+        'insert into "users" ("email", "password") values (a@b.test, '.ARGON2ID_HASH.', 1)',
+        'insert into "users" ("email", "password") values (a@b.test, [REDACTED], 1)',
+    ],
+    'the older bcrypt prefixes' => [
+        str_replace('$2y', '$2a', BCRYPT_HASH).' '.str_replace('$2y', '$2b', BCRYPT_HASH),
+        '[REDACTED] [REDACTED]',
+    ],
+    'argon2i without a version' => [
+        str_replace(['$argon2id', '$v=19'], ['$argon2i', ''], ARGON2ID_HASH),
+        '[REDACTED]',
+    ],
+    'the end of a sentence' => ['Stored '.BCRYPT_HASH.'.', 'Stored [REDACTED].'],
+    'json, which escapes the slash' => ['{"old":'.json_encode(BCRYPT_HASH).',"id":1}', '{"old":"[REDACTED]","id":1}'],
+    'argon2id in json' => ['{"old":'.json_encode(ARGON2ID_HASH).',"id":1}', '{"old":"[REDACTED]","id":1}'],
+]);
+
+test('a password hash under a sensitive key is redacted whole, past the commas inside it', function (string $line, string $expected): void {
+    expect(scrubber()->scrubString($line))->toBe($expected)
+        ->and(scrubSourceLine($line))->toBe($expected);
+})->with([
+    'argon2id' => ['// password: '.ARGON2ID_HASH.' for bob', '// password: [REDACTED] for bob'],
+    'bcrypt' => ['// password: '.BCRYPT_HASH.' for bob', '// password: [REDACTED] for bob'],
+    'argon2id in a query' => ['set `password` = '.ARGON2ID_HASH.' where `id` = 1', 'set `password` = [REDACTED] where `id` = 1'],
+    'a literal under another name' => ["\$old = '".BCRYPT_HASH."';", "\$old = '[REDACTED]';"],
+]);
+
+test('it leaves a look-alike of a password hash readable', function (string $text): void {
+    expect(scrubber()->scrubString($text))->toBe($text)
+        ->and(scrubber()->scrubDeep(['value' => $text]))->toBe(['value' => $text])
+        ->and(scrubSourceLine($text))->toBe($text);
+})->with([
+    'a bcrypt prefix' => ["str_starts_with(\$hash, '\$2y\$12\$')"],
+    'a bcrypt salt with no hash' => ['$2y$12$Q8zTq5rXx/0dYw3c.Vb2Le'],
+    'argon2id parameters with no hash' => ['$argon2id$v=19$m=65536,t=4,p=1$'],
+    'an apr1 name' => ['$1$ is md5crypt'],
+    'prices' => ['from $2 to $20 for 53 characters'],
+]);
+
 test('scrubSource redacts a value under a pwd key, but pass and dsn are not sensitive fragments', function (string $line, string $expected): void {
     expect(scrubSourceLine($line))->toBe($expected);
 })->with([
@@ -2760,6 +2812,15 @@ test('the value shapes stay linear on long runs', function (Closure $shape): voi
     ],
     'schemes back to back' => [
         fn (int $scale): array => [str_repeat('a://', 3_125 * $scale), str_repeat('a://', 3_125 * $scale)],
+    ],
+    'bcrypt prefixes back to back' => [
+        fn (int $scale): array => [str_repeat('$2y$12$abc', 1_250 * $scale), str_repeat('$2y$12$abc', 1_250 * $scale)],
+    ],
+    'argon2id hashes that never reach their digest' => [
+        fn (int $scale): array => [
+            str_repeat('$argon2id$m=1,t=1,p=1$'.str_repeat('a', 100).',', 100 * $scale),
+            str_repeat('$argon2id$m=1,t=1,p=1$'.str_repeat('a', 100).',', 100 * $scale),
+        ],
     ],
     'a scheme run' => [
         fn (int $scale): array => [str_repeat('a.', 6_250 * $scale).'://u', str_repeat('a.', 6_250 * $scale).'://u'],

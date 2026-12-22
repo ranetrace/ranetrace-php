@@ -24,9 +24,9 @@ use UnexpectedValueException;
  * A few secrets are caught by their value alone, wherever they stand: the
  * password of a URL (`pgsql://app:[REDACTED]@db`, user name and host kept),
  * a token on a short list of prefixes that say what it is, such as
- * `sk_live_` or `AKIA`, a Telegram bot token and the secret part of a Slack
- * or Discord webhook URL, see {@see redactSecretValues()}. Any other secret
- * under a name the fragment list does not hold is not.
+ * `sk_live_` or `AKIA`, a Telegram bot token, the secret part of a Slack or
+ * Discord webhook URL and a password hash, see {@see redactSecretValues()}.
+ * Any other secret under a name the fragment list does not hold is not.
  *
  * The value after an anchor takes one of these shapes:
  *
@@ -422,6 +422,21 @@ final class SecretTextRedactor
         .'~';
 
     /**
+     * A password hash as `password_hash()` writes it, which is what a failed
+     * insert carries among its values, away from its column's name: bcrypt
+     * (`$2y$12$` and exactly 53 characters of salt and hash, `$2a$` and `$2b$`
+     * as well) and argon2i or argon2id (parameters, salt and hash, each behind
+     * a `$`). A `/` in one can be the `\/` of JSON.
+     *
+     * Nothing is asked of the character after a bcrypt hash, since the full
+     * stop that ends a sentence could be part of one. Every repeat is
+     * possessive or of a fixed length and each match starts at a literal, so
+     * the scan stays linear.
+     */
+    private const string PASSWORD_HASH = '~\$2[aby]\$\d{2}\$(?:[./A-Za-z0-9]|\\\\/){53}'
+        .'|\$argon2id?+\$(?:v=\d++\$)?+m=\d++,t=\d++,p=\d++\$(?:[A-Za-z0-9+/]|\\\\/)++\$(?:[A-Za-z0-9+/]|\\\\/)++~';
+
+    /**
      * {@see anchorPattern()}, built once per instance for each value of
      * {@see $readsCredentialSubclass}.
      *
@@ -462,11 +477,14 @@ final class SecretTextRedactor
      * command line, with its secrets redacted. An unquoted value is never
      * read as code here, see {@see redactValue()}.
      *
+     * Password hashes go before the key pass: one under a sensitive key would
+     * otherwise lose only what stands before its first comma.
+     *
      * @throws UnexpectedValueException when PCRE gives up
      */
     public function redactString(string $text): string
     {
-        return $this->redactSecretValues($this->scrubText($text, readsCode: false)[0]);
+        return $this->redactSecretValues($this->scrubText($this->redactPasswordHashes($text), readsCode: false)[0]);
     }
 
     /**
@@ -508,6 +526,7 @@ final class SecretTextRedactor
         $this->readsCredentialSubclass = $this->declaresCredentialSubclass($lines);
 
         try {
+            $lines = array_map($this->redactPasswordHashes(...), $lines);
             $lines = $this->redactHeredocBodies($this->redactPrivateKeyBodies($lines));
             $scrubbed = [];
             $carried = null;
@@ -534,11 +553,11 @@ final class SecretTextRedactor
      * $text with every secret that its value alone gives away redacted: the
      * password of a URL ({@see URL_PASSWORD}), a token with a known prefix
      * ({@see PREFIXED_TOKEN}), a Telegram bot token
-     * ({@see TELEGRAM_BOT_TOKEN}) and the secret part of a Slack or Discord
-     * webhook URL ({@see WEBHOOK_URL}). It runs after the key pass, on its
-     * output, so it reaches what that pass keeps: a literal under a name
-     * nobody listed (`$dsn = 'pgsql://app:secret@db'`), a positional argument
-     * and prose.
+     * ({@see TELEGRAM_BOT_TOKEN}), the secret part of a Slack or Discord
+     * webhook URL ({@see WEBHOOK_URL}) and a password hash
+     * ({@see PASSWORD_HASH}). It runs after the key pass, on its output, so it
+     * reaches what that pass keeps: a literal under a name nobody listed
+     * (`$dsn = 'pgsql://app:secret@db'`), a positional argument and prose.
      * A shape inside a placeholder the key pass left cannot match, since
      * `[REDACTED]` holds none. {@see SecretScrubber::scrubDeep()} runs it on
      * every string value on its own, without the key pass, which the keys of
@@ -548,22 +567,39 @@ final class SecretTextRedactor
      */
     public function redactSecretValues(string $text): string
     {
-        $redacted = preg_replace(
-            [self::URL_PASSWORD, self::PREFIXED_TOKEN, self::TELEGRAM_BOT_TOKEN, self::WEBHOOK_URL],
-            [
-                '${1}'.SecretScrubber::REDACTION.'@',
-                SecretScrubber::REDACTION,
-                '${1}${2}'.SecretScrubber::REDACTION,
-                '${1}${2}'.SecretScrubber::REDACTION,
-            ],
-            $text,
-        );
+        return $this->replaceMatches([
+            self::URL_PASSWORD => '${1}'.SecretScrubber::REDACTION.'@',
+            self::PREFIXED_TOKEN => SecretScrubber::REDACTION,
+            self::TELEGRAM_BOT_TOKEN => '${1}${2}'.SecretScrubber::REDACTION,
+            self::WEBHOOK_URL => '${1}${2}'.SecretScrubber::REDACTION,
+            self::PASSWORD_HASH => SecretScrubber::REDACTION,
+        ], $text);
+    }
 
-        if ($redacted === null) {
+    /**
+     * @throws UnexpectedValueException when PCRE gives up
+     */
+    private function redactPasswordHashes(string $text): string
+    {
+        return $this->replaceMatches([self::PASSWORD_HASH => SecretScrubber::REDACTION], $text);
+    }
+
+    /**
+     * $text with every match of each pattern replaced, in the order given.
+     *
+     * @param  array<non-empty-string, string>  $replacements  Pattern => replacement.
+     *
+     * @throws UnexpectedValueException when PCRE gives up
+     */
+    private function replaceMatches(array $replacements, string $text): string
+    {
+        $replaced = preg_replace(array_keys($replacements), array_values($replacements), $text);
+
+        if ($replaced === null) {
             throw new UnexpectedValueException(preg_last_error_msg());
         }
 
-        return $redacted;
+        return $replaced;
     }
 
     /**
