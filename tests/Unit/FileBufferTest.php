@@ -380,7 +380,7 @@ it('holds an item once when a take was cut short halfway', function (array $capt
     $queue = SpoolFile::open($directory.'/errors.jsonl');
     $read = $queue->read(2);
     $batch = SpoolFile::create($directory.'/errors.batch-0000000001.jsonl', cutFrom: $queue->position());
-    $batch->appendFrom($queue, $read['from'], $read['to'], 2);
+    $batch->appendFrom($queue, $read['to'], 2);
     $batch->close();
 
     expect($buffer->count('errors'))->toBe(3)

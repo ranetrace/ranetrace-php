@@ -588,7 +588,7 @@ final class FileBuffer implements BufferInterface
      * Move what was read of a waiting file into a batch this process holds.
      * Must be called under the type's lock.
      *
-     * @param  array{envelopes: list<Envelope>, bytes: int, from: int, to: int, lines: int, unreadable: int, complete: bool, failed: bool}  $read
+     * @param  array{envelopes: list<Envelope>, bytes: int, to: int, lines: int, unreadable: int, complete: bool, failed: bool}  $read
      * @return bool False when the items are still where they were, and may not be handed out.
      */
     private function moveOut(string $type, SpoolFile $file, array $read): bool
@@ -613,7 +613,7 @@ final class FileBuffer implements BufferInterface
         if ($path !== $file->path()) {
             $batch = $read['complete']
                 ? ($file->lock() && $file->moveTo($path) ? $file : null)
-                : $this->copyToBatch($file, $path, $read['from'], $read['to'], $read['lines']);
+                : $this->copyToBatch($file, $path, $read['to'], $read['lines']);
         }
 
         if ($batch === null) {
@@ -634,7 +634,7 @@ final class FileBuffer implements BufferInterface
         return true;
     }
 
-    private function copyToBatch(SpoolFile $queue, string $path, int $from, int $to, int $lines): ?SpoolFile
+    private function copyToBatch(SpoolFile $queue, string $path, int $to, int $lines): ?SpoolFile
     {
         $batch = SpoolFile::create($path, cutFrom: $queue->position());
 
@@ -642,7 +642,7 @@ final class FileBuffer implements BufferInterface
             return null;
         }
 
-        if (! $batch->lock() || ! $batch->appendFrom($queue, $from, $to, $lines) || ! $queue->removeUpTo($to, $lines)) {
+        if (! $batch->lock() || ! $batch->appendFrom($queue, $to, $lines) || ! $queue->removeUpTo($to, $lines)) {
             $batch->delete();
 
             return null;

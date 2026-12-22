@@ -188,16 +188,16 @@ final class SpoolFile
     }
 
     /**
-     * Add the lines another file holds between two offsets, without loading
-     * them. The same answer as `append()`.
+     * Add the first $count waiting items of another file, which end at $to,
+     * without loading them. The same answer as `append()`.
      */
-    public function appendFrom(self $source, int $from, int $to, int $count): bool
+    public function appendFrom(self $source, int $to, int $count): bool
     {
         fseek($this->handle, $this->end);
 
-        $copied = Quietly::call(fn (): int|false => stream_copy_to_stream($source->handle, $this->handle, $to - $from, $from));
+        $length = $to - $source->head;
 
-        return $this->accept($copied, $to - $from, $count);
+        return $this->accept(Quietly::call(fn (): int|false => stream_copy_to_stream($source->handle, $this->handle, $length, $source->head)), $length, $count);
     }
 
     /**
@@ -210,7 +210,7 @@ final class SpoolFile
      * gave up before that.
      *
      * @param  bool  $evenOversize  Whether the first item is read whatever its size.
-     * @return array{envelopes: list<Envelope>, bytes: int, from: int, to: int, lines: int, unreadable: int, complete: bool, failed: bool}
+     * @return array{envelopes: list<Envelope>, bytes: int, to: int, lines: int, unreadable: int, complete: bool, failed: bool}
      */
     public function read(int $limit, ?int $maxBytes = null, bool $evenOversize = true): array
     {
@@ -256,7 +256,6 @@ final class SpoolFile
         return [
             'envelopes' => $envelopes,
             'bytes' => $bytes,
-            'from' => $this->head,
             'to' => $to,
             'lines' => $lines,
             'unreadable' => $unreadable,
@@ -364,7 +363,7 @@ final class SpoolFile
 
         $copy = self::create($this->path.'.tmp');
 
-        if ($copy === null || ! $copy->appendFrom($this, $this->head, $this->end, $this->count) || ! $copy->moveTo($this->path)) {
+        if ($copy === null || ! $copy->appendFrom($this, $this->end, $this->count) || ! $copy->moveTo($this->path)) {
             JsonFile::delete($this->path.'.tmp');
         }
     }
