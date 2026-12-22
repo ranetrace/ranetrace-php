@@ -22,9 +22,10 @@ use Throwable;
  *
  * Shared with `ranetrace/ranetrace-laravel`, which reaches it through the
  * shared item builders and keeps no copy of its own. The markers it emits
- * (`[Closure]`, `[Resource: …]`, `[Object: …]`, `[Max depth exceeded]`) show up
- * in captured payloads, so their wording and the depth ceiling are part of what
- * both SDKs send. Pure static, no configuration.
+ * (`[Closure]`, `[Resource: …]`, `[Object: …]`, `[Max depth exceeded]`,
+ * `[Max values exceeded]`) show up in captured payloads, so their wording and
+ * the two ceilings are part of what both SDKs send. Pure static, no
+ * configuration.
  */
 final class DataSanitizer
 {
@@ -35,55 +36,59 @@ final class DataSanitizer
     public const string MAX_DEPTH_MARKER = '[Max depth exceeded]';
 
     /**
-     * Hard recursion ceiling. Bounds deep or circular object/array graphs so a
-     * pathological structure cannot recurse to stack exhaustion, which would be
-     * an uncatchable fatal, defeating the capture paths' failure isolation.
+     * What stands where {@see MAX_VALUES} ran out.
+     */
+    private const string MAX_VALUES_MARKER = '[Max values exceeded]';
+
+    /**
+     * Hard recursion ceiling. Bounds how deep an object or array graph is
+     * followed, so a pathological structure cannot recurse to stack exhaustion,
+     * which would be an uncatchable fatal, defeating the capture paths' failure
+     * isolation. It does not bound the work: {@see MAX_VALUES} does.
      */
     private const int MAX_DEPTH = 20;
 
     /**
+     * How many values one call reads in all. A graph whose objects link back
+     * to each other is walked again along every path through it, so within the
+     * depth ceiling alone the work still grows as branches to the power of the
+     * depth, until memory runs out, which is an uncatchable fatal too. Every
+     * field that is sanitized here is held to 50 KB or less afterwards, which
+     * this many values rarely fit.
+     */
+    private const int MAX_VALUES = 20_000;
+
+    /**
      * Sanitize data for serialization by removing closures and non-serializable
      * values.
+     *
+     * At most {@see MAX_VALUES} values are read, $data itself and every array
+     * and object in it included. An array that is being read when they run out
+     * keeps what it has, gets one marker in place of its next value and loses
+     * the rest. An object that is not opened yet is replaced by the marker.
      */
-    public static function sanitizeForSerialization(mixed $data, int $depth = 0): mixed
+    public static function sanitizeForSerialization(mixed $data): mixed
+    {
+        $valuesLeft = self::MAX_VALUES - 1;
+
+        return self::sanitize($data, 0, $valuesLeft);
+    }
+
+    /**
+     * One value, which the caller has already taken off $valuesLeft.
+     */
+    private static function sanitize(mixed $data, int $depth, int &$valuesLeft): mixed
     {
         if ($depth >= self::MAX_DEPTH) {
             return self::MAX_DEPTH_MARKER;
         }
 
         if (is_array($data)) {
-            return array_map(
-                static fn (mixed $value): mixed => self::sanitizeForSerialization($value, $depth + 1),
-                $data
-            );
+            return self::sanitizeArray($data, $depth, $valuesLeft);
         }
 
         if (is_object($data)) {
-            if ($data instanceof Closure) {
-                return '[Closure]';
-            }
-
-            // Try to convert objects to arrays, but catch any serialization issues.
-            try {
-                // For objects that implement JsonSerializable.
-                if (method_exists($data, 'jsonSerialize')) {
-                    return self::sanitizeForSerialization($data->jsonSerialize(), $depth + 1);
-                }
-
-                // For objects that implement toArray.
-                if (method_exists($data, 'toArray')) {
-                    return self::sanitizeForSerialization($data->toArray(), $depth + 1);
-                }
-
-                // For other objects, try to convert to string or return class name.
-                if (method_exists($data, '__toString')) {
-                    return (string) $data;
-                }
-
-                return '[Object: '.$data::class.']';
-            } catch (Throwable) {
-                return '[Object: '.$data::class.' - serialization failed]';
-            }
+            return self::sanitizeObject($data, $depth, $valuesLeft);
         }
 
         // For resources and other non-serializable types.
@@ -97,6 +102,79 @@ final class DataSanitizer
 
         // Return primitive values as-is.
         return $data;
+    }
+
+    /**
+     * The plain values of an array are read before anything nested in it is
+     * opened, so a list that uses up the values left does not cost the figures
+     * beside it: a sale with a very long product list keeps its product count.
+     *
+     * @param  array<array-key, mixed>  $data
+     * @return array<array-key, mixed>
+     */
+    private static function sanitizeArray(array $data, int $depth, int &$valuesLeft): array
+    {
+        $sanitized = [];
+        $nestedKeys = [];
+
+        foreach ($data as $key => $value) {
+            if ($valuesLeft === 0) {
+                $sanitized[$key] = self::MAX_VALUES_MARKER;
+
+                break;
+            }
+
+            $valuesLeft--;
+
+            if (is_array($value) || is_object($value)) {
+                // Holds the key's place until the value is opened below.
+                $sanitized[$key] = null;
+                $nestedKeys[] = $key;
+
+                continue;
+            }
+
+            $sanitized[$key] = self::sanitize($value, $depth + 1, $valuesLeft);
+        }
+
+        foreach ($nestedKeys as $key) {
+            $sanitized[$key] = self::sanitize($data[$key], $depth + 1, $valuesLeft);
+        }
+
+        return $sanitized;
+    }
+
+    private static function sanitizeObject(object $data, int $depth, int &$valuesLeft): mixed
+    {
+        if ($data instanceof Closure) {
+            return '[Closure]';
+        }
+
+        // Try to convert objects to arrays, but catch any serialization issues.
+        try {
+            // For objects that implement JsonSerializable.
+            if (method_exists($data, 'jsonSerialize')) {
+                return $valuesLeft === 0
+                    ? self::MAX_VALUES_MARKER
+                    : self::sanitize($data->jsonSerialize(), $depth + 1, $valuesLeft);
+            }
+
+            // For objects that implement toArray.
+            if (method_exists($data, 'toArray')) {
+                return $valuesLeft === 0
+                    ? self::MAX_VALUES_MARKER
+                    : self::sanitize($data->toArray(), $depth + 1, $valuesLeft);
+            }
+
+            // For other objects, try to convert to string or return class name.
+            if (method_exists($data, '__toString')) {
+                return (string) $data;
+            }
+
+            return '[Object: '.$data::class.']';
+        } catch (Throwable) {
+            return '[Object: '.$data::class.' - serialization failed]';
+        }
     }
 
     /**

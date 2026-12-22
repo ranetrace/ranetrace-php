@@ -189,3 +189,95 @@ test('a non-finite float inside an object flattened through jsonSerialize or toA
     expect(DataSanitizer::sanitizeForSerialization(['a' => $serializable, 'b' => $arrayable, 'c' => [[[INF]]]]))
         ->toBe(['a' => ['ratio' => 'INF'], 'b' => ['ratio' => 'NAN'], 'c' => [[['INF']]]]);
 });
+
+/**
+ * An object whose `toArray()` returns the objects it is linked to, as a DTO or
+ * a resource of a many-to-many relation does.
+ */
+function linkedNode(string $name): object
+{
+    return new class($name)
+    {
+        /** @var list<object> */
+        public array $links = [];
+
+        public function __construct(private string $name) {}
+
+        /**
+         * @return array{name: string, links: list<object>}
+         */
+        public function toArray(): array
+        {
+            return ['name' => $this->name, 'links' => $this->links];
+        }
+    };
+}
+
+test('a graph of objects that link back to each other ends quickly and in little memory', function (): void {
+    $users = array_map(static fn (int $index): object => linkedNode("user {$index}"), range(1, 15));
+    $roles = array_map(static fn (int $index): object => linkedNode("role {$index}"), range(1, 15));
+
+    foreach ($users as $user) {
+        $user->links = $roles;
+    }
+
+    foreach ($roles as $role) {
+        $role->links = $users;
+    }
+
+    memory_reset_peak_usage();
+    $memoryBefore = memory_get_usage();
+    $startedAt = microtime(true);
+
+    $sanitized = DataSanitizer::sanitizeForSerialization(['user' => $users[0]]);
+
+    expect(microtime(true) - $startedAt)->toBeLessThan(2.0)
+        ->and(memory_get_peak_usage() - $memoryBefore)->toBeLessThan(32 * 1024 * 1024)
+        ->and($sanitized['user']['name'])->toBe('user 1')
+        ->and($sanitized['user']['links'][0]['name'])->toBe('role 1')
+        ->and(json_encode($sanitized))->toContain('[Max values exceeded]');
+});
+
+test('an array that refers to itself more than once is read a bounded number of times', function (): void {
+    $data = ['order_id' => 7];
+    $data['first'] = &$data;
+    $data['second'] = &$data;
+
+    $sanitized = DataSanitizer::sanitizeForSerialization($data);
+
+    // Every array still open when the reading stops ends in one marker.
+    expect(count($sanitized, COUNT_RECURSIVE))->toBeLessThan(20_100)
+        ->and($sanitized['order_id'])->toBe(7)
+        ->and($sanitized['first']['order_id'])->toBe(7);
+});
+
+test('a list of more values than one call reads keeps those it read and ends in a marker', function (): void {
+    $sanitized = DataSanitizer::sanitizeForSerialization(range(1, 25_000));
+
+    // The list is a value too, so 19,999 of its own are read.
+    expect($sanitized)->toBe([...range(1, 19_999), '[Max values exceeded]']);
+});
+
+test('data of exactly as many values as one call reads comes back whole', function (): void {
+    $data = [...range(1, 19_997), [], static fn (): int => 1];
+
+    $sanitized = DataSanitizer::sanitizeForSerialization($data);
+
+    expect($sanitized)->toBe([...range(1, 19_997), [], '[Closure]']);
+});
+
+test('a value beside a list too long to read is kept, on whichever side of it it stands', function (): void {
+    $sanitized = DataSanitizer::sanitizeForSerialization([
+        'before' => 'kept',
+        'rows' => range(1, 25_000),
+        'after' => 7,
+        'ratio' => INF,
+        'nested' => ['id' => 1],
+    ]);
+
+    expect(array_keys($sanitized))->toBe(['before', 'rows', 'after', 'ratio', 'nested'])
+        ->and($sanitized['before'])->toBe('kept')
+        ->and($sanitized['after'])->toBe(7)
+        ->and($sanitized['ratio'])->toBe('INF')
+        ->and($sanitized['nested'])->toBe(['id' => '[Max values exceeded]']);
+});

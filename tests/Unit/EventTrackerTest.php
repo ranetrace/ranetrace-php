@@ -617,6 +617,21 @@ test('a sale with a products list too large for the endpoint arrives with its or
         ->and(mb_strlen((string) json_encode($event), '8bit'))->toBeLessThanOrEqual(EventLimits::MAX_ITEM_BYTES);
 });
 
+test('a sale with more products than the sanitizer reads still arrives with its product count', function (): void {
+    $buffer = new ArrayBuffer;
+    $products = array_fill(0, 6_000, ['id' => 'PROD-1', 'sku' => 'TS-1', 'price' => 29.99, 'quantity' => 2]);
+
+    eventTracker($buffer)->sale('ORD-4821', 2399.20, $products, 'EUR');
+
+    expect(firstEvent($buffer)['properties'])->toBe([
+        'order_id' => 'ORD-4821',
+        'total_amount' => 2399.20,
+        'currency' => 'EUR',
+        'products' => ['_truncated' => EventLimits::PROPERTY_REPLACED_REASON],
+        'product_count' => 6_000,
+    ]);
+});
+
 /**
  * The event a web request to $requestUri on shop.test buffers, or an empty
  * array when none was buffered.
