@@ -39,6 +39,12 @@ final class SecretScrubber implements Scrubber
      *   redacting formatter lists it too. Its one false positive is the `PWD`
      *   environment variable, the working directory, which the SDK never
      *   collects by itself.
+     * - `privatekey` and `private-key` are in: 3 distinct names and 1, all of
+     *   them about a private key (`privateKeyPassphrase`, Symfony's
+     *   `signPrivateKey`).
+     * - `access-key` is in: no name holds it, and it is how a header spells
+     *   `access_key` (`X-Access-Key`). `accesskey` is out: the 1 name that
+     *   holds it is the HTML attribute for a keyboard shortcut.
      * - `pass` is out: 293 distinct names hold it, nearly all of them not
      *   secret (`passed`, `passes`, `passthru`, `bypass`, `compass`,
      *   `passport`, Symfony's `CompilerPass`). As a call name it would also
@@ -66,7 +72,10 @@ final class SecretScrubber implements Scrubber
         'authorization',
         'credential',
         'private_key',
+        'privatekey',
+        'private-key',
         'access_key',
+        'access-key',
         'signature',
     ];
 

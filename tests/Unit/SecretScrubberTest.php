@@ -147,6 +147,30 @@ test('it redacts nested sensitive keys and the whole sensitive subtree', functio
         ->and($result['authorization'])->toBe('[REDACTED]');
 });
 
+test('it reads a private key and an access key in camel and kebab case as sensitive', function (): void {
+    $result = scrubber()->scrubDeep([
+        'privateKey' => 'x',
+        'jwtPrivateKey' => 'x',
+        'private-key' => 'x',
+        'X-Access-Key' => 'x',
+        'publicKey' => 'keep',
+        'keyboard-access' => 'keep',
+        'url' => 'https://a.test/x?privateKey=abc&page=2',
+    ]);
+
+    expect($result)->toBe([
+        'privateKey' => '[REDACTED]',
+        'jwtPrivateKey' => '[REDACTED]',
+        'private-key' => '[REDACTED]',
+        'X-Access-Key' => '[REDACTED]',
+        'publicKey' => 'keep',
+        'keyboard-access' => 'keep',
+        'url' => 'https://a.test/x?privateKey=[REDACTED]&page=2',
+    ])
+        ->and(scrubber()->scrubString('{"privateKey":"abc","publicKey":"def"}'))->toBe('{"privateKey":"[REDACTED]","publicKey":"def"}')
+        ->and(scrubber()->scrubString('<a accesskey="s" href="/save">'))->toBe('<a accesskey="s" href="/save">', 'the html attribute that names a shortcut');
+});
+
 test('it does not over-match unrelated keys', function (): void {
     $result = scrubber()->scrub([
         'author' => 'jane',
