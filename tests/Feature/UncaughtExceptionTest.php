@@ -2,9 +2,6 @@
 
 declare(strict_types=1);
 
-use Ranetrace\Php\Buffer\FileBuffer;
-use Ranetrace\Php\Support\InternalLogger;
-
 /*
  * What PHP does with an exception nobody caught, once the handlers of the SDK
  * are installed. Only a process of its own can show that: the exception ends
@@ -48,10 +45,7 @@ function runWithSdk(string $directory, string $code): array
  */
 function spooledErrorMessages(string $directory): array
 {
-    $config = testConfig(['buffer_path' => $directory, 'internal_logging' => ['enabled' => false]]);
-    $spooled = new FileBuffer($config, new InternalLogger($config))->take('errors', 10);
-
-    return array_map(static fn (array $item): string => $item['data']['message'], $spooled);
+    return array_column(takeSpooledErrors($directory), 'message');
 }
 
 test('an uncaught exception is reported and still ends the process as PHP would', function (): void {

@@ -2,9 +2,11 @@
 
 declare(strict_types=1);
 
+use Ranetrace\Php\Buffer\FileBuffer;
 use Ranetrace\Php\Buffer\SpoolFile;
 use Ranetrace\Php\Config;
 use Ranetrace\Php\JavaScript\CaptureScript;
+use Ranetrace\Php\Support\InternalLogger;
 use Ranetrace\Php\Tests\TestCase;
 
 uses(TestCase::class)->in('Unit', 'Feature', 'Contract');
@@ -82,6 +84,18 @@ function spoolItem(string $directory, string $type = 'errors', string $message =
     ]);
 
     return (string) file_get_contents($directory.'/'.$type.'.jsonl');
+}
+
+/**
+ * The errors spooled in $directory, which are taken out of it.
+ *
+ * @return list<array<string, mixed>>
+ */
+function takeSpooledErrors(string $directory): array
+{
+    $config = testConfig(['buffer_path' => $directory, 'internal_logging' => ['enabled' => false]]);
+
+    return array_column(new FileBuffer($config, new InternalLogger($config))->take('errors', 10), 'data');
 }
 
 /**
@@ -281,7 +295,7 @@ function frameBuilder(string $root, array $overrides = [], array $mappers = [], 
         'buffer_path' => $root.'/diagnostics',
         'internal_logging' => ['enabled' => true, 'level' => 'debug', 'stderr_fallback' => false],
     ], $overrides));
-    $log = new Ranetrace\Php\Support\InternalLogger($config);
+    $log = new InternalLogger($config);
 
     return new Ranetrace\Php\Errors\PayloadBuilder($config, $scrubber ?? new Ranetrace\Php\Support\SecretScrubber($config, $log), $log, $mappers);
 }
@@ -295,7 +309,7 @@ function frameBuilder(string $root, array $overrides = [], array $mappers = [], 
 function errorBuilder(array $overrides = [], ?Ranetrace\Php\Support\Diagnostics $log = null): Ranetrace\Php\Errors\PayloadBuilder
 {
     $config = testConfig(array_replace_recursive(['internal_logging' => ['enabled' => false]], $overrides));
-    $internal = new Ranetrace\Php\Support\InternalLogger($config);
+    $internal = new InternalLogger($config);
 
     return new Ranetrace\Php\Errors\PayloadBuilder($config, new Ranetrace\Php\Support\SecretScrubber($config, $internal), $log ?? $internal);
 }

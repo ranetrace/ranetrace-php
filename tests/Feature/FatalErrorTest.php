@@ -2,9 +2,6 @@
 
 declare(strict_types=1);
 
-use Ranetrace\Php\Buffer\FileBuffer;
-use Ranetrace\Php\Support\InternalLogger;
-
 /*
  * What is reported of an error that ends the process. Only a process of its
  * own can show that.
@@ -40,9 +37,7 @@ function errorsOfDyingProcess(string $code, array $settings = []): array
 
     expect($run['status'])->toBe(255);
 
-    $config = testConfig(['buffer_path' => $buffer, 'internal_logging' => ['enabled' => false]]);
-
-    return array_column(new FileBuffer($config, new InternalLogger($config))->take('errors', 10), 'data');
+    return takeSpooledErrors($buffer);
 }
 
 const FATAL_IN_NESTED_CALL = <<<'PHP'
