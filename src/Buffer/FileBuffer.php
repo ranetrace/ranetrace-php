@@ -749,9 +749,7 @@ final class FileBuffer implements BufferInterface
         }
 
         try {
-            // The second look is for a process that finished the rewrite
-            // between this one opening the file and locking it.
-            if (Quietly::call(static fn (): bool => flock($handle, LOCK_EX | LOCK_NB)) !== true || SpoolFile::recognises($path)) {
+            if (! SpoolFile::lockOpened($handle, $path)) {
                 return;
             }
 

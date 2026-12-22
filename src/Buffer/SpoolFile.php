@@ -130,6 +130,29 @@ final class SpoolFile
         return is_string($start) && self::decodeHeader($start) !== null;
     }
 
+    /**
+     * Lock an open file of any format, without waiting. The lock lasts until the
+     * file is closed or the process ends, however it ends. False when another
+     * process holds it, or when the path no longer leads to this file: its
+     * holder may have deleted or replaced it after it was opened here.
+     *
+     * @param  resource  $handle
+     */
+    public static function lockOpened(mixed $handle, string $path): bool
+    {
+        if (Quietly::call(static fn (): bool => flock($handle, LOCK_EX | LOCK_NB)) !== true) {
+            return false;
+        }
+
+        clearstatcache(true, $path);
+
+        $there = Quietly::call(static fn (): array|false => stat($path));
+        $here = fstat($handle);
+
+        // Without inode numbers, a path that is still there has to do.
+        return is_array($there) && is_array($here) && ($here['ino'] === 0 || $here['ino'] === $there['ino']);
+    }
+
     public function count(): int
     {
         return $this->count;
@@ -149,24 +172,11 @@ final class SpoolFile
     }
 
     /**
-     * Lock the file itself, without waiting. The lock lasts until `close()` or
-     * the end of the process, however the process ends. False when another
-     * process holds it, or when the path no longer leads to this file: its
-     * holder may have deleted or replaced it after it was opened here.
+     * Lock the file itself, see {@see lockOpened()}.
      */
     public function lock(): bool
     {
-        if (Quietly::call(fn (): bool => flock($this->handle, LOCK_EX | LOCK_NB)) !== true) {
-            return false;
-        }
-
-        clearstatcache(true, $this->path);
-
-        $there = Quietly::call(fn (): array|false => stat($this->path));
-        $here = fstat($this->handle);
-
-        // Without inode numbers, a path that is still there has to do.
-        return is_array($there) && is_array($here) && ($here['ino'] === 0 || $here['ino'] === $there['ino']);
+        return self::lockOpened($this->handle, $this->path);
     }
 
     public function close(): void
