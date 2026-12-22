@@ -69,10 +69,12 @@ final class SpoolFile
     /**
      * An existing file, to change. Null when it is not there or this process
      * may not read and write it.
+     *
+     * @param  bool  $locked  Whether it has to be locked first, see {@see lock()}. Null then as well when that fails.
      */
-    public static function open(string $path): ?self
+    public static function open(string $path, bool $locked = false): ?self
     {
-        return self::load($path, 'r+b');
+        return self::load($path, 'r+b', locked: $locked);
     }
 
     public static function openOrCreate(string $path): ?self
@@ -83,9 +85,9 @@ final class SpoolFile
     /**
      * An existing file, to look at. Nothing is repaired on disk.
      */
-    public static function inspect(string $path): ?self
+    public static function inspect(string $path, bool $locked = false): ?self
     {
-        return self::load($path, 'rb', writable: false);
+        return self::load($path, 'rb', writable: false, locked: $locked);
     }
 
     /**
@@ -397,7 +399,7 @@ final class SpoolFile
             || Quietly::call(fn (): bool => ftruncate($this->handle, 0)) === true;
     }
 
-    private static function load(string $path, string $mode, bool $writable = true): ?self
+    private static function load(string $path, string $mode, bool $writable = true, bool $locked = false): ?self
     {
         $handle = Quietly::call(static fn (): mixed => fopen($path, $mode));
 
@@ -406,6 +408,13 @@ final class SpoolFile
         }
 
         $file = new self($path, $handle, $writable);
+
+        if ($locked && ! $file->lock()) {
+            $file->close();
+
+            return null;
+        }
+
         $file->readHeader();
 
         return $file;

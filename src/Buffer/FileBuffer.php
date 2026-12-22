@@ -563,9 +563,10 @@ final class FileBuffer implements BufferInterface
         $batches = [];
 
         foreach (array_diff($this->batchFiles($type), $own) as $path) {
-            $batch = $open($path);
+            // Locked before anything of it is read or put right.
+            $batch = $open($path, locked: true);
 
-            if ($batch === null || ! $batch->lock()) {
+            if ($batch === null) {
                 continue;
             }
 
