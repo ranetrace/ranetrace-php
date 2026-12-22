@@ -400,10 +400,10 @@ final class SecretSqlRedactor
 
     /**
      * One value of a list, redacted when its column is sensitive or when it
-     * has none. A placeholder holds nothing and stays: what
-     * {@see holdsOnlyPlaceholders()} says is one, and without a column any
-     * name behind a `:` or `@`. In source only the exact name of the column is
-     * one behind those, and a variable stays as well.
+     * has none. A placeholder holds nothing and stays, as
+     * {@see holdsOnlyPlaceholders()} says what is one. In source, where no
+     * binding is filled in, only the exact name of the column is one behind a
+     * `:` or `@`, any name is one without a column, and a variable stays.
      *
      * @throws UnexpectedValueException when PCRE gives up
      */
@@ -413,11 +413,11 @@ final class SecretSqlRedactor
 
         if ($bare === ''
             || ($column === null
-                ? Pcre::matchAt('/\G[:@][A-Za-z_]\w*+$/D', $bare, 0) !== ''
+                ? $readsCode && Pcre::matchAt('/\G[:@][A-Za-z_]\w*+$/D', $bare, 0) !== ''
                 : ! $this->names->matches($column) || $this->names->isWrittenTokenCount($column, $bare))
             || ($readsCode
                 ? in_array($bare, [':'.$column, '@'.$column], true) || Pcre::matchAt('/\G(?:\?|\$\d{1,3}+)$/D', $bare, 0) !== '' || $this->isVariable($bare)
-                : $this->holdsOnlyPlaceholders($bare, $column ?? ''))) {
+                : $this->holdsOnlyPlaceholders($bare, $column))) {
             return $value;
         }
 
@@ -592,14 +592,21 @@ final class SecretSqlRedactor
      * $column outside source. The bindings are filled in there, and one that
      * starts with a `:`, `@` or `$` looks like a placeholder. So a name is one
      * only when it starts with that of the column, `:token_0`, or is what a
-     * driver makes up, `@p0`.
+     * driver makes up, `@p0`. Without a column it has to be a sensitive word
+     * itself, with a number behind it or without.
      *
      * @throws UnexpectedValueException when PCRE gives up
      */
-    private function holdsOnlyPlaceholders(string $list, string $column): bool
+    private function holdsOnlyPlaceholders(string $list, ?string $column): bool
     {
         if (Pcre::matchAt('/\G(?:(?:'.self::UNNAMED_PLACEHOLDER.'|[:@]\w++)\s*+(?:,\s*+|$))++$/D', $list, 0) === '') {
             return false;
+        }
+
+        if ($column === null) {
+            $names = Pcre::matchAll('/[:@](?!p\d++(?!\w))\K(?:(?!_\d++(?!\w))\w)++/i', $list);
+
+            return array_all($names[0], fn (string $name): bool => in_array(mb_strtolower($name, '8bit'), $this->names->fragments, true));
         }
 
         $names = Pcre::matchAll('/[:@](?!p\d++(?!\w))\K\w++/i', $list);

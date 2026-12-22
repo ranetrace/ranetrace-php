@@ -1234,6 +1234,7 @@ test('an insert that names no columns loses its values only when its table has a
         'insert into "auth"."personal_access_tokens" values (1, 123456), (2, 654321) returning "id"',
         'insert into "auth"."personal_access_tokens" values ([REDACTED], [REDACTED]), ([REDACTED], [REDACTED]) returning "id"',
     ],
+    'more placeholders in a sensitive table' => ['insert into password_reset_tokens values (:TOKEN_0, @p1, $2), (?, @password, :api_key)', 'insert into password_reset_tokens values (:TOKEN_0, @p1, $2), (?, @password, :api_key)'],
     'placeholders in a sensitive table' => ['insert into password_reset_tokens values (?, :token)', 'insert into password_reset_tokens values (?, :token)'],
     'another table, where nothing says that a value is a secret' => ["insert into users values (1, 'x')", "insert into users values (1, 'x')"],
     'another table before an insert with columns' => [
@@ -1245,6 +1246,19 @@ test('an insert that names no columns loses its values only when its table has a
         'insert into password_reset_tokens (email, used) values (a@b.test, 1)',
     ],
     'prose' => ['We insert into users values that the form (see above) sent.', 'We insert into users values that the form (see above) sent.'],
+]);
+
+test('a value like a placeholder is redacted in an insert that names no columns, and stays in source', function (string $value): void {
+    $insert = "insert into password_reset_tokens values (?, {$value}) returning id";
+
+    expect(scrubber()->scrubString($insert))->toBe('insert into password_reset_tokens values (?, [REDACTED]) returning id')
+        ->and(scrubSourceLine($insert))->toBe($insert);
+})->with([
+    'behind a colon' => [':S3cr3t'],
+    'behind an at sign' => ['@S3cr3t'],
+    'a name that goes on after a sensitive word' => [':tokenS3cr3t'],
+    'a number behind another word' => [':S3cr3t_0'],
+    'a sensitive word with a number in it' => [':token0S3cr3t_1'],
 ]);
 
 test('the list behind a sensitive column and in is redacted', function (string $text, string $expected): void {
