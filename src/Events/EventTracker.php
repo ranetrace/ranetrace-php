@@ -30,9 +30,11 @@ use Throwable;
  *
  * Two failure postures sit side by side in {@see track()} and the split is
  * deliberate. An invalid event name is a developer mistake that is still
- * fixable, so validation runs OUTSIDE the try/catch and throws. Everything after
- * it is capture work: it is caught, logged to the internal sink and dropped,
- * because monitoring must never be the reason a checkout breaks.
+ * fixable, so validation runs OUTSIDE the try/catch and throws. It also runs
+ * before the enabled check: capture is usually off in development, and a name
+ * checked after it would first throw in production. Everything after it is
+ * capture work: it is caught, logged to the internal sink and dropped, because
+ * monitoring must never be the reason a checkout breaks.
  */
 final class EventTracker
 {
@@ -151,11 +153,11 @@ final class EventTracker
      */
     public function track(string $name, array $properties = [], int|string|null $userId = null): void
     {
+        self::ensureValidEventName($name);
+
         if (! $this->config->enabled(self::BUFFER_TYPE)) {
             return;
         }
-
-        self::ensureValidEventName($name);
 
         try {
             // The finished, already scrubbed item is held to the events
@@ -300,8 +302,6 @@ final class EventTracker
      */
     public function custom(string $eventName, array $properties = [], int|string|null $userId = null): void
     {
-        self::ensureValidEventName($eventName);
-
         $this->track($eventName, $properties, $userId);
     }
 

@@ -367,13 +367,21 @@ test('event name validation accepts and rejects the documented shapes', function
     ["ab\n", false],
 ]);
 
-test('an invalid name does not throw while events are disabled, because the gate runs first', function (): void {
+/**
+ * Events are usually off on a developer's machine, so a name checked only while
+ * they are on would first throw in production.
+ */
+test('an invalid name throws while nothing is captured too', function (array $overrides): void {
     $buffer = new ArrayBuffer;
+    $tracker = eventTracker($buffer, $overrides);
 
-    eventTracker($buffer, ['events' => ['enabled' => false]])->track('Not Valid');
-
-    expect($buffer->count('events'))->toBe(0);
-});
+    expect(fn () => $tracker->track('Not Valid'))->toThrow(InvalidArgumentException::class)
+        ->and($buffer->count('events'))->toBe(0);
+})->with([
+    'events disabled' => [['events' => ['enabled' => false]]],
+    'sdk disabled' => [['enabled' => false]],
+    'no api key' => [['key' => '']],
+]);
 
 test('it buffers nothing when the feature or the sdk is off or the key is missing', function (array $overrides): void {
     $buffer = new ArrayBuffer;
