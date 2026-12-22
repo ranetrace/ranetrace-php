@@ -2707,6 +2707,22 @@ test('scrubUrl redacts the query inside a hash route', function (string $url, st
     'a query on both sides' => ['https://app.test/x?token=abc#/reset?token=def', 'https://app.test/x?token=[REDACTED]#/reset?token=[REDACTED]'],
 ]);
 
+test('a query with a part that is no pair is scrubbed in a hash route and in a relative url', function (string $query, string $expected): void {
+    expect(scrubber()->scrubUrl("https://app.test/#/reset?{$query}"))->toBe("https://app.test/#/reset?{$expected}")
+        ->and(scrubber()->scrubDeep(['to' => "/reset?{$query}"]))->toBe(['to' => "/reset?{$expected}"]);
+})->with([
+    'a bare parameter behind it' => ['token=S3cr3t&debug', 'token=[REDACTED]&debug'],
+    'a bare parameter before it' => ['debug&token=S3cr3t', 'debug&token=[REDACTED]'],
+    'a trailing separator' => ['token=S3cr3t&', 'token=[REDACTED]&'],
+    'an empty part' => ['a=1&&token=S3cr3t', 'a=1&&token=[REDACTED]'],
+    'a question mark in a value' => ['next=/x?y&token=S3cr3t', 'next=/x?y&token=[REDACTED]'],
+]);
+
+test('a hash route with an array parameter is scrubbed', function (): void {
+    expect(scrubber()->scrubUrl('https://app.test/#/x?filter[a]=1&user[password]=S3cr3t'))
+        ->toBe('https://app.test/#/x?filter[a]=1&user[password]=[REDACTED]');
+});
+
 test('scrubUrl returns a hash route whose question mark starts no query byte-for-byte', function (string $url): void {
     expect(scrubber()->scrubUrl($url))->toBe($url);
 })->with([

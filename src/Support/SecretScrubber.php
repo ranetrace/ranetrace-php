@@ -108,15 +108,16 @@ final class SecretScrubber implements Scrubber
 
     /**
      * Characters allowed in a query parameter NAME: pchar without `=` (which
-     * separates the pair) and without `&` (which separates pairs).
+     * separates the pair) and without `&` (which separates pairs), plus the
+     * brackets of an array parameter, which browsers leave as they are.
      */
-    private const string URL_KEY_CHARS = "A-Za-z0-9._~%!$'()*+,;:@-";
+    private const string URL_KEY_CHARS = "A-Za-z0-9._~%!$'()*+,;:@\\[\\]-";
 
     /**
-     * Characters allowed in a query parameter VALUE: as the name, plus `=` and
-     * `/`, both legal unencoded in a query.
+     * Characters allowed in a query parameter VALUE: as the name, plus `=`,
+     * `/` and `?`, all legal unencoded in a query.
      */
-    private const string URL_VALUE_CHARS = "A-Za-z0-9._~%!$'()*+,;:@=/-";
+    private const string URL_VALUE_CHARS = "A-Za-z0-9._~%!$'()*+,;:@=/?\\[\\]-";
 
     /**
      * Built-in fragments merged with the user-configured extensions, resolved
@@ -518,14 +519,15 @@ final class SecretScrubber implements Scrubber
 
     /**
      * Whether a string is a run of `key=value` pairs, the shape {@see scrubQuery()}
-     * is safe to rewrite. Used for the query of a relative reference and for a
+     * is safe to rewrite. One pair is enough: a part beside it can be empty or
+     * a key alone, as in `token=x&debug` and `token=x&`. Used for the query of a relative reference and for a
      * fragment, both of which are free-form until proven otherwise.
      */
     private function isQueryShaped(string $value): bool
     {
-        $pair = '['.self::URL_KEY_CHARS.']+=['.self::URL_VALUE_CHARS.']*';
+        $part = '(?:['.self::URL_KEY_CHARS.']++(?:=['.self::URL_VALUE_CHARS.']*+)?+)?+';
 
-        return preg_match('#^'.$pair.'(?:&'.$pair.')*$#', $value) === 1;
+        return str_contains($value, '=') && preg_match('#^'.$part.'(?:&'.$part.')*+$#D', $value) === 1;
     }
 
     /**
