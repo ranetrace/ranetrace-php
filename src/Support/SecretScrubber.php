@@ -164,13 +164,13 @@ final class SecretScrubber implements Scrubber
      * Every string value gets the value pass of
      * {@see SecretTextRedactor::redactSecretValues()}: the password of a URL,
      * a token with a known prefix, a Telegram bot token, the secret part of a
-     * Slack or Discord webhook URL and a password hash. It lives here rather than in
-     * {@see scrub()}, which stays the key primitive, because every capture
-     * path (log context and extra, event properties, breadcrumbs, an
-     * exception's context()) comes through this method. It costs one linear
-     * pass per pattern of that value pass for each string, over data
-     * {@see DataSanitizer} has already bounded. A value whose pass fails
-     * becomes the placeholder, for the reason {@see scrubString()} fails
+     * Slack or Discord webhook URL, a password hash and a PEM private key. It
+     * lives here rather than in {@see scrub()}, which stays the key primitive,
+     * because every capture path (log context and extra, event properties,
+     * breadcrumbs, an exception's context()) comes through this method. It
+     * costs one linear pass per pattern of that value pass for each string,
+     * over data {@see DataSanitizer} has already bounded. A value whose pass
+     * fails becomes the placeholder, for the reason {@see scrubString()} fails
      * closed, and the rest of the data is scrubbed as usual.
      *
      * Both halves of a URL can carry one. The QUERY is always scrubbed. The

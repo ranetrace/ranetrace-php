@@ -2060,6 +2060,18 @@ test('scrubString stays linear on long runs of word characters', function (Closu
             'setToken('.str_repeat('/* a */ # b ', 1_250 * $scale)."\n".str_repeat('setToken(/* ', 1_250 * $scale),
         ],
     ],
+    'a private key of dashes with no end' => [
+        fn (int $scale): array => [
+            '-----BEGIN PRIVATE KEY-----'.str_repeat('-----END A ', 2_500 * $scale),
+            '[REDACTED]',
+        ],
+    ],
+    'private keys back to back' => [
+        fn (int $scale): array => [
+            str_repeat('-----BEGIN PRIVATE KEY-----a-----END PRIVATE KEY-----', 250 * $scale),
+            str_repeat('[REDACTED]', 250 * $scale),
+        ],
+    ],
     'authorization headers repeated' => [
         fn (int $scale): array => [
             str_repeat('authorization: a ', 2_500 * $scale),
@@ -2812,6 +2824,58 @@ test('it leaves a url that only looks like a webhook readable', function (string
     'the discord docs' => ['see https://discord.com/developers/docs/resources/webhook'],
 ]);
 
+test('a private key in a string or in data is redacted whole, markers and body', function (string $text, string $expected): void {
+    expect(scrubber()->scrubString($text))->toBe($expected)
+        ->and(scrubber()->scrubDeep(['value' => $text]))->toBe(['value' => $expected]);
+})->with([
+    'with real newlines' => [
+        "Could not read -----BEGIN RSA PRIVATE KEY-----\nMIIEow+/IB\nAbC1=\n-----END RSA PRIVATE KEY----- from disk",
+        'Could not read [REDACTED] from disk',
+    ],
+    'with escaped newlines' => [
+        '{"key":"-----BEGIN PRIVATE KEY-----\nMIIEow\/IB\nAbC1=\n-----END PRIVATE KEY-----\n","id":1}',
+        '{"key":"[REDACTED]\n","id":1}',
+    ],
+    'cut short' => ["-----BEGIN OPENSSH PRIVATE KEY-----\r\nb3BlbnNz\r\naC1r", '[REDACTED]'],
+    'two of them' => [
+        "-----BEGIN EC PRIVATE KEY-----\nabc\n-----END EC PRIVATE KEY-----\nand -----BEGIN PRIVATE KEY-----\ndef\n-----END PRIVATE KEY-----.",
+        "[REDACTED]\nand [REDACTED].",
+    ],
+    'encrypted, with headers in it' => [
+        "-----BEGIN RSA PRIVATE KEY-----\nProc-Type: 4,ENCRYPTED\nDEK-Info: AES-128-CBC,ABC\n\nabc\n-----END RSA PRIVATE KEY-----",
+        '[REDACTED]',
+    ],
+    'a pgp block' => ["-----BEGIN PGP PRIVATE KEY BLOCK-----\n\nlQOYBF\n-----END PGP PRIVATE KEY BLOCK-----", '[REDACTED]'],
+    'beside its certificate' => [
+        "-----BEGIN CERTIFICATE-----\nMIIDdz\n-----END CERTIFICATE-----\n-----BEGIN PRIVATE KEY-----\nabc\n-----END PRIVATE KEY-----",
+        "-----BEGIN CERTIFICATE-----\nMIIDdz\n-----END CERTIFICATE-----\n[REDACTED]",
+    ],
+]);
+
+test('scrubString redacts the body of a private key under a sensitive key', function (string $text, string $expected): void {
+    expect(scrubber()->scrubString($text))->toBe($expected);
+})->with([
+    'quoted' => [
+        "JWT_PRIVATE_KEY=\"-----BEGIN RSA PRIVATE KEY-----\nMIIEow\nAbC1=\n-----END RSA PRIVATE KEY-----\"\nAPP_NAME=shop",
+        "JWT_PRIVATE_KEY=\"[REDACTED]\"\nAPP_NAME=shop",
+    ],
+    'unquoted' => [
+        "private_key: -----BEGIN PRIVATE KEY-----\nMIIEow\nAbC1=\n-----END PRIVATE KEY-----\nname: shop",
+        "private_key: [REDACTED]\nname: shop",
+    ],
+]);
+
+test('it leaves public key material and talk of a private key readable', function (string $text): void {
+    expect(scrubber()->scrubString($text))->toBe($text)
+        ->and(scrubber()->scrubDeep(['value' => $text]))->toBe(['value' => $text]);
+})->with([
+    'a public key' => ["-----BEGIN PUBLIC KEY-----\nMIIBIjANBg\n-----END PUBLIC KEY-----"],
+    'a certificate' => ["-----BEGIN CERTIFICATE-----\nMIIDdz\n-----END CERTIFICATE-----"],
+    'a pgp message' => ["-----BEGIN PGP MESSAGE-----\nhQEMA\n-----END PGP MESSAGE-----"],
+    'a sentence' => ['The PRIVATE KEY could not be read'],
+    'an end marker alone' => ['Expected -----END PRIVATE KEY----- on the last line'],
+]);
+
 /** A bcrypt hash as password_hash() writes one, with a `/` and a `.` in it. */
 const BCRYPT_HASH = '$2y$12$Q8zTq5rXx/0dYw3c.Vb2LeJk7Nf9aHs4uPmGi6oRt1BvCyDxEz5Wq';
 
@@ -2909,6 +2973,9 @@ test('the value shapes stay linear on long runs', function (Closure $shape): voi
     ],
     'schemes back to back' => [
         fn (int $scale): array => [str_repeat('a://', 3_125 * $scale), str_repeat('a://', 3_125 * $scale)],
+    ],
+    'private key begin markers cut short' => [
+        fn (int $scale): array => [str_repeat('-----BEGIN ', 1_250 * $scale), str_repeat('-----BEGIN ', 1_250 * $scale)],
     ],
     'bcrypt prefixes back to back' => [
         fn (int $scale): array => [str_repeat('$2y$12$abc', 1_250 * $scale), str_repeat('$2y$12$abc', 1_250 * $scale)],

@@ -25,8 +25,9 @@ use UnexpectedValueException;
  * password of a URL (`pgsql://app:[REDACTED]@db`, user name and host kept),
  * a token on a short list of prefixes that say what it is, such as
  * `sk_live_` or `AKIA`, a Telegram bot token, the secret part of a Slack or
- * Discord webhook URL and a password hash, see {@see redactSecretValues()}.
- * Any other secret under a name the fragment list does not hold is not.
+ * Discord webhook URL, a password hash and a PEM private key, see
+ * {@see redactSecretValues()}. Any other secret under a name the fragment
+ * list does not hold is not.
  *
  * The value after an anchor takes one of these shapes:
  *
@@ -425,6 +426,30 @@ final class SecretTextRedactor
         .'~';
 
     /**
+     * What follows `-----BEGIN` or `-----END` in the marker of a PEM private
+     * key: a space and up to 40 characters more before `PRIVATE KEY`. The
+     * label is written as one run of 1 to 41 that has to start with the
+     * space, not as a space and a run of 0 to 40: under JIT, PCRE2 10.45 to
+     * 10.47 can miss a match where a character class repeated from zero up to
+     * a bound follows the start of a pattern, which loses every END marker.
+     */
+    private const string PRIVATE_KEY_LABEL = '(?= )[A-Z0-9 ]{1,41}PRIVATE KEY(?: BLOCK)?-----';
+
+    /**
+     * A PEM private key in a string, from its BEGIN marker to the first END
+     * marker of a private key, or to the end of the string when it was cut
+     * short. What stands between them is not asked, so the newlines of the
+     * body can be real or the `\n` of JSON. A public key or a certificate has
+     * another label. The body is read once, by the one match that holds it,
+     * so the scan stays linear.
+     *
+     * Source has {@see redactPrivateKeyBodies()} instead, which reads a window
+     * that can start or end inside a key and keeps the code around it.
+     */
+    private const string PRIVATE_KEY = '~-----BEGIN'.self::PRIVATE_KEY_LABEL
+        .'(?:[^-]++|-(?!----END'.self::PRIVATE_KEY_LABEL.'))*+(?:-----END'.self::PRIVATE_KEY_LABEL.')?+~';
+
+    /**
      * A password hash as `password_hash()` writes it, which is what a failed
      * insert carries among its values, away from its column's name: bcrypt
      * (`$2y$12$` and exactly 53 characters of salt and hash, `$2a$` and `$2b$`
@@ -480,14 +505,17 @@ final class SecretTextRedactor
      * command line, with its secrets redacted. An unquoted value is never
      * read as code here, see {@see redactValue()}.
      *
-     * Password hashes go before the key pass: one under a sensitive key would
-     * otherwise lose only what stands before its first comma.
+     * Private keys and password hashes go before the key pass, which would
+     * redact one under a sensitive key only up to the end of its first line or
+     * to its first comma.
      *
      * @throws UnexpectedValueException when PCRE gives up
      */
     public function redactString(string $text): string
     {
-        return $this->redactSecretValues($this->scrubText($this->redactPasswordHashes($text), readsCode: false)[0]);
+        $text = $this->redactPasswordHashes($this->redactPrivateKeys($text));
+
+        return $this->redactValuesInLine($this->scrubText($text, readsCode: false)[0]);
     }
 
     /**
@@ -546,29 +574,41 @@ final class SecretTextRedactor
                 $carried = $open ?? $this->valueCarriedOver($line);
             }
 
-            return array_map($this->redactSecretValues(...), $scrubbed);
+            return array_map($this->redactValuesInLine(...), $scrubbed);
         } finally {
             $this->readsCredentialSubclass = false;
         }
     }
 
     /**
-     * $text with every secret that its value alone gives away redacted: the
-     * password of a URL ({@see URL_PASSWORD}), a token with a known prefix
-     * ({@see PREFIXED_TOKEN}), a Telegram bot token
+     * $text with every secret that its value alone gives away redacted: a
+     * private key ({@see PRIVATE_KEY}) and what {@see redactValuesInLine()}
+     * finds. {@see SecretScrubber::scrubDeep()} runs it on every string value
+     * on its own, without the key pass, which the keys of an array stand in
+     * for there.
+     *
+     * @throws UnexpectedValueException when PCRE gives up
+     */
+    public function redactSecretValues(string $text): string
+    {
+        return $this->redactValuesInLine($this->redactPrivateKeys($text));
+    }
+
+    /**
+     * $text with the secrets that their value alone gives away and that never
+     * span lines redacted: the password of a URL ({@see URL_PASSWORD}), a
+     * token with a known prefix ({@see PREFIXED_TOKEN}), a Telegram bot token
      * ({@see TELEGRAM_BOT_TOKEN}), the secret part of a Slack or Discord
      * webhook URL ({@see WEBHOOK_URL}) and a password hash
      * ({@see PASSWORD_HASH}). It runs after the key pass, on its output, so it
      * reaches what that pass keeps: a literal under a name nobody listed
      * (`$dsn = 'pgsql://app:secret@db'`), a positional argument and prose.
      * A shape inside a placeholder the key pass left cannot match, since
-     * `[REDACTED]` holds none. {@see SecretScrubber::scrubDeep()} runs it on
-     * every string value on its own, without the key pass, which the keys of
-     * an array stand in for there.
+     * `[REDACTED]` holds none.
      *
      * @throws UnexpectedValueException when PCRE gives up
      */
-    public function redactSecretValues(string $text): string
+    private function redactValuesInLine(string $text): string
     {
         return $this->replaceMatches([
             self::URL_PASSWORD => '${1}'.SecretScrubber::REDACTION.'@',
@@ -577,6 +617,14 @@ final class SecretTextRedactor
             self::WEBHOOK_URL => '${1}${2}'.SecretScrubber::REDACTION,
             self::PASSWORD_HASH => SecretScrubber::REDACTION,
         ], $text);
+    }
+
+    /**
+     * @throws UnexpectedValueException when PCRE gives up
+     */
+    private function redactPrivateKeys(string $text): string
+    {
+        return $this->replaceMatches([self::PRIVATE_KEY => SecretScrubber::REDACTION], $text);
     }
 
     /**
@@ -617,7 +665,7 @@ final class SecretTextRedactor
      *
      * The comment body is a run from zero up, which PCRE2 10.45 to 10.47 can
      * miss a match behind under JIT when it is a character class (see
-     * {@see redactPrivateKeyBodies()}). This one is not: PCRE2 compiles a
+     * {@see PRIVATE_KEY_LABEL}). This one is not: PCRE2 compiles a
      * negated single character as a character and not as a class, and the
      * fault is in how it reads a class.
      *
@@ -816,7 +864,7 @@ final class SecretTextRedactor
      *
      * The key's prefix is a character class repeated from zero up, behind
      * which PCRE2 10.45 to 10.47 can miss a match under JIT (see
-     * {@see redactPrivateKeyBodies()}). Those versions go wrong while they
+     * {@see PRIVATE_KEY_LABEL}). Those versions go wrong while they
      * collect the characters a match can start with: at a class with a zero
      * minimum they stop collecting and leave a count behind, and a literal
      * they read next, from a branch that began earlier, is then repeated
@@ -1710,13 +1758,6 @@ final class SecretTextRedactor
      * Certificate markers are not private keys, though their body lines can
      * still be caught by that rule.
      *
-     * The marker's label is the space after BEGIN or END and up to 40
-     * characters more. It is written as one run of 1 to 41 that has to start
-     * with the space, not as a space and a run of 0 to 40: under JIT, PCRE2
-     * 10.45 to 10.47 can miss a match where a character class repeated from
-     * zero up to a bound follows the start of a pattern, which loses every
-     * END marker.
-     *
      * @param  list<string>  $lines
      * @return list<string>
      *
@@ -1724,7 +1765,7 @@ final class SecretTextRedactor
      */
     private function redactPrivateKeyBodies(array $lines): array
     {
-        $marker = '/-----(?<kind>BEGIN|END)(?= )[A-Z0-9 ]{1,41}PRIVATE KEY(?: BLOCK)?-----/';
+        $marker = '/-----(?<kind>BEGIN|END)'.self::PRIVATE_KEY_LABEL.'/';
         $markers = [];
         $insideKey = null;
 
