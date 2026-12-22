@@ -562,8 +562,22 @@ test('an authorization header with any other scheme loses its scheme and its cre
     'the next header is on its own line' => ["Authorization: Token\nHost: a.test", "Authorization: [REDACTED]\nHost: a.test"],
     'an aws signature' => [
         'Authorization: AWS4-HMAC-SHA256 Credential=abc/20260101/eu-west-1/s3/aws4_request, SignedHeaders=host, Signature=def',
-        'Authorization: [REDACTED], SignedHeaders=host, Signature=[REDACTED]',
+        'Authorization: [REDACTED]',
     ],
+    'quoted parameters' => ["Authorization: Hawk id=\"a\", ts=\"1\", mac=\"S\"\nHost: a.test", "Authorization: [REDACTED]\nHost: a.test"],
+    'quoted parameters inside other quotes' => [
+        "curl -H 'Authorization: Hawk id=\"a, b\", mac=\"S\"' https://a.test",
+        "curl -H 'Authorization: [REDACTED]' https://a.test",
+    ],
+    'quoted parameters escaped inside json' => [
+        '{"raw":"Authorization: Hawk id=\\"a\\", mac=\\"S\\"","status":401}',
+        '{"raw":"Authorization: [REDACTED]","status":401}',
+    ],
+    'an unquoted and an empty parameter, and text after them' => [
+        'Authorization: OAuth realm="", oauth_nonce=abc, mac="S" was refused (x=1)',
+        'Authorization: [REDACTED] was refused (x=1)',
+    ],
+    'a last parameter cut short' => ['Authorization: Hawk id="a", mac="S3cr', 'Authorization: [REDACTED]'],
     'already redacted' => ['Authorization: Token [REDACTED] sent', 'Authorization: [REDACTED] sent'],
 ]);
 
@@ -2119,6 +2133,18 @@ test('scrubString stays linear on long runs of word characters', function (Closu
 
     expectScrubStaysLinear((string) $this->dataName(), $shape, fn (string $value): string => $scrubber->scrubString($value));
 })->with([
+    'an authorization header of many parameters' => [
+        fn (int $scale): array => [
+            'Authorization: Hawk '.str_repeat('id="a", ', 1_500 * $scale).'mac="S"',
+            'Authorization: [REDACTED]',
+        ],
+    ],
+    'authorization headers with a parameter each' => [
+        fn (int $scale): array => [
+            str_repeat("Authorization: Hawk id=\"a\n", 500 * $scale),
+            str_repeat("Authorization: [REDACTED]\n", 500 * $scale),
+        ],
+    ],
     'an insert of many rows' => [
         fn (int $scale): array => [
             'insert into `t` (`a`, `token`) values '.implode(', ', array_fill(0, 1_000 * $scale, '(1, S3cr3t)')),

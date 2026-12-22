@@ -489,6 +489,17 @@ final class SecretTextRedactor
         .'|\$argon2id?+\$(?:v=\d++\$)?+m=\d++,t=\d++,p=\d++\$(?:[A-Za-z0-9+/]|\\\\/)++\$(?:[A-Za-z0-9+/]|\\\\/)++~';
 
     /**
+     * The parameters of an authorization header, `id="a", mac="S"`, read at
+     * the first of them. A quote can be escaped, as in JSON, and its value
+     * then ends at a quote escaped the same way, or at the end of the line.
+     * What can stand after the quote of the first value is what
+     * {@see opensParameterValue()} says.
+     */
+    private const string AUTHORIZATION_PARAMETERS = '~(*NO_START_OPT)\G[\w\-]++[ \t]*+=[ \t]*+(?:(\\\\*+["\'])(?![\s.,;)\]}]|$)'
+        .'(?:(?!\1)[^\r\n])*+(?:\1)?+|[^\s"\'&)\]}<>,;]*+)'
+        .'(?:[ \t]*+[,;]?+[ \t]*+[\w\-]++[ \t]*+=[ \t]*+(?:(\\\\*+["\'])(?:(?!\2)[^\r\n])*+(?:\2)?+|[^\s"\'&)\]}<>,;]*+))*+~';
+
+    /**
      * {@see anchorPattern()}, built once per instance for each value of
      * {@see $readsCredentialSubclass}.
      *
@@ -1089,8 +1100,9 @@ final class SecretTextRedactor
      * - `Digest` keeps its name and loses all its parameters, since the secret
      *   is one of the last.
      * - Any other scheme (`Token`, `ApiKey`, `AWS4-HMAC-SHA256`) is redacted
-     *   with the one word or `name="value"` after it. No list of schemes is
-     *   complete, so the scheme cannot be told from the first word of prose
+     *   with the one word after it, or with every `name=value` when that word
+     *   is one, since any of them can be the secret (`mac`, `oauth_nonce`).
+     *   No list of schemes is complete, so the scheme cannot be told from the first word of prose
      *   (`authorization: failed for bob`), which then loses its second too.
      *
      * In source only a `:` makes such a key, as a header in a literal has it,
@@ -1126,14 +1138,17 @@ final class SecretTextRedactor
             return null;
         }
 
-        $end = $this->proseValueEnd($text, $offset + mb_strlen($scheme, '8bit'));
+        $start = $offset + mb_strlen($scheme, '8bit');
+        $end = $this->proseValueEnd($text, $start);
 
         if ($this->opensParameterValue($text, $end)) {
             [$bodyEnd, $closed] = $this->quotedBodyEnd($text, $end);
             $end = $closed ? $bodyEnd + 1 : $bodyEnd;
         }
 
-        return [SecretScrubber::REDACTION, $end, null];
+        $parameters = $this->matchAt(self::AUTHORIZATION_PARAMETERS, $text, $start);
+
+        return [SecretScrubber::REDACTION, max($end, $start + mb_strlen($parameters, '8bit')), null];
     }
 
     /**
