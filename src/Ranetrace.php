@@ -189,8 +189,9 @@ final class Ranetrace
     }
 
     /**
-     * Install the exception, error and fatal-shutdown handlers, chaining
-     * whatever the host already registered.
+     * Install the exception and fatal-shutdown handlers, chaining the exception
+     * handler the host already registered. No error handler is installed: see
+     * {@see ErrorReporter::register()}.
      */
     public function registerErrorHandlers(): void
     {
