@@ -798,11 +798,18 @@ final class SecretTextRedactor
      * `)` of a call it is the argument of, after any spaces or tabs. Where the
      * fallback is on the next line, $fallbackFollows is false and the `)` is
      * taken without looking for it.
+     *
+     * The brackets of an array parameter may follow (`password[]=`,
+     * `password[first]=`), and the quote around a name with brackets in it
+     * (`"user[password]":`). Not before a comparison or the ` :` of a ternary:
+     * `$token[0] === T_STRING` is how a parser reads its tokens.
      */
     private function keyClose(bool $fallbackFollows = true): string
     {
         return '(?:'.self::WRITTEN_QUOTE.'|`?)'.$this->messageKeyGuard()
-            .'(?:\]|'.self::PROPERTY_VISIBILITY.'|(?<=["\'])[ \t]*+\)'.($fallbackFollows ? '(?=\s*+\?[?:])' : '').')?';
+            .'(?:\]|'.self::PROPERTY_VISIBILITY.'|(?<=["\'])[ \t]*+\)'.($fallbackFollows ? '(?=\s*+\?[?:])' : '').')?'
+            .'(?:(?:\[[\w.\-]*+\])++(?='.self::WRITTEN_QUOTE.'|:|\s*+=(?!=)))?+'
+            .'(?:(?<=\])'.self::WRITTEN_QUOTE.'(?=\s*+(?::|=>)))?+';
     }
 
     /**

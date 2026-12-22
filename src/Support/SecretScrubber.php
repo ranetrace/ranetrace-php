@@ -740,9 +740,19 @@ final class SecretScrubber implements Scrubber
     private function scrubUrlValue(string $value, array|callable|null $sensitiveValues): string
     {
         if (preg_match('#^['.self::URL_KEY_CHARS.']+(?==)#', $value, $key) === 1) {
-            return $this->scrubPairs($value, $key[0]);
+            return $this->scrubPairs($value, $key[0], $sensitiveValues);
         }
 
+        return $this->scrubWholeUrl($value, $sensitiveValues);
+    }
+
+    /**
+     * {@see scrubUrlValue()} for a value that is a URL from its first character.
+     *
+     * @param  array<int, string>|(callable(string): (array<int, string>|null))|null  $sensitiveValues
+     */
+    private function scrubWholeUrl(string $value, array|callable|null $sensitiveValues): string
+    {
         if (! $this->isScrubbableUrl($value)) {
             return $value;
         }
@@ -756,20 +766,56 @@ final class SecretScrubber implements Scrubber
     /**
      * A string value that starts with `$key=`, which is how a pair ends up
      * inside another (`?utm_campaign=password=x`). When all of it is a query
-     * string, it is scrubbed as one. Otherwise everything after the key is its
-     * value. When PCRE gives up on the difference, a sensitive key loses
-     * everything after it, since its value can hold an `&`, and behind any
-     * other key the pairs are scrubbed.
+     * string, with or without a fragment, each pair is scrubbed as one.
+     * Otherwise everything after the key is its value, and a URL there is
+     * scrubbed as any other. When PCRE gives up on the difference, a sensitive
+     * key loses everything after it, since its value can hold an `&`, and
+     * behind any other key the pairs are scrubbed.
+     *
+     * @param  array<int, string>|(callable(string): (array<int, string>|null))|null  $sensitiveValues
      */
-    private function scrubPairs(string $value, string $key): string
+    private function scrubPairs(string $value, string $key, array|callable|null $sensitiveValues): string
     {
-        $isQuery = $this->isQueryShaped($value);
+        [$query, $fragment] = array_pad(explode('#', $value, 2), 2, null);
+        $isQuery = $this->isQueryShaped($query);
 
-        if ($isQuery !== true && $this->names()->matches(urldecode($key))) {
+        if (($isQuery !== true || $fragment !== null) && $this->names()->matches(urldecode($key))) {
             return $key.'='.self::REDACTION;
         }
 
-        return $isQuery === false ? $value : $this->scrubQuery($value);
+        if ($isQuery === false) {
+            return $key.'='.$this->scrubWholeUrl(mb_substr($value, mb_strlen($key, '8bit') + 1, null, '8bit'), $sensitiveValues);
+        }
+
+        $pairs = explode('&', $query);
+        $last = array_key_last($pairs);
+
+        foreach ($pairs as $index => $pair) {
+            $pairs[$index] = $this->scrubPair($pair, $index === $last ? $fragment : null, $sensitiveValues);
+        }
+
+        return implode('&', $pairs);
+    }
+
+    /**
+     * One pair of {@see scrubPairs()}, with the fragment that follows the last
+     * one. Its value can be a URL (`next=/reset/abc123`), whose path is
+     * scrubbed as that of any other.
+     *
+     * @param  array<int, string>|(callable(string): (array<int, string>|null))|null  $sensitiveValues
+     */
+    private function scrubPair(string $pair, ?string $fragment, array|callable|null $sensitiveValues): string
+    {
+        $scrubbed = $this->scrubQuery($pair).($fragment === null ? '' : '#'.$this->scrubFragment($fragment));
+        $valueStart = strcspn($pair, '=') + 1;
+        $url = mb_substr($pair, $valueStart, null, '8bit').($fragment === null ? '' : '#'.$fragment);
+
+        if (! $this->isScrubbableUrl($url)) {
+            return $scrubbed;
+        }
+
+        return mb_substr($scrubbed, 0, $valueStart, '8bit')
+            .$this->scrubUrlPath(mb_substr($scrubbed, $valueStart, null, '8bit'), $this->resolveSensitiveValues($url, $sensitiveValues));
     }
 
     /**
@@ -777,9 +823,9 @@ final class SecretScrubber implements Scrubber
      *
      * Absolute http(s) URLs always qualify. A relative reference qualifies only
      * on a strict shape, because these values are free-form: it must carry a
-     * path separator or a query, must not contain a character that only turns
-     * up in prose, JSON or code, and its query, when it has one, must be a run
-     * of `key=value` pairs. That structure is what keeps a JSON payload or a
+     * path separator, a query or a fragment, must not contain a character that
+     * only turns up in prose, JSON or code, and its query, when it has one,
+     * must be a run of `key=value` pairs. That structure is what keeps a JSON payload or a
      * code snippet with a question mark in it out of {@see scrubUrl()}, whose
      * rewrite would otherwise truncate the value at its first `?`. Only a
      * shape that is known to be another one is refused, so a value PCRE gives
@@ -799,7 +845,7 @@ final class SecretScrubber implements Scrubber
             return false;
         }
 
-        if (! str_contains($value, '/') && ! str_contains($value, '?')) {
+        if (strpbrk($value, '/?#') === false) {
             return false;
         }
 

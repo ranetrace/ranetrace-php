@@ -367,6 +367,55 @@ test('scrubDeep redacts a string value that is a pair with a sensitive key', fun
     'another pair' => ['source=mail', 'source=mail'],
 ]);
 
+test('scrubDeep redacts the secrets of a url that is the value of a pair', function (string $value, string $expected): void {
+    expect(scrubber()->scrubDeep(['query' => $value], ['SEG']))->toBe(['query' => $expected]);
+})->with([
+    'a relative url with a fragment' => ['next=/reset?token=S3cr3t#top', 'next=/reset?token=[REDACTED]#top'],
+    'an absolute url with a query and a fragment' => ['redirect=https://x.test/cb?a=1&token=S3cr3t#x', 'redirect=https://x.test/cb?a=1&token=[REDACTED]#x'],
+    'a url that is no clean query' => ['next=https://x.test/{id}/SEG?token=S3cr3t', 'next=https://x.test/{id}/[REDACTED]?token=[REDACTED]'],
+    'a secret in the fragment' => ['state=1&code=2#access_token=1/S3cr3t', 'state=1&code=2#access_token=[REDACTED]'],
+    'a secret in the fragment, without a slash' => ['state=1&code=2#access_token=S3cr3t', 'state=1&code=2#access_token=[REDACTED]'],
+    'an array parameter' => ['next=/r?token%5B%5D=S3cr3t', 'next=[REDACTED]'],
+    'an array parameter with an index, encoded' => ['next=%2Fr%3Ftoken%5B0%5D%3DS3cr3t', 'next=[REDACTED]'],
+    'a declared path segment' => ['redirect=https://a.test/reset/SEG', 'redirect=https://a.test/reset/[REDACTED]'],
+    'a declared path segment before another pair' => ['a=1&redirect=/reset/SEG&b=2', 'a=1&redirect=/reset/[REDACTED]&b=2'],
+    'a declared segment in a hash route' => ['a=1&redirect=/app#/reset/SEG', 'a=1&redirect=/app#/reset/[REDACTED]'],
+    'a sensitive key before a fragment' => ['token=S3cr3t#S3cr3t', 'token=[REDACTED]'],
+    'no secret' => ['redirect=https://a.test/x?a=1#top', 'redirect=https://a.test/x?a=1#top'],
+]);
+
+test('scrubDeep redacts a query-shaped fragment that is a value of its own', function (): void {
+    expect(scrubber()->scrubDeep(['hash' => '#access_token=S3cr3t&state=1', 'color' => '#ff0000', 'title' => '# Set a token=x']))
+        ->toBe(['hash' => '#access_token=[REDACTED]&state=1', 'color' => '#ff0000', 'title' => '# Set a token=x']);
+});
+
+test('scrubDeep hands the callable the url in a pair without its key', function (): void {
+    $seen = [];
+
+    $result = scrubber()->scrubDeep(['query' => 'a=1&next=/reset/AAA?token=live#top'], function (string $url) use (&$seen): array {
+        $seen[] = $url;
+
+        return ['AAA'];
+    });
+
+    expect($result)->toBe(['query' => 'a=1&next=/reset/[REDACTED]?token=[REDACTED]#top'])
+        ->and($seen)->toBe(['/reset/AAA?token=live#top']);
+});
+
+test('the value of an array parameter with a sensitive name is redacted in text', function (string $text, string $expected): void {
+    expect(scrubber()->scrubString($text))->toBe($expected);
+})->with([
+    'an empty index' => ['password[]=S3cr3t rest', 'password[]=[REDACTED] rest'],
+    'a number' => ['token[0]=S3cr3t&a=1', 'token[0]=[REDACTED]&a=1'],
+    'a name' => ['user[plainPassword][first]=S3cr3t', 'user[plainPassword][first]=[REDACTED]'],
+    'blanks around the sign' => ['password[] = S3cr3t', 'password[] = [REDACTED]'],
+    'a colon' => ['password[0]: S3cr3t', 'password[0]: [REDACTED]'],
+    'a json key' => ['{"user[password]":"S3cr3t","tokens[]" : "S3cr3t"}', '{"user[password]":"[REDACTED]","tokens[]" : "[REDACTED]"}'],
+    'a json key in a json string' => ['{\\"user[password]\\":\\"S3cr3t\\"}', '{\\"user[password]\\":\\"[REDACTED]\\"}'],
+    'a comparison' => ['if ($token[0] === T_STRING)', 'if ($token[0] === T_STRING)'],
+    'a ternary' => ['is_array($token) ? $token[1] : $text', 'is_array($token) ? $token[1] : $text'],
+]);
+
 test('what an xml element or attribute with a sensitive name holds is redacted', function (string $text, string $expected): void {
     expect(scrubber()->scrubString($text))->toBe($expected)
         ->and(scrubSourceLine($text))->toBe($expected);
