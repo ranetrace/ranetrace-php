@@ -169,6 +169,32 @@ test('a console secret written over several arguments is still redacted in the c
     expect($payload['console_command'])->toBe('artisan http:get -H Authorization: Bearer [REDACTED]');
 });
 
+test('a header typed without quotes loses its secret, in the arguments and in the command line', function (array $arguments, array $expected): void {
+    $payload = consoleErrorPayload(['artisan', 'http:get', ...$arguments]);
+
+    expect($payload['console_arguments'])->toBe(['artisan', 'http:get', ...$expected])
+        ->and($payload['console_command'])->toBe('artisan http:get '.implode(' ', $expected));
+})->with([
+    'a bearer token' => [['-H', 'Authorization:', 'Bearer', 'abc123', 'https://a.test'], ['-H', 'Authorization:', 'Bearer', '[REDACTED]', 'https://a.test']],
+    'a bearer token that starts with a dash' => [['-H', 'Authorization:', 'Bearer', '-abc123'], ['-H', 'Authorization:', 'Bearer', '[REDACTED]']],
+    'the header glued to its option' => [['-HAuthorization:', 'basic', 'abc123', '-v'], ['-HAuthorization:', 'basic', '[REDACTED]', '-v']],
+    'the scheme glued to its header' => [['--header', 'Authorization:Bearer', 'abc123'], ['--header', 'Authorization:Bearer', '[REDACTED]']],
+    'the scheme in the argument of its header' => [['-H', 'Proxy-Authorization: Bearer', 'abc123'], ['-H', 'Proxy-Authorization: Bearer', '[REDACTED]']],
+    'the scheme and the token in one argument' => [['-H', 'Authorization:', 'Bearer abc123', 'jane'], ['-H', 'Authorization:', 'Bearer [REDACTED]', 'jane']],
+    'the parameters of a digest' => [
+        ['-H', 'Authorization:', 'Digest', 'username=jane,', 'response=abc123', '-v'],
+        ['-H', 'Authorization:', 'Digest', '[REDACTED]', '[REDACTED]', '-v'],
+    ],
+    'another scheme' => [['-H', 'Authorization:', 'Token', 'abc123', '-v'], ['-H', 'Authorization:', '[REDACTED]', '[REDACTED]', '-v']],
+    'a token and no scheme' => [['-H', 'Authorization:', 'abc/123==', 'jane'], ['-H', 'Authorization:', '[REDACTED]', 'jane']],
+    'another header' => [['-H', 'X-Api-Key:', 'abc123', 'https://a.test'], ['-H', 'X-Api-Key:', '[REDACTED]', 'https://a.test']],
+    'a value that starts with a dash' => [['-H', 'X-Api-Key:', '-abc123', 'jane'], ['-H', 'X-Api-Key:', '[REDACTED]', 'jane']],
+    'a header without a value' => [['-H', 'Authorization:'], ['-H', 'Authorization:']],
+    'a header that is not sensitive' => [['-H', 'Accept:', 'text/html', 'jane'], ['-H', 'Accept:', 'text/html', 'jane']],
+    'the value of a sensitive option that looks like a header' => [['--password', 'token:', 'jane'], ['--password', '[REDACTED]', 'jane']],
+    'a word about a token' => [['Bearer', 'authorization', 'jane'], ['Bearer', 'authorization', 'jane']],
+]);
+
 test('a console command line longer than its limit is cut after its secrets are redacted', function (): void {
     $payload = consoleErrorPayload(['artisan', ...array_fill(0, 80, '--password'), 'hunter2', ...array_fill(0, 2_000, 'file.csv')]);
 

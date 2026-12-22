@@ -14,6 +14,7 @@ use Ranetrace\Php\Support\ItemByteBudget;
 use Ranetrace\Php\Support\ProjectRootStripper;
 use Ranetrace\Php\Support\Quietly;
 use Ranetrace\Php\Support\Scrubber;
+use Ranetrace\Php\Support\SecretScrubber;
 use Ranetrace\Php\Support\StringLimit;
 use Ranetrace\Php\Support\UserId;
 use Ranetrace\Php\Support\UserResolver;
@@ -842,8 +843,7 @@ final class PayloadBuilder
      * It is put together from the scrubbed arguments, so it shows no value the
      * argument list hides: once the words are joined, nothing tells where the
      * value of an option ends. The joined line is scrubbed once more for a
-     * secret written over several arguments, such as `Authorization: Bearer x`
-     * without quotes.
+     * secret written over several arguments, such as `token`, `=` and `x`.
      *
      * A host can state a command line that is not its arguments joined. That
      * one is scrubbed as text, with a script path it starts with replaced by
@@ -898,6 +898,9 @@ final class PayloadBuilder
      * argument after it along. A one-letter option names nothing, so the value
      * of `-p` is sent.
      *
+     * A header typed without quotes is several arguments, `Authorization:`,
+     * `Bearer` and the token: see {@see scrubbedHeaderPart()}.
+     *
      * Every argument takes at least its separator on the command line, so none
      * past {@see MAX_CONSOLE_COMMAND_LENGTH} can reach either field.
      *
@@ -918,9 +921,37 @@ final class PayloadBuilder
 
         $scrubbed = [];
         $option = null;
+        $headerPart = null;
 
         foreach ($arguments as $argument) {
             $argument = Utf8::repair($this->projectRoot->strip($argument));
+            $isOptionValue = $option !== null && ! str_starts_with($argument, '-') && $this->isSensitiveName($option);
+
+            if ($headerPart !== null && ! $isOptionValue) {
+                $part = $this->scrubbedHeaderPart($argument, $headerPart);
+                $headerPart = $part[1] ?? null;
+
+                if ($part !== null) {
+                    $scrubbed[] = $part[0];
+
+                    continue;
+                }
+            }
+
+            if (! $isOptionValue
+                && preg_match('/(?<![\w.\-])([\w.\-]++)\s*+:(\s*+(?:bearer|basic|digest))?+$/iD', $argument, $header) === 1
+                && $this->isSensitiveName($header[1])) {
+                $scheme = $header[2] ?? '';
+                $headerPart = match (true) {
+                    $scheme !== '' => 'credential',
+                    mb_stripos($header[1], 'authorization', encoding: 'UTF-8') !== false => 'authorization',
+                    default => 'value',
+                };
+                $option = null;
+                $scrubbed[] = $this->scrubber->scrubString(mb_substr($argument, 0, mb_strlen($argument, '8bit') - mb_strlen($scheme, '8bit'), '8bit')).$scheme;
+
+                continue;
+            }
 
             if (preg_match('/^(--?([^-=\s][^=\s]*)[=\s]*)(.*)$/su', $argument, $parts) === 1) {
                 [, $prefix, $name, $value] = $parts;
@@ -936,6 +967,50 @@ final class PayloadBuilder
         }
 
         return $scrubbed;
+    }
+
+    /**
+     * An argument that follows a sensitive header, as it may leave, and what
+     * the argument after it is, or null when it is no part of the header.
+     * $expected says what it is:
+     *
+     * - `value` or `authorization`, the first argument after the header. A
+     *   `Bearer`, `Basic` or `Digest` stays and has its credential next. Any
+     *   other word is redacted, and after `Authorization:` so is the argument
+     *   behind it, since the word can be a scheme with another name.
+     * - `credential`, the argument after a scheme.
+     * - `parameters`, those after the first `name=value` of a credential, up
+     *   to an argument that is no such pair.
+     *
+     * @return array{0: string, 1: string|null}|null
+     */
+    private function scrubbedHeaderPart(string $argument, string $expected): ?array
+    {
+        $isParameter = preg_match('/^[\w\-]++=/', $argument) === 1;
+
+        if ($expected === 'parameters' && ! $isParameter) {
+            return null;
+        }
+
+        $readsValue = $expected === 'value' || $expected === 'authorization';
+
+        if ($readsValue && preg_match('/^(?:bearer|basic|digest)(?<credential>\s++\S)?+/i', $argument, $scheme) === 1
+            && (isset($scheme['credential']) || $scheme[0] === mb_rtrim($argument, encoding: 'UTF-8'))) {
+            return isset($scheme['credential'])
+                ? [mb_substr($scheme[0], 0, -1, '8bit').SecretScrubber::REDACTION, null]
+                : [$argument, 'credential'];
+        }
+
+        return [SecretScrubber::REDACTION, match (true) {
+            $isParameter => 'parameters',
+            $expected === 'authorization' && preg_match('/^[a-z][\w.\-]*+$/iD', $argument) === 1 => 'credential',
+            default => null,
+        }];
+    }
+
+    private function isSensitiveName(string $name): bool
+    {
+        return $this->scrubbedUnder($name, 'x') === SecretScrubber::REDACTION;
     }
 
     /**
