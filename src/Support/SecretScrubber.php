@@ -697,8 +697,8 @@ final class SecretScrubber implements Scrubber
     }
 
     /**
-     * {@see SecretTextRedactor::privateKeyElements()}, failing closed: every
-     * string of the array when it fails.
+     * {@see SecretPrivateKeyRedactor::privateKeyElements()}, failing closed:
+     * every string of the array when it fails.
      *
      * @param  array<array-key, mixed>  $data
      * @return list<array-key>
@@ -706,7 +706,7 @@ final class SecretScrubber implements Scrubber
     private function privateKeyElements(array $data): array
     {
         try {
-            return $this->textRedactor()->privateKeyElements($data);
+            return (new SecretPrivateKeyRedactor)->privateKeyElements($data);
         } catch (Throwable $failure) {
             $this->reportFailure('Looking for a private key split over an array failed, so every string in it was redacted.', $failure, [
                 'values' => count($data),

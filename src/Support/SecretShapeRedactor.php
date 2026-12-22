@@ -11,7 +11,7 @@ use UnexpectedValueException;
  * stand under or without one: the password of a URL, a token with a known
  * prefix, a Telegram bot token, the secret part of a Slack or Discord webhook
  * URL and a password hash. A private key is one as well, but it spans lines,
- * see {@see SecretTextRedactor}.
+ * see {@see SecretPrivateKeyRedactor}.
  *
  * @internal
  */
