@@ -285,9 +285,9 @@ final class SpoolFile
     }
 
     /**
-     * Remove up to $number of the oldest items, and return how many that were.
+     * Remove up to $number of the oldest items.
      */
-    public function dropOldest(int $number): int
+    public function dropOldest(int $number): void
     {
         $to = $this->head;
         $dropped = 0;
@@ -305,7 +305,7 @@ final class SpoolFile
             $dropped += str_ends_with($piece, "\n") ? 1 : 0;
         }
 
-        return $this->removeUpTo($to, $dropped) ? $dropped : 0;
+        $this->removeUpTo($to, $dropped);
     }
 
     /**
