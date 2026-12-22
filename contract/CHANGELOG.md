@@ -51,7 +51,7 @@ The 2026-12-22 `event_name` entry waits for this package's next release and asks
 
 ### 2026-12-22, an `event_name` cannot end in a newline
 
-Status: **Backend: nothing to do. This package: PENDING, the check and the fixture ship in its next release. `ranetrace/ranetrace-laravel`: PENDING, its own `EventTracker::validateEventName()` still takes such a name.** The rule only gets narrower on the SDK's side, so there is no order to keep.
+Status: **Backend: nothing to do. This package: PENDING, the check and the fixture ship in its next release. `ranetrace/ranetrace-laravel`: PENDING, its own `EventTracker::validateEventName()` refuses such a name from its next release.** The rule only gets narrower on the SDK's side, so there is no order to keep.
 
 `items/events.json` held `event_name` to `/^[a-z][a-z0-9_]*$/`, and so did the check in `Events\EventTracker`. A `$` also matches before a newline that ends the text, so `"sale\n"` conformed. Both now end in `/D`, as the pattern of `id` in the same file does, and tracking an event under such a name throws as it does for any other invalid name.
 
