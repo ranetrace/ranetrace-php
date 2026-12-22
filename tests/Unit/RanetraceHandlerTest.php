@@ -209,6 +209,116 @@ test('it never throws back into the call site that logged', function (): void {
     expect($buffer->items)->toBe([]);
 });
 
+/**
+ * An object that breaks when it is turned into JSON, as one that reads a closed
+ * connection does, and counts how often it was asked.
+ */
+function unserializableObject(): JsonSerializable
+{
+    return new class implements JsonSerializable
+    {
+        public int $calls = 0;
+
+        public function jsonSerialize(): never
+        {
+            $this->calls++;
+
+            throw new RuntimeException('host object broke');
+        }
+    };
+}
+
+test('a context object that throws when it is serialized costs its own value, never the log call or the record', function (): void {
+    $object = unserializableObject();
+
+    $payloads = handledPayloads(logRecord(context: ['order_id' => 17, 'cart' => $object]));
+
+    expect($payloads)->toHaveCount(1)
+        ->and($payloads[0]['context']['order_id'])->toBe(17)
+        ->and($payloads[0]['context']['cart'])->toEndWith('- serialization failed]')
+        ->and($object->calls)->toBe(1);
+});
+
+test('a record is not touched and no processor runs while logging is switched off', function (array $overrides): void {
+    $object = unserializableObject();
+    $processed = 0;
+
+    $handler = logHandler(new ArrayBuffer, $overrides);
+    $handler->pushProcessor(static function (LogRecord $record) use (&$processed): LogRecord {
+        $processed++;
+
+        return $record;
+    });
+
+    $record = logRecord(level: Level::Emergency, context: ['cart' => $object]);
+
+    expect($handler->isHandling($record))->toBeFalse()
+        ->and($handler->handle($record))->toBeFalse()
+        ->and($object->calls)->toBe(0)
+        ->and($processed)->toBe(0);
+})->with([
+    'globally disabled' => [['enabled' => false]],
+    'feature disabled' => [['logging' => ['enabled' => false]]],
+    'no API key' => [['key' => '']],
+]);
+
+test('it says it handles a record from its minimum level up while logging is on', function (): void {
+    $handler = logHandler(new ArrayBuffer);
+
+    expect($handler->isHandling(logRecord(level: Level::Info)))->toBeFalse()
+        ->and($handler->isHandling(logRecord(level: Level::Notice)))->toBeTrue();
+});
+
+test('a processor pushed onto the handler shapes the record it buffers', function (): void {
+    $buffer = new ArrayBuffer;
+    $handler = logHandler($buffer);
+    $handler->pushProcessor(static fn (LogRecord $record): LogRecord => $record->with(message: $record->message.' (second)'));
+    $handler->pushProcessor(static fn (LogRecord $record): LogRecord => $record->with(message: $record->message.' (first)'));
+
+    $handler->handle(logRecord('Timed out'));
+
+    expect($buffer->payloads('logs')[0]['message'])->toBe('Timed out (first) (second)');
+});
+
+test('a processor pushed onto the handler that throws costs its record, never the log call', function (): void {
+    $buffer = new ArrayBuffer;
+    $handler = logHandler($buffer);
+    $handler->pushProcessor(static fn (LogRecord $record): LogRecord => throw new RuntimeException('no request here'));
+
+    expect($handler->handle(logRecord()))->toBeFalse()
+        ->and($buffer->items)->toBe([]);
+});
+
+test('resetting the handler resets the processors pushed onto it', function (): void {
+    $processor = new class implements Monolog\Processor\ProcessorInterface, Monolog\ResettableInterface
+    {
+        public int $resets = 0;
+
+        public function __invoke(LogRecord $record): LogRecord
+        {
+            return $record;
+        }
+
+        public function reset(): void
+        {
+            $this->resets++;
+        }
+    };
+
+    $handler = logHandler(new ArrayBuffer);
+    $handler->pushProcessor($processor);
+    $handler->reset();
+
+    expect($processor->resets)->toBe(1);
+});
+
+test('a handler told not to bubble stops the record only while it takes it', function (bool $enabled): void {
+    $handler = logHandler(new ArrayBuffer, ['logging' => ['enabled' => $enabled]]);
+    $handler->setBubble(false);
+
+    expect($handler->handle(logRecord()))->toBe($enabled);
+})->with(['logging on' => [true], 'logging off' => [false]]);
+
 test('a log record over the per-item byte budget is shrunk before it is buffered', function (): void {
     // The message cap counts characters, so 40,000 three-byte characters clear
     // it and still weigh 120 KB. The byte budget at the buffer handoff is what
