@@ -2288,6 +2288,25 @@ test('scrubUrl returns a fragment that is not query-shaped byte-for-byte', funct
     'empty fragment' => ['https://app.test/docs#'],
 ]);
 
+test('scrubUrl redacts the query inside a hash route', function (string $url, string $expected): void {
+    expect(scrubber()->scrubUrl($url))->toBe($expected)
+        ->and(scrubber()->scrubDeep(['url' => $url]))->toBe(['url' => $expected]);
+})->with([
+    'a hash route' => ['https://app.test/#/reset?token=abc', 'https://app.test/#/reset?token=[REDACTED]'],
+    'a relative reference' => ['/app#/reset?token=abc&page=2', '/app#/reset?token=[REDACTED]&page=2'],
+    'a hashbang route' => ['https://app.test/#!/reset?page=2&token=abc', 'https://app.test/#!/reset?page=2&token=[REDACTED]'],
+    'a query on both sides' => ['https://app.test/x?token=abc#/reset?token=def', 'https://app.test/x?token=[REDACTED]#/reset?token=[REDACTED]'],
+]);
+
+test('scrubUrl returns a hash route whose question mark starts no query byte-for-byte', function (string $url): void {
+    expect(scrubber()->scrubUrl($url))->toBe($url);
+})->with([
+    'a query without a secret' => ['https://app.test/#/orders?page=2&sort=%2Dname'],
+    'prose' => ['https://app.test/#what is my token? it=token abc'],
+    'nothing after it' => ['https://app.test/#/reset?'],
+    'a word after it' => ['https://app.test/#/faq?token'],
+]);
+
 test('scrubDeep redacts a declared sensitive value inside an SPA hash route', function (): void {
     // `/app#/reset/abc123` puts the token in a path-shaped fragment; segment
     // matching is exact, so this is safe on any fragment.

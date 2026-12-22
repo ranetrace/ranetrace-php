@@ -212,11 +212,12 @@ final class SecretScrubber implements Scrubber
      * for `url`/`referrer` fields, which can otherwise carry reset tokens,
      * signed-URL signatures, `?api_key=`, etc.
      *
-     * The FRAGMENT is scrubbed too, but only when it is itself query-shaped: an
-     * OAuth implicit-flow redirect comes back as `/callback#access_token=…`, so
-     * a fragment can carry exactly the secret the query does. A fragment of any
-     * other shape (an anchor, an SPA hash route) is returned byte-for-byte,
-     * since {@see scrubQuery()} would otherwise rewrite prose into pairs.
+     * The FRAGMENT is scrubbed too, but only where it is query-shaped: whole,
+     * as in the `/callback#access_token=…` an OAuth implicit flow comes back
+     * on, or from its first `?` on, as in the hash route `#/reset?token=…` of
+     * a single-page app. A fragment of any other shape (an anchor, a hash
+     * route without a query) is returned byte-for-byte, since
+     * {@see scrubQuery()} would otherwise rewrite prose into pairs.
      */
     public function scrubUrl(?string $url): ?string
     {
@@ -229,9 +230,7 @@ final class SecretScrubber implements Scrubber
         $fragment = $fragmentStart === false ? '' : mb_substr($url, $fragmentStart + 1, encoding: 'UTF-8');
 
         $scrubbedUrl = $this->scrubUrlQuery($withoutFragment);
-        $scrubbedFragment = $this->isQueryShaped($fragment)
-            ? $this->scrubQuery($fragment, $this->sensitiveFragments())
-            : $fragment;
+        $scrubbedFragment = $this->scrubFragment($fragment);
 
         if ($scrubbedUrl === $withoutFragment && $scrubbedFragment === $fragment) {
             return $url;
@@ -496,6 +495,24 @@ final class SecretScrubber implements Scrubber
         }
 
         return mb_substr($url, 0, $queryStart, encoding: 'UTF-8').'?'.$scrubbed;
+    }
+
+    /**
+     * Redact the sensitive parameters of a URL fragment that is query-shaped,
+     * or of what follows its first `?` when that is. Any other fragment comes
+     * back as it was.
+     */
+    private function scrubFragment(string $fragment): string
+    {
+        if ($this->isQueryShaped($fragment)) {
+            return $this->scrubQuery($fragment, $this->sensitiveFragments());
+        }
+
+        [$route, $query] = array_pad(explode('?', $fragment, 2), 2, '');
+
+        return $this->isQueryShaped($query)
+            ? $route.'?'.$this->scrubQuery($query, $this->sensitiveFragments())
+            : $fragment;
     }
 
     /**
