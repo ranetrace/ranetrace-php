@@ -129,6 +129,56 @@ test('a host that states its console command line has it scrubbed and bounded', 
 });
 
 /**
+ * @param  list<string>  $arguments
+ * @return array<string, mixed>
+ */
+function consoleErrorPayload(array $arguments, array $overrides = []): array
+{
+    return errorBuilder($overrides)->build(
+        new RuntimeException('Something broke'),
+        ErrorContext::fromServer(['argv' => $arguments], isConsole: true),
+    );
+}
+
+test('a console secret typed as the word after its option is redacted, in the arguments and in the command line', function (array $arguments, array $expected, array $overrides = []): void {
+    $payload = consoleErrorPayload(['artisan', 'user:create', ...$arguments], $overrides);
+
+    expect($payload['console_arguments'])->toBe(['artisan', 'user:create', ...$expected])
+        ->and($payload['console_command'])->toBe('artisan user:create '.implode(' ', $expected));
+})->with([
+    'a value' => [['--password', 'hunter2', '--admin'], ['--password', '[REDACTED]', '--admin']],
+    'a value with spaces' => [['--password', 'correct horse battery', 'jane'], ['--password', '[REDACTED]', 'jane']],
+    'a name that holds the sensitive word' => [['--db-password', 'hunter2'], ['--db-password', '[REDACTED]']],
+    'a name in capitals' => [['--API-KEY', 'abc123'], ['--API-KEY', '[REDACTED]']],
+    'a single dash before the whole name' => [['-password', 'hunter2'], ['-password', '[REDACTED]']],
+    'a name the host added' => [['--pin', '4821'], ['--pin', '[REDACTED]'], ['scrubbing' => ['extra_keys' => ['pin']]]],
+    'the last argument' => [['--password'], ['--password']],
+    'another option next' => [['--password', '--token', 'abc123'], ['--password', '--token', '[REDACTED]']],
+    'the form with an equals sign' => [['--password=hunter2', 'jane'], ['--password=[REDACTED]', 'jane']],
+    'a value with spaces after an equals sign' => [['--password=correct horse battery', 'jane'], ['--password=[REDACTED]', 'jane']],
+    'an option and its value in one argument' => [['--password hunter2', 'jane'], ['--password [REDACTED]', 'jane']],
+    'a space after the equals sign' => [['--password=', 'hunter2', 'jane'], ['--password=', '[REDACTED]', 'jane']],
+    'a short option' => [['-p', 'hunter2'], ['-p', 'hunter2']],
+    'an option that is not sensitive' => [['--name', 'jane'], ['--name', 'jane']],
+    'a sensitive word that is no option' => [['password', 'jane'], ['password', 'jane']],
+]);
+
+test('a console secret written over several arguments is still redacted in the command line', function (): void {
+    $payload = consoleErrorPayload(['artisan', 'http:get', '-H', 'Authorization:', 'Bearer', 'abc123']);
+
+    expect($payload['console_command'])->toBe('artisan http:get -H Authorization: Bearer [REDACTED]');
+});
+
+test('a console command line longer than its limit is cut after its secrets are redacted', function (): void {
+    $payload = consoleErrorPayload(['artisan', ...array_fill(0, 80, '--password'), 'hunter2', ...array_fill(0, 2_000, 'file.csv')]);
+
+    expect(mb_strlen($payload['console_command']))->toBe(1_000)
+        ->and($payload['console_command'])->toContain('--password [REDACTED] file.csv')
+        ->toEndWith('... (truncated)')
+        ->and($payload['console_arguments'])->toHaveCount(50);
+});
+
+/**
  * A minified or generated source line would otherwise bloat the item on its
  * own. The suffix sits OUTSIDE the cap here, unlike every other truncated
  * field: the context field has no cap of its own, so the fifteen-character

@@ -277,6 +277,7 @@ final class PayloadBuilder
         $line = $throwSite->line;
         $isConsole = $context->isConsole;
         $script = $isConsole ? $this->resolvedScript($context) : null;
+        $arguments = $isConsole ? $this->scrubbedArguments($context, $script) : null;
 
         // Every location is announced to the reader before any is read, so
         // each file is read once however many frames share it.
@@ -313,8 +314,8 @@ final class PayloadBuilder
             'framework' => $this->nameConfig('framework', self::MAX_FRAMEWORK_LENGTH),
             'framework_version' => $this->nameConfig('framework_version', self::MAX_FRAMEWORK_LENGTH),
             'is_console' => $isConsole,
-            'console_command' => $isConsole ? $this->consoleCommand($context, $script) : null,
-            'console_arguments' => $isConsole ? $this->consoleArguments($context, $script) : null,
+            'console_command' => $isConsole ? $this->consoleCommand($context, $script, $arguments) : null,
+            'console_arguments' => $arguments === null ? null : $this->consoleArguments($arguments),
             'exception_context' => $this->exceptionContext($throwable, $context),
             'frames' => $this->resolveFrameSources($frames, $reader),
             'frames_omitted' => $framesOmitted,
@@ -323,6 +324,16 @@ final class PayloadBuilder
                 $previous,
             ),
         ];
+    }
+
+    /**
+     * The console arguments that can be sent, as strings.
+     *
+     * @return list<string>
+     */
+    private static function argumentStrings(ErrorContext $context): array
+    {
+        return array_map(strval(...), array_values(array_filter($context->consoleArguments ?? [], is_scalar(...))));
     }
 
     /**
@@ -825,19 +836,32 @@ final class PayloadBuilder
     }
 
     /**
-     * The command line the process was started with, scrubbed for `--token=…`
-     * style secrets, then cut to {@see MAX_CONSOLE_COMMAND_LENGTH}. A script
-     * path it starts with is first replaced by the path it resolves to: see
-     * {@see resolvedScript()}.
+     * The command line the process was started with, scrubbed, then cut to
+     * {@see MAX_CONSOLE_COMMAND_LENGTH}.
+     *
+     * It is put together from the scrubbed arguments, so it shows no value the
+     * argument list hides: once the words are joined, nothing tells where the
+     * value of an option ends. The joined line is scrubbed once more for a
+     * secret written over several arguments, such as `Authorization: Bearer x`
+     * without quotes.
+     *
+     * A host can state a command line that is not its arguments joined. That
+     * one is scrubbed as text, with a script path it starts with replaced by
+     * the path it resolves to: see {@see resolvedScript()}.
      *
      * @param  array{typed: string, resolved: string}|null  $script
+     * @param  list<string>|null  $arguments
      */
-    private function consoleCommand(ErrorContext $context, ?array $script): ?string
+    private function consoleCommand(ErrorContext $context, ?array $script, ?array $arguments): ?string
     {
         $command = $context->consoleCommand;
 
         if ($command === null) {
             return null;
+        }
+
+        if ($arguments !== null && $command === implode(' ', self::argumentStrings($context))) {
+            return StringLimit::cutWithSuffix($this->scrubber->scrubString(implode(' ', $arguments)), self::MAX_CONSOLE_COMMAND_LENGTH);
         }
 
         if ($script !== null && ($command === $script['typed'] || str_starts_with($command, $script['typed'].' '))) {
@@ -848,39 +872,80 @@ final class PayloadBuilder
     }
 
     /**
-     * The same command line as an array, count- and length-bounded, with the
-     * script path, the first argument, resolved: see {@see resolvedScript()}.
+     * The scrubbed arguments, count- and length-bounded.
+     *
+     * @param  list<string>  $arguments
+     * @return list<string>
+     */
+    private function consoleArguments(array $arguments): array
+    {
+        return array_map(
+            static fn (string $argument): string => StringLimit::cutWithSuffix($argument, self::MAX_CONSOLE_ARGV_LENGTH),
+            array_slice($arguments, 0, self::MAX_CONSOLE_ARGV_COUNT),
+        );
+    }
+
+    /**
+     * The arguments the process was started with, scrubbed but not cut, with
+     * the script path, the first one, resolved: see {@see resolvedScript()}.
+     * Null when the host stated none.
+     *
+     * The value of an option is scrubbed under the option's name, both as
+     * `--password=x` and as the argument after `--password`, whole either way:
+     * an argument that was quoted can hold spaces. The argument after an
+     * option is taken for its value unless it starts with a dash, so a flag
+     * with a sensitive name and no value, such as `--show-password`, takes the
+     * argument after it along. A one-letter option names nothing, so the value
+     * of `-p` is sent.
+     *
+     * Every argument takes at least its separator on the command line, so none
+     * past {@see MAX_CONSOLE_COMMAND_LENGTH} can reach either field.
      *
      * @param  array{typed: string, resolved: string}|null  $script
-     * @return array<int, string>|null
+     * @return list<string>|null
      */
-    private function consoleArguments(ErrorContext $context, ?array $script): ?array
+    private function scrubbedArguments(ErrorContext $context, ?array $script): ?array
     {
-        $arguments = $context->consoleArguments;
-
-        if ($arguments === null) {
+        if ($context->consoleArguments === null) {
             return null;
         }
 
+        $arguments = array_slice(self::argumentStrings($context), 0, self::MAX_CONSOLE_COMMAND_LENGTH);
+
         if ($script !== null) {
-            $arguments[array_key_first($arguments)] = $script['resolved'];
+            $arguments[0] = $script['resolved'];
         }
 
-        $strings = [];
+        $scrubbed = [];
+        $option = null;
 
         foreach ($arguments as $argument) {
-            if (is_scalar($argument)) {
-                $strings[] = (string) $argument;
+            $argument = Utf8::repair($this->projectRoot->strip($argument));
+
+            if (preg_match('/^(--?([^-=\s][^=\s]*)[=\s]*)(.*)$/su', $argument, $parts) === 1) {
+                [, $prefix, $name, $value] = $parts;
+
+                $option = $value === '' ? $name : null;
+                $argument = $value === '' ? $argument : $prefix.$this->scrubbedUnder($name, $value);
+            } elseif ($option !== null) {
+                $argument = str_starts_with($argument, '-') ? $argument : $this->scrubbedUnder($option, $argument);
+                $option = null;
             }
+
+            $scrubbed[] = $this->scrubber->scrubString($argument);
         }
 
-        return array_map(
-            fn (string $argument): string => StringLimit::cutWithSuffix(
-                $this->freeText($argument),
-                self::MAX_CONSOLE_ARGV_LENGTH,
-            ),
-            array_slice($strings, 0, self::MAX_CONSOLE_ARGV_COUNT)
-        );
+        return $scrubbed;
+    }
+
+    /**
+     * A value as it may leave under the name it belongs to.
+     */
+    private function scrubbedUnder(string $name, string $value): string
+    {
+        $scrubbed = $this->scrubber->scrubDeep([$name => $value]);
+
+        return is_array($scrubbed) && is_string($scrubbed[$name] ?? null) ? $scrubbed[$name] : $value;
     }
 
     /**
