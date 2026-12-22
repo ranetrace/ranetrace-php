@@ -6,7 +6,51 @@ This file starts here, so releases before it are not recorded; the git history i
 
 ## [Unreleased]
 
+### Changed
+- **More secrets are redacted in messages, source lines, URLs and context.** Each of these left the host readable before:
+  - A value beside a column name in backticks, as MySQL quotes one. The message of a failed query in Laravel holds the bindings, so a failed update of a user carried the password hash and the remember token: `` `password` = $2y$12$... ``
+  - A password hash wherever it stands, bcrypt and argon2, as in a failed insert, which names its columns in one list and its values in another
+  - A PEM private key in a message, log context, an event property or an exception's `context()`. Only source lines were covered
+  - The credential of an `Authorization` header with any scheme: `Authorization: Token abc` lost the word `Token` and kept `abc`. In prose such as `authorization: failed for bob` this takes the word after `failed` as well
+  - A query inside a hash route (`#/reset?token=...`), and the query of a URL that PHP's `parse_url()` cannot read
+  - A property in `print_r()` or `var_dump()` output: `[password:protected] => secret`
+  - Values under `privateKey`, `private-key` and `access-key`
+- **The line number after a file whose name holds a secret word stays.** `PasswordController.php:33` arrived as `PasswordController.php:[REDACTED]`
+- **The flush at the end of a request runs after every other shutdown function.** It was registered first, so it ran before a fatal error was captured and before your own shutdown functions. What those captured waited for the next PHP process, which a quiet site may not have for hours. The process that captured it now also sends it. Nothing changes with `flush_on_shutdown` off
+- **A configured `project_root` is resolved to its real path.** PHP names the files it loads by theirs, so a root given as a `current` symlink or as `__DIR__.'/..'` matched none of them: absolute paths left the host, and vendor files counted as your own code. Paths are now made relative under either spelling. On upgrade, an installation with such a root sends a relative `file` where it sent an absolute one, so its existing errors can start new groups once
+- **At most 20,000 values of one captured context are read.** Objects that link back to each other in a log context, an event's properties or an exception's `context()` were followed along every path, which could run the application out of memory. Where the values run out stands `[Max values exceeded]`
+- **Values read from the environment are trimmed**, so `RANETRACE_LOGGING_ENABLED=true` in a file with Windows line endings is true. `RANETRACE_FINGERPRINT_SALT` is still read as written, since every byte of it is part of the hashes
+- **`ranetrace-flush` exits `1`, and `ranetrace-test` names the problem, when the buffer directory does not exist and cannot be created.** Everything captured there was lost while the flush exited `0`
+- **Breaking for a buffer of your own: `Buffer\BufferInterface` has a new method, `isEmpty(string $type): bool`.** The worker asks it on every run instead of counting the items, so a request that sends nothing no longer reads a large backlog into memory. The package's own buffers have it
+
+### Fixed
+- **Errors and events the API refused for one field are stored again.**
+  - A user id that is an empty string, as many applications report for a guest, is sent as no user
+  - A request method outside the seven the API takes, such as `PROPFIND` or `PURGE`, is sent as null
+  - A blank environment name is sent as `production`, and white space around a name is dropped
+- **A log call can no longer throw because of what its context holds.** Monolog formatted every record for the Ranetrace handler, which runs the `jsonSerialize()` of the objects in the context, also while logging was off. The handler no longer formats, catches what its processors throw, and does nothing while logging is off
+- **A process that ran out of memory reports it.** The memory limit is raised by 8 MB for the report, when the process is already ending
+- **The browser script reports what it used to lose.**
+  - A long message, stack, URL, file name or type is cut to what the relay accepts, and a breadcrumb or context of any shape is made into one it accepts. The relay refused the whole report before
+  - A large report in text outside ASCII, or two large reports at once, arrives
+  - A promise rejected with a number, `null` or `undefined` says so: `Unhandled Promise Rejection: 404`. These group apart from the bare message they had
+  - An error from an iframe arrives with its message and stack, and so does the error in `console.error('Failed:', error)`
+- **The browser script no longer throws into your page**, for example on a circular value or `captureError(null)`, after which it reported nothing more
+- **With Livewire's `wire:navigate` or Turbo an error is reported once.** Every page visited ran the script again, and each run reported the error. A later run now hands its config to the first, the new CSRF token included
+- **Breadcrumbs name what was requested.** `fetch(new Request(...))` was recorded as a `GET` of an object, and the script's own reports filled the list
+- **A config value that is not valid UTF-8 no longer breaks the browser script on every page**
+- **The buffer loses and repeats less.**
+  - A buffer file the process cannot read is left alone, and the new item is dropped with a warning. It was overwritten, with everything in it
+  - A flush that cannot delete the emptied buffer file sends nothing. It sent the same items on every run
+  - `FileBuffer::clear()` takes the lock, and clears nothing when it cannot get it
+- **`batch.lock_wait` keeps its fraction.** `0.5` was read as `0`
+- **A closed file handle in a context no longer costs the rest of it.** It arrives as `[Resource: closed]`
+- **An error whose line is not in its file carries no source lines**, where it showed lines from elsewhere in the file
+- **On Windows, a `project_root` written with `/` is taken off an error's file and frames**
+- **An event name that ends in a newline is refused** with `InvalidArgumentException`, as any other invalid name is
+
 ### Removed
+- **`Logging\RanetraceHandler` has no `setFormatter()` and `getFormatter()` any more.** Nothing read what a formatter returned. Remove a call to either
 - **Breaking: an event name can no longer skip the name check.** `EventTracker::customUnsafe()` and the `validate` argument of `Ranetrace::trackEvent()` and `EventTracker::track()` are gone. The API holds an event name to the same rule as the SDK (3 to 50 characters, lowercase letters, digits and underscores, starting with a letter) and refuses every other name, so an event tracked through either was captured, sent and never stored. On upgrade, search your code for `customUnsafe` and `validate: false`: a call that still uses one throws an `Error`. Use `custom()` or `trackEvent()` with a name that follows the rule, and put a name from another system in a property: `trackEvent('legacy_signup', ['original_name' => 'Legacy.Signup'])`. A `false` passed as the fourth argument by position is ignored, so the name is checked and an invalid one throws `InvalidArgumentException`
 
 ## [1.10.0] - 2026-12-07
