@@ -366,3 +366,34 @@ test('a line past the end of the file gets no source, though lines above it are 
     'just past the window reach' => [107],
     'well within the lookbehind reach' => [130],
 ]);
+
+/**
+ * A template engine that does not know the line of an error says -1, and a file
+ * can be shorter by the time it is read than when it was compiled.
+ */
+test('a throw line that is not in its file gets no context and no highlighted line', function (array $lines, int $line): void {
+    $root = frameProject();
+
+    $payload = framePayload(frameBuilder($root), thrownAt(lookbehindFile($root, $lines), $line));
+
+    expect($payload['line'])->toBe($line)
+        ->and($payload['context'])->toBeNull()
+        ->and($payload['highlight_line'])->toBeNull();
+})->with([
+    'line -1' => [numberedLines(20), -1],
+    'line 0' => [numberedLines(20), 0],
+    'just past the end' => [numberedLines(20), 21],
+    'far past the end' => [numberedLines(20), 5_000],
+]);
+
+test('the first and the last line of a file are both in it', function (int $line, int $highlightLine): void {
+    $root = frameProject();
+
+    $payload = framePayload(frameBuilder($root), thrownAt(lookbehindFile($root, numberedLines(20)), $line));
+
+    expect($payload['highlight_line'])->toBe($highlightLine)
+        ->and(explode("\n", $payload['context'])[$highlightLine - 1])->toBe("line {$line}");
+})->with([
+    'the first' => [1, 1],
+    'the last' => [20, 6],
+]);

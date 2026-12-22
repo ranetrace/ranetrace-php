@@ -673,7 +673,9 @@ final class PayloadBuilder
     /**
      * The item's `context` and `highlight_line`: the failing line plus five
      * lines either side as one string, and the 1-indexed position of the
-     * failing line within it. Both null when the file cannot be read.
+     * failing line within it. Both null when the file cannot be read or does
+     * not have the line, where lines from elsewhere in the file would be shown
+     * as the place it failed.
      *
      * @return array{0: string|null, 1: int|null}
      */
@@ -685,7 +687,7 @@ final class PayloadBuilder
 
         $window = $reader->window($file, $line);
 
-        return $window === null ? [null, null] : [$window->context, $window->highlightLine($line)];
+        return $window?->sourceObject($line) === null ? [null, null] : [$window->context, $window->highlightLine($line)];
     }
 
     /**
