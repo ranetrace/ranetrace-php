@@ -57,7 +57,7 @@ $logger->pushHandler($ranetrace->monologHandler());
 | `config(): Config`, `buffer(): Buffer\FileBuffer`, `pauses(): Buffer\PauseStore` | Diagnostics. |
 | `withHttpClient(HttpClientInterface $http): self` | Replace the transport (proxy, mTLS, tests). |
 
-Event names must be snake_case, 3 to 50 characters, starting with a letter: `/^[a-z][a-z0-9_]*$/`. The API refuses every other name, so there is no option to skip the check. To keep a name from another system, track the event under a valid name and put the original in a property.
+Event names must be snake_case, 3 to 50 characters, starting with a letter: `/^[a-z][a-z0-9_]*$/D`. The API refuses every other name, so there is no option to skip the check. To keep a name from another system, track the event under a valid name and put the original in a property.
 
 ## Environment variables
 
