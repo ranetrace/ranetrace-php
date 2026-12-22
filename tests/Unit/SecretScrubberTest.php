@@ -208,6 +208,53 @@ test('it redacts a value in json that is inside a json string', function (string
     'a pair that is not json' => ['"password=\\"S3 cr3t\\" sent"', '"password=\\"[REDACTED]\\" sent"'],
 ]);
 
+test('it redacts a value in json whose quotes are written as an escape or an entity', function (string $text, string $expected): void {
+    expect(scrubber()->scrubString($text))->toBe($expected)
+        ->and(scrubSourceLine($text))->toBe($expected);
+})->with([
+    'as json escapes' => [
+        '"{\\u0022user\\u0022:\\u0022bob\\u0022,\\u0022password\\u0022:\\u0022S3 cr,3t\\u0022,\\u0022id\\u0022:7}"',
+        '"{\\u0022user\\u0022:\\u0022bob\\u0022,\\u0022password\\u0022:\\u0022[REDACTED]\\u0022,\\u0022id\\u0022:7}"',
+    ],
+    'as json escapes, with a quote and a backslash in the value' => [
+        '{\\u0022token\\u0022:\\u0022a\\\\\\u0022b\\\\\\\\\\u0022,\\u0022id\\u0022:7}',
+        '{\\u0022token\\u0022:\\u0022[REDACTED]\\u0022,\\u0022id\\u0022:7}',
+    ],
+    'as json escapes, cut short inside the string that holds it' => [
+        '{"body":"{\\u0022password\\u0022:\\u0022S3cr","id":7}',
+        '{"body":"{\\u0022password\\u0022:\\u0022[REDACTED]","id":7}',
+    ],
+    'as entities' => [
+        '{&quot;user&quot;:&quot;bob&quot;,&quot;password&quot;:&quot;S3 cr,3&amp;t&quot;,&quot;id&quot;:7}',
+        '{&quot;user&quot;:&quot;bob&quot;,&quot;password&quot;:&quot;[REDACTED]&quot;,&quot;id&quot;:7}',
+    ],
+    'as entities, with a quote in the value' => ['{&quot;token&quot;:&quot;a\\&quot;b&quot;,&quot;id&quot;:7}', '{&quot;token&quot;:&quot;[REDACTED]&quot;,&quot;id&quot;:7}'],
+    'as entities, cut short in an attribute' => ['<div data-page="{&quot;token&quot;:&quot;S3 cr3t" id="app">', '<div data-page="{&quot;token&quot;:&quot;[REDACTED]" id="app">'],
+    'single quotes as entities' => ['password = &#039;S3 cr3t&#039; sent', 'password = &#039;[REDACTED]&#039; sent'],
+    'an attribute of escaped xml' => ['&lt;user password=&quot;S3 cr3t&quot;/&gt;', '&lt;user password=&quot;[REDACTED]&quot;/&gt;'],
+    'an authorization header' => ['{&quot;Authorization&quot;:&quot;Token S3 cr3t&quot;}', '{&quot;Authorization&quot;:&quot;[REDACTED]&quot;}'],
+]);
+
+test('a number and an object in json with escaped quotes are read as in any json', function (): void {
+    expect(scrubber()->scrubString('{&quot;token&quot;:123456,&quot;max_tokens&quot;:4096,&quot;secret&quot;:&quot;&quot;}'))
+        ->toBe('{&quot;token&quot;:[REDACTED],&quot;max_tokens&quot;:4096,&quot;secret&quot;:&quot;&quot;}')
+        ->and(scrubber()->scrubString('{\\u0022token\\u0022:123456,\\u0022max_tokens\\u0022:4096,\\u0022secret\\u0022:\\u0022\\u0022}'))
+        ->toBe('{\\u0022token\\u0022:[REDACTED],\\u0022max_tokens\\u0022:4096,\\u0022secret\\u0022:\\u0022\\u0022}')
+        ->and(scrubber()->scrubString('{&quot;secrets&quot;:{&quot;a&quot;:&quot;b}c&quot;,&quot;d&quot;:[&quot;e&quot;]},&quot;id&quot;:7}'))
+        ->toBe('{&quot;secrets&quot;:[REDACTED],&quot;id&quot;:7}')
+        ->and(scrubber()->scrubString('{\\u0022secrets\\u0022:{\\u0022a\\u0022:\\u0022b}c\\u0022},\\u0022id\\u0022:7}'))
+        ->toBe('{\\u0022secrets\\u0022:[REDACTED],\\u0022id\\u0022:7}');
+});
+
+test('escaped quotes around a sensitive word without a value stay readable', function (string $text): void {
+    expect(scrubber()->scrubString($text))->toBe($text)
+        ->and(scrubSourceLine($text))->toBe($text);
+})->with([
+    'prose' => ['The field &quot;password&quot; is required, and so is \\u0022token\\u0022 in the body.'],
+    'other names' => ['{&quot;name&quot;:&quot;Bob&quot;,\\u0022id\\u0022:7}'],
+    'a query string in a page' => ['<a href="/x?page=2&amp;sort=name&amp;id=7">The token &amp; the secret</a>'],
+]);
+
 test('scrubSource redacts a value in json that is written in a string literal', function (): void {
     expect(scrubSourceLine('$body = "{\\"password\\":\\"S3 cr3t\\",\\"id\\":7}";'))->toBe('$body = "{\\"password\\":\\"[REDACTED]\\",\\"id\\":7}";');
 });
@@ -2584,6 +2631,18 @@ test('scrubString stays linear on long runs of word characters', function (Closu
         fn (int $scale): array => [
             str_repeat('&lt;token&gt; \\u003Ctoken a', 750 * $scale),
             str_repeat('&lt;token&gt; \\u003Ctoken a', 750 * $scale),
+        ],
+    ],
+    'json with escaped quotes that are never closed' => [
+        fn (int $scale): array => [
+            str_repeat("&quot;token&quot;:&quot;a &amp; b\n", 500 * $scale).str_repeat("\\u0022token\\u0022:\\u0022a\n", 500 * $scale),
+            str_repeat("&quot;token&quot;:&quot;[REDACTED]\n", 500 * $scale).str_repeat("\\u0022token\\u0022:\\u0022[REDACTED]\n", 500 * $scale),
+        ],
+    ],
+    'an object of entities' => [
+        fn (int $scale): array => [
+            '{&quot;token&quot;:{'.str_repeat('&amp;&quot;a', 1_500 * $scale),
+            '{&quot;token&quot;:[REDACTED]',
         ],
     ],
     'fragment leading the run' => [

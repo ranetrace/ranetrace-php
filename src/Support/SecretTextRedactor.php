@@ -51,7 +51,9 @@ use UnexpectedValueException;
  *   `var_dump()`.
  * - A value in escaped quotes, as JSON inside a JSON string has them
  *   (`\"password\":\"x\"`), is redacted up to the quote that is escaped the
- *   same way, see {@see escapedBodyEnd()}.
+ *   same way, see {@see escapedBodyEnd()}. So is one whose quotes are written
+ *   as `\u0022`, and one in `&quot;` up to the next of those, see
+ *   {@see redactEntityQuotedValue()}.
  * - The value of a query pair whose key or whose own pair is
  *   percent-encoded is redacted by {@see redactEncodedPairs()}.
  * - Under an `Authorization` key, whatever stands before that name, a scheme
@@ -83,6 +85,12 @@ final class SecretTextRedactor
 
     /** What can quote a key in {@see anchorPattern()}. */
     private const string KEY_QUOTE = '["\'`]';
+
+    /** A quote as HTML writes it, the `&quot;` of JSON in a page. */
+    private const string ENTITY_QUOTE = '&(?:quot|apos|#0?3[49]|#x2[27]);';
+
+    /** A quote as JSON can write it inside a string, `\u0022`. */
+    private const string UNICODE_QUOTE = 'u002[27]';
 
     /**
      * The rest of a property's name after its key, as `print_r()` writes it
@@ -826,7 +834,7 @@ final class SecretTextRedactor
      */
     private function tokenCountAt(string $anchor, string $text, int $offset): ?array
     {
-        $nameStart = strspn($anchor, '"\'`');
+        $nameStart = mb_strlen($this->matchAt('/\G(?:["\'`]|'.self::UNICODE_QUOTE.')/i', $anchor, 0), '8bit');
         $name = mb_substr($anchor, $nameStart, strspn($anchor, self::NAME_CHARACTERS.'.-', $nameStart), '8bit');
 
         if (! $this->names->nameTokenCount($name)) {
@@ -1141,8 +1149,8 @@ final class SecretTextRedactor
 
     /**
      * What may follow a key in {@see anchorPattern()} and {@see carryPatterns()}
-     * before its separator: its closing quote, escaped or not, unless it names a validation
-     * message, then the `]` of a subscript, the visibility of a dumped
+     * before its separator: its closing quote, as it is or escaped, unless it
+     * names a validation message, then the `]` of a subscript, the visibility of a dumped
      * property ({@see PROPERTY_VISIBILITY}) or, before a fallback only, the
      * `)` of a call it is the argument of, after any spaces or tabs. Where the
      * fallback is on the next line, $fallbackFollows is false and the `)` is
@@ -1150,7 +1158,7 @@ final class SecretTextRedactor
      */
     private function keyClose(bool $fallbackFollows = true): string
     {
-        return '(?:\\\\++(?=["\']))?+'.self::KEY_QUOTE.'?'.$this->messageKeyGuard()
+        return '(?:'.self::ENTITY_QUOTE.'|\\\\++'.self::UNICODE_QUOTE.'|(?:\\\\++(?=["\']))?+'.self::KEY_QUOTE.'?)'.$this->messageKeyGuard()
             .'(?:\]|'.self::PROPERTY_VISIBILITY.'|(?<=["\'])[ \t]*+\)'.($fallbackFollows ? '(?=\s*+\?[?:])' : '').')?';
     }
 
@@ -1243,6 +1251,12 @@ final class SecretTextRedactor
             if ($escaped !== null) {
                 return [$scheme.$escaped[0], $escaped[1], null];
             }
+        }
+
+        $entityQuoted = $first === '&' ? $this->redactEntityQuotedValue($text, $start) : null;
+
+        if ($entityQuoted !== null) {
+            return [$scheme.$entityQuoted[0], $entityQuoted[1], null];
         }
 
         if (! $readsCode) {
@@ -1517,7 +1531,7 @@ final class SecretTextRedactor
         $position = $offset;
 
         while (true) {
-            $position += strcspn($text, "\"'()[]{}\\\r\n", $position);
+            $position += strcspn($text, "\"'()[]{}\\&\r\n", $position);
 
             if ($position >= $length) {
                 return $length;
@@ -1528,6 +1542,12 @@ final class SecretTextRedactor
             if ($character === '\\') {
                 $escaped = $this->redactEscapedValue($text, $position);
                 $position = $escaped === null ? $position + strspn($text, '\\', $position) : $escaped[1];
+
+                continue;
+            }
+
+            if ($character === '&') {
+                $position = $this->redactEntityQuotedValue($text, $position)[1] ?? $position + 1;
 
                 continue;
             }
@@ -1931,19 +1951,49 @@ final class SecretTextRedactor
     private function redactEscapedValue(string $text, int $offset): ?array
     {
         $backslashes = strspn($text, '\\', $offset);
-        $quote = $text[$offset + $backslashes] ?? '';
+        $quote = $this->matchAt('/\G(?:["\']|'.self::UNICODE_QUOTE.')/i', $text, $offset + $backslashes);
 
-        if ($backslashes === 0 || ($quote !== '"' && $quote !== "'")) {
+        if ($backslashes === 0 || $quote === '') {
             return null;
         }
 
-        $from = $offset + $backslashes + 1;
-        $escapedQuote = mb_substr($text, $offset, $backslashes + 1, '8bit');
+        $from = $offset + $backslashes + mb_strlen($quote, '8bit');
+        $escapedQuote = mb_substr($text, $offset, $from - $offset, '8bit');
         [$bodyEnd, $closed] = $this->escapedBodyEnd($text, $from, $backslashes, $quote);
 
         return [
             $escapedQuote.($bodyEnd > $from ? SecretScrubber::REDACTION : '').($closed ? $escapedQuote : ''),
-            $closed ? $bodyEnd + $backslashes + 1 : $bodyEnd,
+            $closed ? $bodyEnd + mb_strlen($escapedQuote, '8bit') : $bodyEnd,
+        ];
+    }
+
+    /**
+     * The value between two {@see ENTITY_QUOTE}s at $offset with its body
+     * redacted, and the offset just past it, or null when none stands there.
+     * It ends at the same entity, unless a backslash escapes that, and without
+     * one at a `"`, which closes the attribute it is in, or at the end of the
+     * line. An empty one holds nothing and is left alone.
+     *
+     * @return array{0: string, 1: int}|null
+     *
+     * @throws UnexpectedValueException when PCRE gives up
+     */
+    private function redactEntityQuotedValue(string $text, int $offset): ?array
+    {
+        $quote = $this->matchAt('/(*NO_START_OPT)\G'.self::ENTITY_QUOTE.'/i', $text, $offset);
+
+        if ($quote === '') {
+            return null;
+        }
+
+        $from = $offset + mb_strlen($quote, '8bit');
+        $body = $this->matchAt('/(*NO_START_OPT)\G(?:[^&"\\\\\r\n]++|\\\\[^\r\n]|&(?!'.mb_substr($quote, 1, null, '8bit').'))++/i', $text, $from);
+        $end = $from + mb_strlen($body, '8bit');
+        $closingQuote = $this->matchAt('/\G'.$quote.'/i', $text, $end);
+
+        return [
+            $quote.($body === '' ? '' : SecretScrubber::REDACTION).$closingQuote,
+            $end + mb_strlen($closingQuote, '8bit'),
         ];
     }
 
@@ -1955,17 +2005,19 @@ final class SecretTextRedactor
      * four and a quote in it as `\\\"`, and a run of them ends the body only
      * when the one that escapes the closing quote is left over. A quote behind
      * fewer backslashes closes the string around the literal, which was then
-     * cut short.
+     * cut short, and so does a `"` when $quote is a {@see UNICODE_QUOTE}.
      *
      * @return array{0: int, 1: bool}
      */
     private function escapedBodyEnd(string $text, int $from, int $backslashes, string $quote): array
     {
         $length = mb_strlen($text, '8bit');
+        $quoteLength = mb_strlen($quote, '8bit');
+        $stops = ($quoteLength === 1 ? $quote : '"')."\\\r\n";
         $position = $from;
 
         while (true) {
-            $position += strcspn($text, $quote."\\\r\n", $position);
+            $position += strcspn($text, $stops, $position);
 
             if ($position >= $length) {
                 return [$length, false];
@@ -1973,7 +2025,7 @@ final class SecretTextRedactor
 
             $run = strspn($text, '\\', $position);
 
-            if (($text[$position + $run] ?? '') !== $quote) {
+            if (strcasecmp(mb_substr($text, $position + $run, $quoteLength, '8bit'), $quote) !== 0) {
                 if ($run === 0) {
                     return [$position, false];
                 }
@@ -1991,7 +2043,7 @@ final class SecretTextRedactor
                 return [$position + $run - $backslashes, true];
             }
 
-            $position += $run + 1;
+            $position += $run + $quoteLength;
         }
     }
 
