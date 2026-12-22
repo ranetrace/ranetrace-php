@@ -46,7 +46,8 @@ use UnexpectedValueException;
  * - Outside source, an unquoted value is redacted whole, and a bracket in it
  *   is followed to its matching close: `token=(abc)`,
  *   `{"token":{"value":"abc"}}` and `'password' => Hash::make('x')` lose the
- *   value and every literal it holds.
+ *   value and every literal it holds. So does the `string(6) "S3cr3t"` of a
+ *   `var_dump()`.
  * - Under an `Authorization` key, whatever stands before that name, a scheme
  *   and its credential are redacted together, see
  *   {@see redactAuthorizationValue()}.
@@ -70,6 +71,17 @@ final class SecretTextRedactor
 
     /** What can quote a key in {@see anchorPattern()}. */
     private const string KEY_QUOTE = '["\'`]';
+
+    /**
+     * The rest of a property's name after its key, as `print_r()` writes it
+     * (`[password:protected]`, `[password:App\User:private]`) and `var_dump()`
+     * does (`["password":protected]`, `["password":"App\User":private]`). The
+     * class of an anonymous object holds the path of its file, hence the
+     * length. The bound keeps the cost of a key that has a `:` and no such
+     * word constant, and the `=>` of a dump is asked for so that a value
+     * which only looks like one is still redacted.
+     */
+    private const string PROPERTY_VISIBILITY = ':[^\]\r\n]{1,300}+(?<=:protected|:private)\](?= ?=>)';
 
     /**
      * What ends a bare token: the whitespace `\s` means, a quote, and the
@@ -896,15 +908,16 @@ final class SecretTextRedactor
     /**
      * What may follow a key in {@see anchorPattern()} and {@see carryPatterns()}
      * before its separator: its closing quote, unless it names a validation
-     * message, then the `]` of a subscript or, before a fallback only, the `)`
-     * of a call it is the argument of, after any spaces or tabs. Where the
+     * message, then the `]` of a subscript, the visibility of a dumped
+     * property ({@see PROPERTY_VISIBILITY}) or, before a fallback only, the
+     * `)` of a call it is the argument of, after any spaces or tabs. Where the
      * fallback is on the next line, $fallbackFollows is false and the `)` is
      * taken without looking for it.
      */
     private function keyClose(bool $fallbackFollows = true): string
     {
         return self::KEY_QUOTE.'?'.$this->messageKeyGuard()
-            .'(?:\]|(?<=["\'])[ \t]*+\)'.($fallbackFollows ? '(?=\s*+\?[?:])' : '').')?';
+            .'(?:\]|'.self::PROPERTY_VISIBILITY.'|(?<=["\'])[ \t]*+\)'.($fallbackFollows ? '(?=\s*+\?[?:])' : '').')?';
     }
 
     /**
@@ -953,6 +966,12 @@ final class SecretTextRedactor
      */
     private function redactValue(string $text, int $offset, bool $readsCode): ?array
     {
+        $dumpedEnd = $readsCode ? null : $this->dumpedStringEnd($text, $offset);
+
+        if ($dumpedEnd !== null) {
+            return [SecretScrubber::REDACTION, $dumpedEnd, null];
+        }
+
         $scheme = $this->matchAt('/\G(?:bearer|basic|digest)\s++(?![,;&)\]}]|$)/i', $text, $offset);
         $start = $offset + mb_strlen($scheme, '8bit');
         $first = $text[$start] ?? '';
@@ -1019,7 +1038,7 @@ final class SecretTextRedactor
      */
     private function redactAuthorizationValue(string $anchor, string $text, int $offset, bool $readsCode): ?array
     {
-        $key = $readsCode ? '/authorization["\'`]?+:\s*+$/i' : '/authorization["\'`\])]*+\s*+[:=>]++\s*+$/i';
+        $key = $readsCode ? '/authorization["\'`]?+:\s*+$/i' : '/authorization["\'`]?+(?:'.self::PROPERTY_VISIBILITY.'|[\])]*+)\s*+[:=>]++\s*+$/i';
 
         if ($this->matchAt($key, $anchor, 0) === '') {
             return null;
@@ -1114,6 +1133,35 @@ final class SecretTextRedactor
         }
 
         return [$scheme.SecretScrubber::REDACTION, $offset + $bareLength, null];
+    }
+
+    /**
+     * The offset just past a string as `var_dump()` writes it,
+     * `string(6) "S3cr3t"`, when one starts at $offset, or null. Nothing in it
+     * is escaped, so it ends where its length in bytes says. When no quote
+     * stands there, because the text was cut short or something in the string
+     * was redacted before, it ends as any quoted value does.
+     *
+     * @throws UnexpectedValueException when PCRE gives up
+     */
+    private function dumpedStringEnd(string $text, int $offset): ?int
+    {
+        $opening = $this->matchAt('/(*NO_START_OPT)\Gstring\(\d{1,9}+\) "/', $text, $offset);
+
+        if ($opening === '') {
+            return null;
+        }
+
+        $bodyStart = $offset + mb_strlen($opening, '8bit');
+        $bodyEnd = $bodyStart + (int) mb_substr($opening, mb_strlen('string(', '8bit'), null, '8bit');
+
+        if (($text[$bodyEnd] ?? '') === '"') {
+            return $bodyEnd + 1;
+        }
+
+        [$bodyEnd, $closed] = $this->quotedBodyEnd($text, $bodyStart - 1);
+
+        return $closed ? $bodyEnd + 1 : $bodyEnd;
     }
 
     /**

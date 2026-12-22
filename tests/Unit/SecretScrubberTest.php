@@ -2072,6 +2072,18 @@ test('scrubString stays linear on long runs of word characters', function (Closu
             str_repeat('[REDACTED]', 250 * $scale),
         ],
     ],
+    'visibility words that close nothing' => [
+        fn (int $scale): array => [
+            str_repeat('token:a:private ', 1_250 * $scale),
+            str_repeat('token:[REDACTED] ', 1_250 * $scale),
+        ],
+    ],
+    'dumped strings that say they are longer than the text' => [
+        fn (int $scale): array => [
+            str_repeat('["token"]=> string(99999999) "a" ', 1_250 * $scale),
+            str_repeat('["token"]=> [REDACTED] ', 1_250 * $scale),
+        ],
+    ],
     'authorization headers repeated' => [
         fn (int $scale): array => [
             str_repeat('authorization: a ', 2_500 * $scale),
@@ -2961,6 +2973,35 @@ test('it leaves a look-alike of a password hash readable', function (string $tex
     'argon2id parameters with no hash' => ['$argon2id$v=19$m=65536,t=4,p=1$'],
     'an apr1 name' => ['$1$ is md5crypt'],
     'prices' => ['from $2 to $20 for 53 characters'],
+]);
+
+test('scrubString redacts the value of a dumped property and keeps its visibility', function (string $dump, string $expected): void {
+    expect(scrubber()->scrubString($dump))->toBe($expected);
+})->with([
+    'print_r, protected' => ["    [password:protected] => S3cr3t\n    [id:protected] => 7", "    [password:protected] => [REDACTED]\n    [id:protected] => 7"],
+    'print_r, private' => ['[apiToken:App\Models\User:private] => S3cr3t', '[apiToken:App\Models\User:private] => [REDACTED]'],
+    'print_r, private in an anonymous class' => [
+        "[secret:class@anonymous\0/app/x y.php:3\$0:private] => S3cr3t",
+        "[secret:class@anonymous\0/app/x y.php:3\$0:private] => [REDACTED]",
+    ],
+    'an authorization property' => ['[authorization:protected] => Token S3cr3t', '[authorization:protected] => [REDACTED]'],
+    'var_dump of an array' => ['["password"]=> string(6) "S3cr3t" ["id"]=> int(7)', '["password"]=> [REDACTED] ["id"]=> int(7)'],
+    'var_dump, protected' => ["  [\"password\":protected]=>\n  string(6) \"S3cr3t\"\n  [\"id\"]=>\n  int(7)", "  [\"password\":protected]=>\n  [REDACTED]\n  [\"id\"]=>\n  int(7)"],
+    'var_dump, private' => ["[\"token\":\"App\\User\":private]=>\n  string(6) \"S3cr3t\"", "[\"token\":\"App\\User\":private]=>\n  [REDACTED]"],
+    'var_dump of a string with quotes and a newline in it' => ["[\"password\"]=>\n  string(9) \"a\"b\"\nc\"de\"\n}", "[\"password\"]=>\n  [REDACTED]\n}"],
+    'var_dump of a string cut short' => ["[\"password\"]=>\n  string(60) \"S3cr3t", "[\"password\"]=>\n  [REDACTED]"],
+    'var_dump of a hash' => ["[\"password\"]=>\n  string(60) \"".BCRYPT_HASH."\"\n}", "[\"password\"]=>\n  [REDACTED]\n}"],
+    'var_dump of an empty string' => ["[\"password\"]=>\n  string(0) \"\"\n}", "[\"password\"]=>\n  [REDACTED]\n}"],
+]);
+
+test('a dumped property that is not sensitive, or a visibility word that is not one, is read as before', function (string $text, string $expected): void {
+    expect(scrubber()->scrubString($text))->toBe($expected);
+})->with([
+    'another property' => ['[name:protected] => Bob', '[name:protected] => Bob'],
+    'another string' => ['["name"]=> string(3) "Bob"', '["name"]=> string(3) "Bob"'],
+    'a value that starts with a visibility word' => ['token:protected] rest', 'token:[REDACTED]] rest'],
+    'a value in brackets before a colon' => ['[token:abc:private]: sent', '[token:[REDACTED]]: sent'],
+    'a secret that holds the word' => ['[password:notprivate]', '[password:[REDACTED]]'],
 ]);
 
 test('scrubSource redacts a value under a pwd key, but pass and dsn are not sensitive fragments', function (string $line, string $expected): void {
