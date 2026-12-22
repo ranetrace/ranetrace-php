@@ -436,6 +436,33 @@ test('scrubString leaves class constants and static calls on a sensitive name al
     'quoted key before a variable' => ["Hash::check('password', \$user->password);"],
 ]);
 
+test('a file reference whose name holds a sensitive word keeps its line number', function (string $text): void {
+    // A browser stack frame from such a bundle and a PHP message that writes
+    // `file:line` are of no use without it.
+    expect(scrubber()->scrubString($text))->toBe($text)
+        ->and(scrubSourceLine($text))->toBe($text);
+})->with([
+    'a browser frame' => ['at submit (https://shop.test/build/assets/PasswordInput-B3k9.js:12:3456)'],
+    'a php message' => ['called in /app/Http/PasswordController.php:33'],
+    'before the end of a sentence' => ['Thrown at app/TokenGuard.php:33.'],
+    'before a message' => ['/app/TokenGuard.php:33: undefined variable'],
+    'in quotes' => ['"file":"resources/js/TokenField.vue:7"'],
+    'in escaped json' => ['{"trace":"#0 TokenGuard.php:33\n#1 {main}"}'],
+    'a typescript module' => ['src/apiTokenStore.ts:8:1'],
+]);
+
+test('a key that only resembles a file reference keeps its value redacted', function (string $text, string $expected): void {
+    expect(scrubber()->scrubString($text))->toBe($expected);
+})->with([
+    'more than digits' => ['token.js:12ab34', 'token.js:[REDACTED]'],
+    'digits and a dash' => ['token.php:1234-5678', 'token.php:[REDACTED]'],
+    'a space before the digits' => ['token.php: 1234', 'token.php: [REDACTED]'],
+    'an equals sign' => ['token.php=1234', 'token.php=[REDACTED]'],
+    'another extension' => ['token.live:1234', 'token.live:[REDACTED]'],
+    'no extension' => ['token:1234', 'token:[REDACTED]'],
+    'three numbers' => ['token.js:12:34:56', 'token.js:[REDACTED]'],
+]);
+
 test('scrubString redacts an unterminated quoted value to the end of its line and no further', function (): void {
     // A truncated message, or the first line of a multi-line string literal,
     // has no closing quote. Stopping at the line end keeps the next line of a

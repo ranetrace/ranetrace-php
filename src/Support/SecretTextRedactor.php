@@ -182,6 +182,14 @@ final class SecretTextRedactor
     ];
 
     /**
+     * The extensions that make a key the name of a source file, in PHP and in
+     * what a browser reports, see {@see fileReferenceGuard()}.
+     */
+    private const array SOURCE_FILE_EXTENSIONS = [
+        'php', 'phtml', 'inc', 'js', 'mjs', 'cjs', 'jsx', 'ts', 'mts', 'cts', 'tsx', 'vue', 'svelte',
+    ];
+
+    /**
      * The longest comment {@see declaresCredentialSubclass()} skips between
      * `extends` and a class name.
      */
@@ -817,7 +825,8 @@ final class SecretTextRedactor
      *   `===`, `!=`, `!==`) or a fallback (`??`, `?:`), held atomically so
      *   `=>` can never be taken as `=` followed by a value of `>`, nor `??=` as
      *   `??`. `::` is not a separator, so `PersonalAccessToken::findToken()`
-     *   stays readable, and neither is the `?` of a full ternary.
+     *   stays readable, and neither is the `?` of a full ternary, nor the `:`
+     *   between a source file and a line number, `PasswordController.php:33`.
      * - A quoted key followed by `,` and a quote is an anchor too:
      *   `define('STRIPE_SECRET', '...')`, `env('API_KEY', '...')`. Its value is
      *   read as a quoted value only.
@@ -862,7 +871,7 @@ final class SecretTextRedactor
         }
 
         [$key, $call] = $this->keyAndCallPatterns();
-        $separator = '(?>=>|:(?!:)|!==?|===?|\.=|\?\?=|\?\?|\?:|=)';
+        $separator = '(?>=>|:(?!:)'.$this->fileReferenceGuard().'|!==?|===?|\.=|\?\?=|\?\?|\?:|=)';
 
         return $this->anchorPatterns[$variant] = '/(?<![\w.\-])(?:'
             .self::KEY_QUOTE.'?'.$key.$this->keyClose().'\s*+'.$separator.'\s*+'
@@ -934,6 +943,23 @@ final class SecretTextRedactor
             static fn (string $rule): string => '\.'.$rule.'["\']',
             self::VALIDATION_RULES
         )).')';
+    }
+
+    /**
+     * What refuses the `:` just before it as a separator when a source file's
+     * name stands before that and a line number after it, with or without a
+     * column (`PasswordInput-B3k9.js:12:3456`). The number has to end where a
+     * word does, so `token.js:12ab34` is still a pair. Its lookbehind is
+     * written as {@see messageKeyGuard()} says.
+     */
+    private function fileReferenceGuard(): string
+    {
+        $file = implode('|', array_map(
+            static fn (string $extension): string => '\.'.$extension.':',
+            self::SOURCE_FILE_EXTENSIONS
+        ));
+
+        return '(?!(?<='.$file.')\d++(?::\d++)?+(?:[.:]?+(?:\s|$)|["\'`,;)\]}<>|\\\\]))';
     }
 
     /**
