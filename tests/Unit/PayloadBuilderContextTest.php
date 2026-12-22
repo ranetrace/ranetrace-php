@@ -195,6 +195,39 @@ test('a header typed without quotes loses its secret, in the arguments and in th
     'a word about a token' => [['Bearer', 'authorization', 'jane'], ['Bearer', 'authorization', 'jane']],
 ]);
 
+test('an option whose value is only a scheme loses the credential after it', function (array $arguments, array $expected): void {
+    $payload = consoleErrorPayload(['artisan', 'call', ...$arguments]);
+
+    expect($payload['console_arguments'])->toBe(['artisan', 'call', ...$expected])
+        ->and($payload['console_command'])->toBe('artisan call '.implode(' ', $expected));
+})->with([
+    'behind an equals sign' => [['--authorization=Bearer', 'abc123', 'jane'], ['--authorization=Bearer', '[REDACTED]', 'jane']],
+    'another sensitive option' => [['--token=basic', 'abc123', '-v'], ['--token=basic', '[REDACTED]', '-v']],
+    'as an argument of its own' => [['--authorization', 'Bearer', 'abc123', 'jane'], ['--authorization', 'Bearer', '[REDACTED]', 'jane']],
+    'in one argument with its option' => [['--token Bearer', 'abc123', 'jane'], ['--token Bearer', '[REDACTED]', 'jane']],
+    'a blank behind the scheme' => [['--token=Bearer ', 'abc123', 'jane'], ['--token=Bearer ', '[REDACTED]', 'jane']],
+    'a credential that starts with a dash' => [['--token=Bearer', '-abc123', 'jane'], ['--token=Bearer', '[REDACTED]', 'jane']],
+    'the parameters of a digest' => [['--authorization=Digest', 'username=jane,', 'response=abc123', '-v'], ['--authorization=Digest', '[REDACTED]', '[REDACTED]', '-v']],
+    'without dashes' => [['AUTHORIZATION=Bearer', 'abc123', 'jane'], ['AUTHORIZATION=Bearer', '[REDACTED]', 'jane']],
+    'another scheme' => [['--authorization=Token', 'abc123', 'jane'], ['--authorization=[REDACTED]', '[REDACTED]', 'jane']],
+    'another scheme with parameters' => [['--authorization', 'Hawk', 'id=1,', 'mac=abc123', '-v'], ['--authorization', '[REDACTED]', '[REDACTED]', '[REDACTED]', '-v']],
+    'a token without a scheme, and an option' => [['--authorization=abc123', '--force', 'jane'], ['--authorization=[REDACTED]', '--force', 'jane']],
+    'the scheme and the token in one argument' => [['--authorization=Bearer abc123', 'jane'], ['--authorization=[REDACTED]', 'jane']],
+    'another scheme glued to its header' => [['-H', 'Authorization:Token', 'abc123', '-v'], ['-H', 'Authorization:[REDACTED]', '[REDACTED]', '-v']],
+    'an option that is not sensitive' => [['--auth=Basic', 'jane'], ['--auth=Basic', 'jane']],
+]);
+
+test('a scheme behind a quote that is still open has its credential in the next argument', function (string $option): void {
+    $payload = consoleErrorPayload(['artisan', 'call', $option, 'S3cr3t"', 'jane']);
+
+    expect($payload['console_arguments'])->toBe(['artisan', 'call', $option, '[REDACTED]', 'jane'])
+        ->and($payload['console_command'])->not->toContain('S3cr3t');
+})->with([
+    'an option' => ['--authorization="Bearer'],
+    'a header' => ['--header="Authorization: Bearer'],
+    'json' => ['--data={"authorization":"Bearer'],
+]);
+
 test('a console command line longer than its limit is cut after its secrets are redacted', function (): void {
     $payload = consoleErrorPayload(['artisan', ...array_fill(0, 80, '--password'), 'hunter2', ...array_fill(0, 2_000, 'file.csv')]);
 
