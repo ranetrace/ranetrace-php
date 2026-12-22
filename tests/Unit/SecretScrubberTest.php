@@ -458,12 +458,19 @@ test('an input that holds no secret stays readable', function (string $text): vo
     'prose' => ['Expected <input> with a name and the value of the password, or an <input-group> with value="x" in it.'],
 ]);
 
-test('scrubSource keeps a blade echo without a literal as the value of an input', function (): void {
-    $line = '<input type="hidden" name="_token" value="{{ csrf_token() }}"><input name="password" value="{!! $password !!}">';
+test('scrubSource keeps code as the value of an input and redacts its literals', function (string $line, string $expected): void {
+    expect(scrubSourceLine($line))->toBe($expected);
+})->with([
+    'an echo' => ['<input name="_token" value="{{ csrf_token() }}">', '<input name="_token" value="{{ csrf_token() }}">'],
+    'an unescaped echo' => ['<input name="password" value="{!! $password !!}">', '<input name="password" value="{!! $password !!}">'],
+    'a joined call' => ["\$html = '<input name=\"_token\" value=\"'.csrf_token().'\">';", "\$html = '<input name=\"_token\" value=\"'.csrf_token().'\">';"],
+    'an echo with a literal' => ['<input name="password" value="{{ $password ?? \'S3 cr3t\' }}">', '<input name="password" value="{{ $password ?? \'[REDACTED]\' }}">'],
+    'an echo with a quote that nothing closes' => ['<input name="password" value="{{ \'S3cr3t }}">', '<input name="password" value="[REDACTED]">'],
+    'a joined call with a literal' => ["\$html = '<input name=\"token\" value=\"'.f('S3cr3t').'\">';", "\$html = '<input name=\"token\" value=\"[REDACTED]\">';"],
+]);
 
-    expect(scrubSourceLine($line))->toBe($line)
-        ->and(scrubSourceLine('<input name="password" value="{{ $password ?? \'S3cr3t\' }}">'))->toBe('<input name="password" value="[REDACTED]">')
-        ->and(scrubber()->scrubString('<input name="password" value="{{ S3cr3t }}">'))->toBe('<input name="password" value="[REDACTED]">');
+test('scrubString does not take the value of an input for code', function (): void {
+    expect(scrubber()->scrubString('<input name="password" value="{{ S3cr3t }}">'))->toBe('<input name="password" value="[REDACTED]">');
 });
 
 test('it keeps a token count in text and in source', function (string $text): void {

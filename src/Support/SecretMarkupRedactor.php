@@ -94,8 +94,8 @@ final readonly class SecretMarkupRedactor
 
     /**
      * The attributes of an input with its value redacted when its name is
-     * sensitive, or its id when it has no name. In source a Blade echo without
-     * a literal in it holds no secret, and stays.
+     * sensitive, or its id when it has no name. In source a value can be code,
+     * see {@see redactedCode()}.
      *
      * @throws UnexpectedValueException when PCRE gives up
      */
@@ -133,15 +133,41 @@ final readonly class SecretMarkupRedactor
         $end = 0;
 
         foreach ($values as [$value, $offset]) {
-            $isEcho = $readsCode && preg_match('/^\{(?:\{[^"\'{}]*+\}|!![^"\'{}!]*+!!)\}$/D', $value) === 1;
-
-            if (! $isEcho && ! $this->names->isWrittenTokenCount($name, $value)) {
-                $redacted .= mb_substr($attributes, $end, $offset - $end, '8bit').SecretScrubber::REDACTION;
+            if (! $this->names->isWrittenTokenCount($name, $value)) {
+                $redacted .= mb_substr($attributes, $end, $offset - $end, '8bit')
+                    .(($readsCode ? $this->redactedCode($value) : null) ?? SecretScrubber::REDACTION);
                 $end = $offset + mb_strlen($value, '8bit');
             }
         }
 
         return $redacted.mb_substr($attributes, $end, null, '8bit');
+    }
+
+    /**
+     * $value with its literals redacted when it is a Blade echo, or a call
+     * joined to the literals that hold the input (`value="'.csrf_token().'"`),
+     * which stays only without a literal of its own. Null for any other value.
+     *
+     * @throws UnexpectedValueException when PCRE gives up
+     */
+    private function redactedCode(string $value): ?string
+    {
+        $found = preg_match('/^(?:\{\{[^{}]*+\}\}|\{!![^{}]*!!\}|(["\'])\s*+\.[^"\']*\.\s*+\1)$/D', $value, $matches);
+        $redacted = preg_replace('/(["\'])(?:(?!\1)[^\\\\]|\\\\.)++\1/s', '$1'.SecretScrubber::REDACTION.'$1', $value, -1, $literals);
+
+        if ($found === false || $redacted === null) {
+            throw new UnexpectedValueException(preg_last_error_msg());
+        }
+
+        if ($found === 0) {
+            return null;
+        }
+
+        if (isset($matches[1])) {
+            return $value;
+        }
+
+        return mb_substr_count($redacted, '"', '8bit') + mb_substr_count($redacted, "'", '8bit') === 2 * $literals ? $redacted : null;
     }
 
     /**
