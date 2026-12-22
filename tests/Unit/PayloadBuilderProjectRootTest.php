@@ -240,6 +240,28 @@ test('a root holding invalid bytes is taken off the file and the frames, and sti
     'a trailing backslash' => ["/srv/caf\xB1\\"],
 ]);
 
+/**
+ * PHP names a file on Windows with backslashes, while a root is often written
+ * with slashes, or built from both.
+ */
+test('the root is taken off the file and the frames whichever separators either is written with', function (string $root, string $file, string $expected): void {
+    $exception = new RuntimeException('Import failed');
+    (new ReflectionProperty(Exception::class, 'file'))->setValue($exception, $file);
+    (new ReflectionProperty(Exception::class, 'trace'))->setValue($exception, [
+        ['file' => $file, 'line' => 4, 'function' => 'run'],
+    ]);
+
+    $payload = framePayload(frameBuilder(frameProject(), ['project_root' => $root]), $exception);
+
+    expect($payload['file'])->toBe($expected)
+        ->and($payload['frames'][0]['file'])->toBe($expected);
+})->with([
+    'a root with slashes, a file with backslashes' => ['C:/laragon/www/app', 'C:\\laragon\\www\\app\\src\\A.php', 'src\\A.php'],
+    'a root with backslashes, a file with slashes' => ['C:\\laragon\\www\\app\\', 'C:/laragon/www/app/src/A.php', 'src/A.php'],
+    'a root with both' => ['C:\\laragon\\www/app', 'C:\\laragon\\www\\app\\src\\A.php', 'src\\A.php'],
+    'a sibling that shares the root as a prefix' => ['C:/laragon/www/app', 'C:\\laragon\\www\\application\\A.php', 'C:\\laragon\\www\\application\\A.php'],
+]);
+
 test('no field of a view error holds the project root, and the backend still accepts the item', function (): void {
     $root = frameProject();
 
