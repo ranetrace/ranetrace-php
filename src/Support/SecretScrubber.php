@@ -236,18 +236,9 @@ final class SecretScrubber implements Scrubber
             return $url;
         }
 
-        $fragmentStart = mb_strpos($url, '#', encoding: 'UTF-8');
-        $withoutFragment = $fragmentStart === false ? $url : mb_substr($url, 0, $fragmentStart, encoding: 'UTF-8');
-        $fragment = $fragmentStart === false ? '' : mb_substr($url, $fragmentStart + 1, encoding: 'UTF-8');
+        [$withoutFragment, $fragment] = array_pad(explode('#', $url, 2), 2, null);
 
-        $scrubbedUrl = $this->scrubUrlQuery($withoutFragment);
-        $scrubbedFragment = $this->scrubFragment($fragment);
-
-        if ($scrubbedUrl === $withoutFragment && $scrubbedFragment === $fragment) {
-            return $url;
-        }
-
-        return $fragmentStart === false ? $scrubbedUrl : $scrubbedUrl.'#'.$scrubbedFragment;
+        return $this->scrubUrlQuery($withoutFragment).($fragment === null ? '' : '#'.$this->scrubFragment($fragment));
     }
 
     /**
