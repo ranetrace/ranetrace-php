@@ -25,6 +25,14 @@ use Throwable;
  */
 final class ErrorReporter
 {
+    /**
+     * The memory a process that ran out is given to report it: enough to load
+     * the classes that build the item, to build it and to write it to a spool
+     * of ordinary size. PHP takes memory in blocks of 2 MB, so a small reserve
+     * freed at that moment would not do.
+     */
+    private const int FATAL_REPORT_MEMORY_BYTES = 8 * 1024 * 1024;
+
     private readonly PayloadBuilder $payloadBuilder;
 
     private readonly ItemByteBudget $budget;
@@ -175,6 +183,10 @@ final class ErrorReporter
 
         $this->fatalReported = true;
 
+        if (str_starts_with($error['message'], 'Allowed memory size of ')) {
+            $this->makeRoomToReport();
+        }
+
         $this->report(new ErrorException(
             $error['message'],
             0,
@@ -198,6 +210,29 @@ final class ErrorReporter
     {
         $this->server = $server;
         $this->console = $isConsole;
+    }
+
+    /**
+     * Raise the memory limit of a process that is ending because it reached
+     * it, by {@see FATAL_REPORT_MEMORY_BYTES}. PHP allocates past the limit
+     * while it raises the fatal, so the usage can be the higher of the two.
+     *
+     * A host that does not let its limit be changed, or whose error handler
+     * throws on a limit PHP cannot read, reports in what memory is left.
+     */
+    private function makeRoomToReport(): void
+    {
+        try {
+            $limit = ini_parse_quantity((string) ini_get('memory_limit'));
+
+            if ($limit < 0) {
+                return;
+            }
+
+            ini_set('memory_limit', (string) (max($limit, memory_get_usage(true)) + self::FATAL_REPORT_MEMORY_BYTES));
+        } catch (Throwable) {
+            return;
+        }
     }
 
     /**
