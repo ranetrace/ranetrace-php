@@ -10,13 +10,15 @@ This file starts here, so releases before it are not recorded; the git history i
 
 ### Changed
 - **The visitor no longer waits for the flush at the end of a request** under PHP-FPM, FrankenPHP and LiteSpeed. When there is something to send, the session is written and closed and the response is closed first. What your application prints after that, for example in a destructor, no longer reaches the visitor, and a change to `$_SESSION` made there is not saved. Under Apache's module the visitor still waits, but the session is released
-- **A capture costs the same however much is waiting.** Every capture read and wrote the whole buffer, so about 1,000 large errors ended a process with 128 MB of memory. A flush now reads no more than one request holds
+- **A capture costs the same however much is waiting.** Every capture read and wrote the whole buffer, so about 1,000 large errors ended a process with 128 MB of memory. A flush now reads no more than one request holds, and no more than fits in memory: an item of many small lists takes far more memory than its text, and a number of those ended every flush
 - **A flush that is killed while sending gives its batch back.** The next run sends it first. A slow send is not sent twice
+- **After a failed send, the next run sends that batch again before anything new**, so newer items wait one run longer
+- **`ranetrace-flush` says so when the buffer folder cannot be listed**, and what waits in it stays there
 - **Without a `buffer_path`, each key has its own folder in the system temp directory**, `ranetrace-buffer-` and a hash of the key. Applications on one machine shared one folder and sent each other's items. What waits in the old folder is moved; pauses are not. When you change the key, what still waits under the old one stays in its folder. A `buffer_path` of your own avoids that
 - **`ranetrace-flush` and `ranetrace-test` no longer create the buffer folder**, so a command run as the wrong user can't shut your web server out. `ranetrace-test` says when the folder does not exist yet. Until the first capture, `ranetrace-flush` sends a heartbeat on every run
 - **An on/off setting that holds another word than `true`, `false`, `1` or `0` is off, and the internal log names it once a day**
 - **More secrets are redacted.** Each of these left the host readable before:
-  - The values of a sensitive column in an SQL `insert`, or in an `in (...)` list
+  - The values of a sensitive column in an SQL `insert`, an update, an upsert or an `in (...)` list, and what it is compared with by `like`, `<>`, `between` and the other operators, also inside a call such as `lower(token)`
   - A console secret typed as `--password hunter2`, and all of a quoted value after `--password=`. The word after a flag such as `--show-password` is redacted as well
   - Every parameter of an `Authorization` header, not only the first
   - JSON inside a JSON string, and what an XML element with a sensitive name holds
@@ -28,8 +30,12 @@ This file starts here, so releases before it are not recorded; the git history i
   - What `whereIn()`, `whereNotIn()` and `where()` with an operator compare a sensitive column with, in a source line
   - XML and JSON whose brackets or quotes are escaped, as `&lt;`, `&quot;`, `\u003C` or `\u0022`
   - The value of an HTML input with a sensitive name
-  - A header on the command line typed without quotes: `-H Authorization: Bearer abc`
-- **Token counts of a language model stay readable.** `max_tokens`, `prompt_tokens`, `totalTokens`, `promptTokenCount`, `token_count` and `tokens` keep a plain whole number, and so do the counts in `prompt_tokens_details`
+  - A header on the command line typed without quotes: `-H Authorization: Bearer abc`, and `--authorization=Bearer abc`
+  - The message of an exception in log context or event properties
+  - A value with its name beside it: `{"name":"password","value":"abc"}`
+  - A list or object under a sensitive key that goes on over several lines, as in formatted JSON and PHP dumps
+  - `password[]=abc`, and a secret at the end of a very long query or fragment
+- **Token counts of a language model stay readable.** `--max-tokens 4096` on the command line, `max_tokens`, `prompt_tokens`, `totalTokens`, `promptTokenCount`, `token_count` and `tokens` keep a plain whole number, and so do the counts in `prompt_tokens_details`
 - **Enums, dates and plain objects arrive with their value** in log context and event properties, instead of a class name
 - **Breaking: a date in a context or in event properties is sent as ISO 8601 in its own timezone.** A Carbon date was sent in UTC with microseconds: `2026-08-06T08:00:00.000000Z` is now `2026-08-06T10:00:00+02:00`
 - **The JavaScript sample rate is drawn once per different error on a page.** Every repeat drew again, so an error that repeated was sent on nearly every page, whatever the rate
@@ -46,6 +52,8 @@ This file starts here, so releases before it are not recorded; the git history i
 - **A JavaScript error with a timestamp the API cannot read is stored.** It is sent with the server's time instead
 - **A JavaScript error with a blank message is reported.** `captureError()` and a promise rejection whose message is empty or only white space were refused or dropped. They arrive as `Error` and `Unhandled Promise Rejection`
 - **A switch that is a real `false` in `$_ENV` or `$_SERVER` is off.** It counted as not set, so `RANETRACE_ENABLED` set that way kept capturing
+- **A 200 that did not come from the Ranetrace API no longer counts as delivered.** A page of a proxy, for example, cost the whole batch. The batch is now kept and sent again after 15 minutes
+- **A browser error report that has to be shortened no longer ends halfway through a secret**, which the server could then not recognise
 - **`ranetrace-test` names the word it could not read.** With `RANETRACE_ENABLED=on` it said that the setting is false
 
 ### Removed
