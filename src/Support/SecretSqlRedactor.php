@@ -72,7 +72,8 @@ final class SecretSqlRedactor
     private const string INSERT_END = '$|;\s*+(?:$|select\b)|returning\b|(?:as\s++\S++\s++)?+on\s++(?:duplicate|conflict)\b|'.self::TEXT_AFTER;
 
     /** What follows the `)` of an `in` list, as {@see INSERT_END} does. */
-    private const string CONDITION_END = '$|;|&&|\|\||(?:and|or|order|group|having|limit|offset|union|for|returning|on|fetch|xor|then|else|end|as|asc|desc)\b|\\\\?["\'`](?:$|[\s,;.)\]}])|'.self::TEXT_AFTER;
+    private const string CONDITION_END = '$|;|(?:and|or|order|group|having|limit|offset|union|for|returning|on|fetch)\b|\\\\?["\'`](?:$|[\s,;.)\]}])'
+        .'|(?<=\s)(?:&&|\|\||xor|then|else|end|as|asc|desc)(?:$|[\s,;)])|'.self::TEXT_AFTER;
 
     /**
      * The words a condition, or a column that is one, can come right after in
@@ -459,6 +460,7 @@ final class SecretSqlRedactor
         $redacted = '';
         $offset = 0;
         $endsAhead = true;
+        $looseBracket = null;
 
         while (($matches = Pcre::match('~(?<![\w$])in\s*+\(~i', $text, $offset)) !== null) {
             [$opening, $start] = $matches[0];
@@ -479,6 +481,8 @@ final class SecretSqlRedactor
             } else {
                 $end = $endsAhead ? $this->conditionEnd($text, $listStart) : null;
                 $endsAhead = $end !== null;
+                $looseBracket ??= $this->lastLooseBracket($text);
+                $end = $end === null ? null : max($end, $looseBracket);
                 $end ??= $listStart + strcspn($text, ')', $listStart);
             }
 
@@ -566,6 +570,33 @@ final class SecretSqlRedactor
 
             $position += strspn($text, ')', $position);
         }
+    }
+
+    /**
+     * The offset of the last `)` in $text that no `(` belongs to and that can
+     * end a list, or -1 when there is none. It says that a value holds a `)`,
+     * `(abc) or def) and id = 1`, and that what looks like the end of a list
+     * can be a part of that value. So a list before it goes on up to it.
+     *
+     * @throws UnexpectedValueException when PCRE gives up
+     */
+    private function lastLooseBracket(string $text): int
+    {
+        $length = mb_strlen($text, '8bit');
+        $last = -1;
+        $depth = 0;
+
+        for ($position = strcspn($text, '()'); $position < $length; $position += 1 + strcspn($text, '()', $position + 1)) {
+            if ($text[$position] === '(') {
+                $depth++;
+            } elseif ($depth > 0) {
+                $depth--;
+            } elseif (Pcre::matchAt('/(*NO_START_OPT)\G\)\s*+(?:,|'.self::CONDITION_END.')/iD', $text, $position) !== '') {
+                $last = $position;
+            }
+        }
+
+        return $last;
     }
 
     /**

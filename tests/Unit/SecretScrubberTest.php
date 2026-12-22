@@ -1285,6 +1285,22 @@ test('the list behind a sensitive column and in is redacted', function (string $
     'prose' => ['Unexpected token in (line 12)', 'Unexpected token in (line 12)'],
 ]);
 
+test('a value that holds what follows a list is redacted with the rest of the list', function (string $value): void {
+    expect(scrubber()->scrubString("select * from t where token in ({$value}) and id = 1"))->toBe('select * from t where token in ([REDACTED]) and id = 1')
+        ->and(scrubber()->scrubString("failed (Connection: x, SQL: select * from t where (token in (1, {$value}) or id = 1) limit 1)"))->not->toContain('S3cr3t');
+})->with([
+    'a sign' => ['a)||S3cr3t'],
+    'a sign with blanks' => ['a) && S3cr3t'],
+    'a word glued to more' => ['a)as9S3cr3t'],
+    'a word' => ['a) end S3cr3t'],
+    'a word with a dash' => ['a)as-S3cr3t'],
+    'an older word' => ['a) or S3cr3t'],
+    'an older word with a dash' => ['a)and-S3cr3t'],
+    'a semicolon' => ['a);S3cr3t'],
+    'a quote' => ['a)", S3cr3t'],
+    'several' => ['a) then b) or S3cr3t'],
+]);
+
 test('only what is known to be a placeholder stays under a sensitive column', function (string $column, string $values, bool $stays): void {
     $kept = $stays ? $values : '[REDACTED]';
 
