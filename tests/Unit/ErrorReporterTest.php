@@ -259,7 +259,7 @@ test('it strips the project root only at a directory boundary, with or without a
 ]);
 
 test('it left-truncates a file path longer than the cap, keeping the tail', function (): void {
-    $root = tempDirectory();
+    $root = frameProject();
     $relative = str_repeat('nested/', 100).'Deep.php';
 
     $payload = reportedPayload(
