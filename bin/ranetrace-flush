@@ -94,7 +94,7 @@ use Ranetrace\Php\Ranetrace;
         }
 
         if (str_starts_with($argument, '--type=')) {
-            $type = mb_substr($argument, 7);
+            $type = substr($argument, 7);
 
             continue;
         }
