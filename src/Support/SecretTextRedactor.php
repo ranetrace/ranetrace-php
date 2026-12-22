@@ -988,49 +988,7 @@ final class SecretTextRedactor
         $open = null;
 
         if ($carried !== null) {
-            $start = strspn($text, " \t");
-            $scrubbed = mb_substr($text, 0, $start, '8bit');
-            $offset = $start;
-
-            if ($carried['quote'] === self::CARRIED_BLOCK_COMMENT) {
-                [$commentEnd, $closed] = $this->blockCommentEnd($text, $start);
-                $scrubbed .= $this->scrubComment(mb_substr($text, $start, $commentEnd - $start, '8bit'));
-
-                if (! $closed) {
-                    return [$scrubbed.mb_substr($text, $commentEnd, null, '8bit'), $carried];
-                }
-
-                $offset = $commentEnd;
-                $carried['quote'] = null;
-            } elseif ($carried['quote'] !== null) {
-                [$bodyEnd, $closed] = $this->literalBodyEnd($text, $start, $carried['quote']);
-                $scrubbed .= $bodyEnd > $start ? SecretScrubber::REDACTION : '';
-
-                if (! $closed) {
-                    return [$scrubbed.mb_substr($text, $bodyEnd, null, '8bit'), $carried];
-                }
-
-                $scrubbed .= $carried['quote'];
-                $offset = $bodyEnd + 1;
-            }
-
-            $fallback = $carried['kind'] === self::CARRIED_FALLBACK
-                ? Pcre::matchAt('/\G(?:\?\?=?+|\?:)[ \t]*+/', $text, $offset)
-                : '';
-            $scrubbed .= $fallback;
-            $offset += mb_strlen($fallback, '8bit');
-
-            $value = match ($carried['kind']) {
-                self::CARRIED_VALUE => $this->redactValue($text, $offset, true),
-                self::CARRIED_FALLBACK => $fallback === '' ? null : $this->redactValue($text, $offset, true),
-                self::CARRIED_CALL => $this->redactCallValue($text, $offset, $readsCode, $carried['depth']),
-                default => $this->redactCodeValue($text, $offset, false, $carried['depth']),
-            };
-
-            if ($value !== null) {
-                $scrubbed .= $value[0];
-                [, $offset, $open] = $value;
-            }
+            [$scrubbed, $offset, $open] = $this->resumeCarriedValue($text, $carried);
         }
 
         while ($offset < $length) {
@@ -1059,6 +1017,57 @@ final class SecretTextRedactor
         }
 
         return [$scrubbed.mb_substr($text, $offset, null, '8bit'), $open];
+    }
+
+    /**
+     * The start of a line of source up to where the value the line before left
+     * open ends, redacted, with the offset just past it and what it leaves
+     * open in turn, see {@see scrubText()}. A literal or a block comment that
+     * goes on past the line leaves open what was.
+     *
+     * @param  CarriedState  $carried
+     * @return array{0: string, 1: int, 2: CarriedState|null}
+     *
+     * @throws UnexpectedValueException when PCRE gives up
+     */
+    private function resumeCarriedValue(string $text, array $carried): array
+    {
+        $offset = strspn($text, " \t");
+        $scrubbed = mb_substr($text, 0, $offset, '8bit');
+        $closed = true;
+
+        if ($carried['quote'] === self::CARRIED_BLOCK_COMMENT) {
+            [$end, $closed] = $this->blockCommentEnd($text, $offset);
+            $scrubbed .= $this->scrubComment(mb_substr($text, $offset, $end - $offset, '8bit'));
+            $offset = $end;
+        } elseif ($carried['quote'] !== null) {
+            [$end, $closed] = $this->literalBodyEnd($text, $offset, $carried['quote']);
+            $scrubbed .= ($end > $offset ? SecretScrubber::REDACTION : '').($closed ? $carried['quote'] : '');
+            $offset = $closed ? $end + 1 : $end;
+        }
+
+        if (! $closed) {
+            return [$scrubbed.mb_substr($text, $offset, null, '8bit'), mb_strlen($text, '8bit'), $carried];
+        }
+
+        if ($carried['kind'] === self::CARRIED_FALLBACK) {
+            $fallback = Pcre::matchAt('/\G(?:\?\?=?+|\?:)[ \t]*+/', $text, $offset);
+
+            if ($fallback === '') {
+                return [$scrubbed, $offset, null];
+            }
+
+            $scrubbed .= $fallback;
+            $offset += mb_strlen($fallback, '8bit');
+        }
+
+        $value = match ($carried['kind']) {
+            self::CARRIED_CALL => $this->redactCallValue($text, $offset, true, $carried['depth']),
+            self::CARRIED_CODE => $this->redactCodeValue($text, $offset, false, $carried['depth']),
+            default => $this->redactValue($text, $offset, true),
+        };
+
+        return $value === null ? [$scrubbed, $offset, null] : [$scrubbed.$value[0], $value[1], $value[2]];
     }
 
     /**
