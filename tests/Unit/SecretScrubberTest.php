@@ -1439,6 +1439,48 @@ test('scrubSource redacts a value whose name stands beside it', function (string
     'code' => ["\$field = ['name' => 'password', 'value' => \$value];", "\$field = ['name' => 'password', 'value' => \$value];"],
 ]);
 
+test('a nested value over lines is redacted up to its closing bracket', function (string $dump, string $expected): void {
+    expect(scrubber()->scrubString("Failed:\n{$dump}\nnext line"))->toBe("Failed:\n{$expected}\nnext line");
+})->with([
+    'json' => [
+        "{\n    \"token\": {\n        \"value\": \"S3\\\"}cr3t\",\n        \"list\": [\n            \"S3cr3t\"\n        ]\n    },\n    \"id\": 1\n}",
+        "{\n    \"token\": [REDACTED],\n    \"id\": 1\n}",
+    ],
+    'json, the bracket on the next line' => ["{\n  \"token\":\n  {\n    \"value\": \"S3cr3t\"\n  },\n  \"id\": 1\n}", "{\n  \"token\":\n  [REDACTED],\n  \"id\": 1\n}"],
+    'json without indentation' => ["{\n\"token\": {\n\"a\": {\n\"b\": 1\n},\n\"value\": \"S3cr3t\"\n},\n\"id\": 1\n}", "{\n\"token\": [REDACTED],\n\"id\": 1\n}"],
+    'a list that starts on the line of its key' => ["{\"token\": [\"a\",\n  \"S3cr3t\"],\n \"id\": 1}", "{\"token\": [REDACTED],\n \"id\": 1}"],
+    'print_r' => [
+        print_r(['authorization' => ['Bearer S3)cr3t'], 'id' => 1], true),
+        "Array\n(\n    [authorization] => [REDACTED]\n\n    [id] => 1\n)\n",
+    ],
+    'print_r of an object' => [
+        print_r(['authorization' => new ArrayObject(["S3'cr3t"]), 'id' => 1], true),
+        "Array\n(\n    [authorization] => [REDACTED]\n\n    [id] => 1\n)\n",
+    ],
+    'var_export' => [
+        var_export(['authorization' => ['Bearer S3)\'cr3t'], 'token' => (object) ['a' => 'S3cr3t'], 'id' => 1], true),
+        "array (\n  'authorization' => \n  [REDACTED],\n  'token' => \n  [REDACTED],\n  'id' => 1,\n)",
+    ],
+    'var_export of an object' => ["  'token' => \n  \\App\\User::__set_state(array(\n     'a' => 'S3cr3t',\n  )),\n  'id' => 1", "  'token' => \n  [REDACTED],\n  'id' => 1"],
+    'var_dump' => [
+        "array(2) {\n  [\"authorization\"]=>\n  array(1) {\n    [0]=>\n    string(9) \"S3\"\n}cr3t\"\n  }\n  [\"id\"]=>\n  int(1)\n}",
+        "array(2) {\n  [\"authorization\"]=>\n  [REDACTED]\n  [\"id\"]=>\n  int(1)\n}",
+    ],
+    'var_dump of an object' => ["  [\"token\"]=>\n  object(App\\User)#3 (1) {\n    [\"a\"]=>\n    string(6) \"S3cr3t\"\n  }\n}", "  [\"token\"]=>\n  [REDACTED]\n}"],
+    'the dump of symfony' => ["array:2 [\n  \"token\" => array:1 [\n    0 => \"S3cr3t\"\n  ]\n  \"id\" => 1\n]", "array:2 [\n  \"token\" => [REDACTED]\n  \"id\" => 1\n]"],
+    'an object in the dump of symfony' => ["  \"token\" => App\\User {#12\n    +a: \"S3cr3t\"\n  }\n]", "  \"token\" => [REDACTED]\n]"],
+]);
+
+test('a nested value that nothing closes ends where the text goes on', function (string $text, string $expected): void {
+    expect(scrubber()->scrubString($text))->toBe($expected);
+})->with([
+    'lines that are not indented' => ["token: {\n    \"a\": \"S3cr3t\",\nnext line", "token: [REDACTED]\nnext line"],
+    'a line of prose' => ["token=(abc def\nnext line", "token=[REDACTED]\nnext line"],
+    'a stack trace' => ["Unexpected token {\n    at parse (app.js:1:2)", "Unexpected token {\n    at parse (app.js:1:2)"],
+    'a stack trace behind a pair' => ["token: {\n    at parse (app.js:1:2)\n#0 /app/a.php", "token: [REDACTED]\n    at parse (app.js:1:2)\n#0 /app/a.php"],
+    'the end of the text' => ["token: {\n    \"a\": \"S3cr3t\",\n    \"b\": \"S3c", 'token: [REDACTED]'],
+]);
+
 test('an update is known in each of its forms', function (string $update): void {
     expect(scrubber()->scrubString("{$update} name = Ann, password = S3 cr3t"))->toBe("{$update} name = Ann, password = [REDACTED]")
         ->and(scrubber()->scrubString("{$update} password = S3 cr3t"))->toBe("{$update} password = [REDACTED]");
@@ -3182,6 +3224,8 @@ test('scrubString stays linear on long runs of word characters', function (Closu
     ],
     'members with a name' => [fn (int $scale): array => [str_repeat('"name":"x",', 500 * $scale), str_repeat('"name":"x",', 500 * $scale)]],
     'names of lists' => [fn (int $scale): array => [str_repeat('name:x(', 500 * $scale), str_repeat('name:x(', 500 * $scale)]],
+    'blocks that are open' => [fn (int $scale): array => [str_repeat("token: {\n", 500 * $scale), str_repeat("token: [REDACTED]\n", 500 * $scale)]],
+    'a block of many lines' => [fn (int $scale): array => ["token: {\n".str_repeat("  \"a\": {\n", 500 * $scale).'}', 'token: [REDACTED]']],
     'comparisons with a string and nothing behind it' => [
         fn (int $scale): array => [
             'where '.str_repeat("`token` <> 'x' ", 2_500 * $scale),

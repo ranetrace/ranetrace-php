@@ -47,7 +47,7 @@ use UnexpectedValueException;
  * - Outside source, an unquoted value is redacted whole, and a bracket in it
  *   is followed to its matching close: `token=(abc)`,
  *   `{"token":{"value":"abc"}}` and `'password' => Hash::make('x')` lose the
- *   value and every literal it holds. So does the `string(6) "S3cr3t"` of a
+ *   value and every literal it holds, over lines too, as in a dump. So does the `string(6) "S3cr3t"` of a
  *   `var_dump()`.
  * - A value in escaped quotes, as JSON inside a JSON string has them
  *   (`\"password\":\"x\"`), is redacted up to the quote that is escaped the
@@ -97,6 +97,14 @@ final class SecretTextRedactor
 
     /** A quote as HTML writes it, the `&quot;` of JSON in a page. */
     private const string ENTITY_QUOTE = '&(?:quot|apos|#0?3[49]|#x2[27]);';
+
+    /**
+     * What a dump writes before the bracket of a list or an object, up to that
+     * bracket: `print_r()` (`Array`, `App\User Object`, the bracket on the next
+     * line), `var_export()`, `var_dump()` and Symfony's `dump()`.
+     */
+    private const string DUMPED_LIST = '~(*NO_START_OPT)\G(?:array(?:\(\d++\) (?=\{)|:\d++ (?=\[))|(?:\(object\) )?+array\s*+(?=\()'
+        .'|object\([^\s()]++\)#\d++ \(\d++\) (?=\{)|[\w\\\\]++(?: Object\s*+(?=\()| (?=\{#\d)))~i';
 
     /** A quote as JSON can write it inside a string, `\u0022`. */
     private const string UNICODE_QUOTE = 'u002[27]';
@@ -1046,7 +1054,7 @@ final class SecretTextRedactor
     {
         $key = $readsCode ? '/authorization["\'`]?+:\s*+$/i' : '/authorization["\'`]?+(?:'.self::PROPERTY_VISIBILITY.'|[\])]*+)\s*+[:=>]++\s*+$/i';
 
-        if (Pcre::matchAt($key, $anchor, 0) === '') {
+        if (Pcre::matchAt($key, $anchor, 0) === '' || (! $readsCode && Pcre::matchAt(self::DUMPED_LIST, $text, $offset) !== '')) {
             return null;
         }
 
@@ -1162,13 +1170,15 @@ final class SecretTextRedactor
      * matching close first. So `Hash::make('x')`, `foo(bar, 'baz')` and
      * `(abc)` are redacted whole, and no literal inside one is left behind
      * the placeholder. A `new` before a constructor call is part of the value,
-     * so `new Foo('x')` loses `'x'` too.
+     * so `new Foo('x')` loses `'x'` too, and so is what a dump writes before
+     * the bracket of a list.
      *
      * @throws UnexpectedValueException when PCRE gives up
      */
     private function proseValueEnd(string $text, int $offset): int
     {
-        $position = $offset + mb_strlen(Pcre::matchAt('/\Gnew\s++(?=\\\\?+[A-Za-z_][\w\\\\]*+\()/i', $text, $offset), '8bit');
+        $position = $offset + mb_strlen(Pcre::matchAt(self::DUMPED_LIST, $text, $offset), '8bit');
+        $position += mb_strlen(Pcre::matchAt('/\Gnew\s++(?=\\\\?+[A-Za-z_][\w\\\\]*+\()/i', $text, $position), '8bit');
 
         while (true) {
             $position += strcspn($text, self::BARE_VALUE_STOPS.'([{', $position);
@@ -1184,10 +1194,20 @@ final class SecretTextRedactor
     /**
      * The offset just past the bracket that closes the one opened at $offset,
      * counting `()[]{}` alike and skipping string literals, escaped ones
-     * included, or the end of the line when nothing closes it.
+     * included. It goes on over a line break that is one between two values,
+     * see {@see goesOnOverLineBreak()}, and ends at any other when nothing
+     * closes it.
+     *
+     * @throws UnexpectedValueException when PCRE gives up
      */
     private function bracketedValueEnd(string $text, int $offset): int
     {
+        $blockEnd = $this->indentedBlockEnd($text, $offset);
+
+        if ($blockEnd !== null) {
+            return $blockEnd;
+        }
+
         $length = mb_strlen($text, '8bit');
         $depth = 0;
         $position = $offset;
@@ -1215,7 +1235,13 @@ final class SecretTextRedactor
             }
 
             if ($character === "\r" || $character === "\n") {
-                return $position;
+                if (! $this->goesOnOverLineBreak($text, $position)) {
+                    return $position;
+                }
+
+                $position += strspn($text, " \t\r\n", $position);
+
+                continue;
             }
 
             if ($character === '"' || $character === "'") {
@@ -1236,6 +1262,78 @@ final class SecretTextRedactor
             if ($depth === 0) {
                 return $position;
             }
+        }
+    }
+
+    /**
+     * Whether the line break at $offset, inside a bracket, stands between two
+     * values: behind a comma, an opening bracket or the separator of a pair,
+     * and before a quote or a bracket, or before a closing bracket.
+     */
+    private function goesOnOverLineBreak(string $text, int $offset): bool
+    {
+        $next = $text[$offset + strspn($text, " \t\r\n", $offset)] ?? '';
+
+        if ($next === '' || str_contains(')]}', $next)) {
+            return $next !== '';
+        }
+
+        return str_contains('"\'\\&([{', $next) && str_contains(',([{:>', $text[$this->blanksBefore($text, $offset) - 1]);
+    }
+
+    /**
+     * The offset just past the bracket that closes the one at $offset, when
+     * that one ends its line and the next line is indented further, as in JSON
+     * written over lines and in every dump. The first line that is not indented
+     * further then ends it, with or without a closing bracket, so the quotes
+     * and brackets in what a dump writes as it is do not matter. Null when it
+     * is no such block.
+     *
+     * @throws UnexpectedValueException when PCRE gives up
+     */
+    private function indentedBlockEnd(string $text, int $offset): ?int
+    {
+        $opening = Pcre::matchAt('/\G[(\[{](?:(?:array)?+[(\[{])*+(?:#\d++)?+[ \t]*+(?=[\r\n])/', $text, $offset);
+
+        if ($opening === '') {
+            return null;
+        }
+
+        $end = $offset + mb_strlen($opening, '8bit');
+        $length = mb_strlen($text, '8bit');
+        $lineStart = $offset;
+
+        while ($lineStart > 0 && $text[$lineStart - 1] !== "\n") {
+            $lineStart--;
+        }
+
+        $indentation = strspn($text, " \t", $lineStart);
+        $isBlock = false;
+
+        while (true) {
+            $lineStart = $end + strspn($text, "\r\n", $end);
+            $lineIndentation = strspn($text, " \t", $lineStart);
+            $position = $lineStart + $lineIndentation;
+
+            if ($position >= $length) {
+                return $isBlock ? $length : null;
+            }
+
+            if ($lineIndentation <= $indentation || Pcre::matchAt('/\G(?:at\s|#\d)/', $text, $position) !== '') {
+                $closed = strspn($text, ')]}', $position, mb_strlen(Pcre::replace(['/[^(\[{]++/' => ''], $opening), '8bit'));
+
+                return match (true) {
+                    ! $isBlock => null,
+                    $closed > 0 => $position + $closed,
+                    default => $end,
+                };
+            }
+
+            // A string that `var_dump()` writes can hold line breaks of its own.
+            $key = Pcre::matchAt('/\G\[[^\r\n]*?\]=>\s*+/', $text, $position);
+            $position = $this->dumpedStringEnd($text, $position + mb_strlen($key, '8bit')) ?? $position;
+            $end = $position + strcspn($text, "\r\n", $position);
+            $isBlock = true;
         }
     }
 
