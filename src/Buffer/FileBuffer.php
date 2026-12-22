@@ -43,7 +43,7 @@ use Ranetrace\Php\Support\Uuid;
  * All but the last two are a {@see SpoolFile}, which can add a line, count its
  * lines and remove lines from its start without reading the others. So a
  * capture costs the same however much waits, and a run holds one batch in
- * memory and never the backlog. The invariants that carry the correctness:
+ * memory, of a size that fits, and never the backlog. The invariants that carry the correctness:
  *
  * 1. Everything that adds, takes, drops or looks happens under an exclusive
  *    `flock` on the sidecar `.lock` file, taken through `Support\FileLock`. No
@@ -370,7 +370,7 @@ final class FileBuffer implements BufferInterface
             }
 
             foreach ($this->oldItems($type) as $item) {
-                $timestamps[] = json_decode($item, true)['timestamp'] ?? null;
+                $timestamps[] = SpoolFile::decodeEnvelope($item)['timestamp'] ?? null;
 
                 break;
             }

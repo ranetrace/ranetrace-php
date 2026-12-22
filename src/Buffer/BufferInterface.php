@@ -32,7 +32,9 @@ interface BufferInterface
 
     /**
      * Take up to $limit envelopes from the head, and no more than $maxBytes of
-     * JSON, but always one when there is one.
+     * JSON, but always one when there is one. A buffer may hand out fewer, for
+     * instance when they would take too much memory: only an empty answer means
+     * that there is nothing to take.
      *
      * Envelope shape: ['id' => string, 'data' => array, 'timestamp' => int].
      * Nobody else is given what was taken, and it is not counted as waiting.

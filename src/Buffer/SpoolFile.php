@@ -33,6 +33,12 @@ use Ranetrace\Php\Support\Quietly;
 final class SpoolFile
 {
     /**
+     * A longer line is not an item: the API takes no request over 5 MB. It is
+     * what a disk that lost power, or a file that lost a newline, leaves.
+     */
+    public const int MAX_LINE_BYTES = 8_388_608;
+
+    /**
      * Within the first page of the file, so that a killed process leaves the
      * old header or the new one, never half of each.
      */
@@ -46,6 +52,20 @@ final class SpoolFile
     private const int COMPACT_FROM_BYTES = 1_048_576;
 
     private const int CHUNK_BYTES = 65_536;
+
+    /**
+     * The memory the items of one read may take once they are decoded. A flush
+     * needs up to 10 MB more to encode them and send them, and has to get
+     * through under a `memory_limit` of 128 MB, also at the end of a web
+     * request.
+     */
+    private const int MAX_READ_MEMORY = 25_165_824;
+
+    /**
+     * What a single item may take, which is read even when it is over the
+     * former. One over this could not be sent and would end every flush.
+     */
+    private const int MAX_ITEM_MEMORY = 50_331_648;
 
     /**
      * Unlike any other file's, so that a position names one file only.
@@ -147,6 +167,32 @@ final class SpoolFile
     {
         return Quietly::call(static fn (): bool => flock($handle, LOCK_EX | LOCK_NB)) === true
             && self::leadsTo($path, $handle);
+    }
+
+    /**
+     * An item as it was captured, or null when the line holds none, or one that
+     * is too large to send.
+     *
+     * @param  ?int  $memory  What decoding it takes, when that is known already.
+     * @return Envelope|null
+     */
+    public static function decodeEnvelope(string $line, ?int $memory = null): ?array
+    {
+        if (($memory ?? self::memoryToDecode($line)) > self::MAX_ITEM_MEMORY) {
+            return null;
+        }
+
+        $envelope = json_decode($line, true);
+
+        if (! is_array($envelope)
+            || ! is_string($envelope['id'] ?? null)
+            || ! is_array($envelope['data'] ?? null)
+            || ! is_int($envelope['timestamp'] ?? null)) {
+            return null;
+        }
+
+        /** @var Envelope $envelope */
+        return $envelope;
     }
 
     public function count(): int
@@ -255,8 +301,9 @@ final class SpoolFile
     }
 
     /**
-     * The first waiting items: at most $limit of them and no more than
-     * $maxBytes of JSON, but always one. Nothing is removed.
+     * The first waiting items: at most $limit of them, no more than $maxBytes of
+     * JSON and no more than a process has the memory for, but always one.
+     * Nothing is removed.
      *
      * A line that holds no envelope is passed over and only counted. `to` is
      * where reading stopped and `lines` how many lines that was; `complete`
@@ -270,6 +317,7 @@ final class SpoolFile
         $envelopes = [];
         $to = $this->head;
         $bytes = 0;
+        $memory = 0;
         $lines = 0;
         $unreadable = 0;
         $failed = false;
@@ -277,24 +325,24 @@ final class SpoolFile
         fseek($this->handle, $this->head);
 
         while (count($envelopes) < $limit && $to < $this->end) {
-            $line = fgets($this->handle);
+            [$line, $length] = $this->nextLine();
 
-            if (! is_string($line)) {
+            if ($length === 0) {
                 $failed = true;
 
                 break;
             }
 
-            $length = mb_strlen($line, '8bit');
+            $needed = self::memoryToDecode($line);
 
-            if ($maxBytes !== null && $bytes + $length > $maxBytes && $envelopes !== []) {
+            if ($envelopes !== [] && ($bytes + $length > ($maxBytes ?? PHP_INT_MAX) || $memory + $needed > self::MAX_READ_MEMORY)) {
                 break;
             }
 
             $to += $length;
             $lines++;
 
-            $envelope = self::decodeEnvelope($line);
+            $envelope = self::decodeEnvelope($line, $needed);
 
             if ($envelope === null) {
                 $unreadable++;
@@ -303,6 +351,7 @@ final class SpoolFile
             }
 
             $bytes += $length;
+            $memory += $needed;
             $envelopes[] = $envelope;
         }
 
@@ -395,10 +444,10 @@ final class SpoolFile
 
         fseek($this->handle, $this->head);
 
-        for ($at = $this->head; $at < $to; $at += mb_strlen($line, '8bit')) {
-            $line = fgets($this->handle);
+        for ($at = $this->head; $at < $to; $at += $length) {
+            [$line, $length] = $this->nextLine();
 
-            if (! is_string($line)) {
+            if ($length === 0) {
                 return false;
             }
 
@@ -538,21 +587,45 @@ final class SpoolFile
     }
 
     /**
-     * @return Envelope|null
+     * The memory PHP takes for a line of JSON once it is decoded, from the line
+     * alone. An array takes 216 bytes with one item in it, and one with string
+     * keys 376. After that every item takes its place in the array, which is
+     * doubled whenever it is full. On what a browser or an application sends
+     * this comes to between the real number and twice that.
      */
-    private static function decodeEnvelope(string $line): ?array
+    private static function memoryToDecode(string $line): int
     {
-        $envelope = json_decode($line, true);
+        // Without what is escaped, a string is all there is between two quotes.
+        $bare = preg_replace('/"[^"]*+"/', '"', str_replace(['\\\\', '\\"'], '', $line)) ?? $line;
 
-        if (! is_array($envelope)
-            || ! is_string($envelope['id'] ?? null)
-            || ! is_array($envelope['data'] ?? null)
-            || ! is_int($envelope['timestamp'] ?? null)) {
-            return null;
+        return mb_strlen($line, '8bit')
+            + 216 * mb_substr_count($bare, '[', '8bit')
+            + 376 * mb_substr_count($bare, '{', '8bit')
+            + 80 * mb_substr_count($bare, ':', '8bit')
+            + 32 * (mb_substr_count($bare, ',', '8bit') + mb_substr_count($bare, '"', '8bit'));
+    }
+
+    /**
+     * The line at the place the file was left at, and its length: 0 when there
+     * is none. One that is too long to be an item is read past, not returned.
+     *
+     * @return array{string, int}
+     */
+    private function nextLine(): array
+    {
+        $line = '';
+        $length = 0;
+
+        while (is_string($piece = fgets($this->handle, self::CHUNK_BYTES))) {
+            $length += mb_strlen($piece, '8bit');
+            $line = $length > self::MAX_LINE_BYTES ? '' : $line.$piece;
+
+            if (str_ends_with($piece, "\n")) {
+                break;
+            }
         }
 
-        /** @var Envelope $envelope */
-        return $envelope;
+        return [$line, $length];
     }
 
     /**

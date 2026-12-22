@@ -3,6 +3,7 @@
 declare(strict_types=1);
 
 use Ranetrace\Php\Buffer\FileBuffer;
+use Ranetrace\Php\Buffer\SpoolFile;
 use Ranetrace\Php\Ranetrace;
 use Ranetrace\Php\Support\InternalLogger;
 use Ranetrace\Php\Tests\Doubles\FakeHttpClient;
@@ -280,3 +281,97 @@ it('loses nothing over failed runs on a host that disabled scandir and glob', fu
 
     expect($run['stdout'])->toBe('5');
 });
+
+/**
+ * JSON says little about the memory its items take: a visitor can post 40 KB
+ * that is 2.4 MB of arrays once it is decoded.
+ */
+it('gets every batch of items that are large once decoded through a flush of 128 MB', function (array $context, int $captured): void {
+    $directory = tempDirectory();
+    writeSpool($directory, 'javascript_errors', array_map(static fn (int $index): array => [
+        'id' => 'item-'.$index,
+        'data' => ['message' => 'item '.$index, 'context' => $context],
+        'timestamp' => time() - 60,
+    ], range(1, $captured)));
+    $buffer = crashBuffer($directory);
+
+    $run = againstFakeApi(function (array $api) use ($directory, $buffer): array {
+        $flushes = [];
+
+        while (! $buffer->isEmpty('javascript_errors') && count($flushes) < 30) {
+            $flushes[] = runPhp(
+                ['-d', 'memory_limit=128M', 'bin/ranetrace-flush', '--type=javascript_errors'],
+                ['RANETRACE_KEY' => 'test-api-key-12345', 'RANETRACE_BUFFER_PATH' => $directory, ...$api],
+            );
+        }
+
+        return $flushes;
+    });
+
+    $sent = [];
+
+    foreach ($run['requests'] as $request) {
+        if ($request['path'] === '/v1/javascript-errors/store') {
+            array_push($sent, ...array_column(json_decode($request['body'], true)['javascript_errors'], 'message'));
+        }
+    }
+
+    expect(array_unique(array_column($run['result'], 'status')))->toBe([0])
+        ->and(implode('', array_column($run['result'], 'stderr')))->toBe('')
+        ->and($sent)->toBe(array_map(static fn (int $index): string => 'item '.$index, range(1, $captured)));
+})->with([
+    'small lists' => [array_fill(0, 9_900, [1]), 60],
+    'small objects' => [array_fill(0, 5_000, ['a' => 1]), 60],
+    'lists in lists' => [array_fill(0, 200, json_decode(str_repeat('[', 100).str_repeat(']', 100))), 40],
+    'numbers' => [array_fill(0, 20_000, 1), 150],
+    'one long string' => [[str_repeat('x', 40_000)], 150],
+]);
+
+it('sends the largest item a browser can post by itself', function (): void {
+    $directory = tempDirectory();
+    $data = ['context' => array_fill(0, 350, json_decode(str_repeat('[', 100).str_repeat(']', 100)))];
+    writeSpool($directory, 'errors', [['id' => 'a', 'data' => $data, 'timestamp' => 1], ['id' => 'b', 'data' => $data, 'timestamp' => 1]]);
+
+    $run = runPhp(['-d', 'memory_limit=32M', crashScript($directory, <<<'PHP'
+        echo count($ranetrace->buffer()->take('errors', 1000, 1000));
+        PHP)]);
+
+    expect($run['stdout'])->toBe('1');
+});
+
+/**
+ * A disk that lost power can leave a stretch of the file without any newline.
+ */
+it('passes over a line larger than the memory limit', function (Closure $write): void {
+    $directory = tempDirectory();
+    $write($directory);
+
+    $run = runPhp(['-d', 'memory_limit=48M', crashScript($directory, <<<'PHP'
+        $buffer = $ranetrace->buffer();
+        $buffer->addItem('errors', ['message' => 'captured after it']);
+        $buffer->oldestTimestamp('errors');
+        $ids = [];
+
+        while (($taken = $buffer->take('errors', 1000, 4_500_000)) !== []) {
+            array_push($ids, ...array_column($taken, 'data'));
+            $buffer->settle('errors');
+        }
+
+        echo json_encode([$ids, $buffer->isEmpty('errors')]);
+        PHP)]);
+
+    expect($run['stdout'])->toBe('[[{"message":"before it"},{"message":"captured after it"}],true]')
+        ->and($run['status'])->toBe(0);
+})->with([
+    'in the queue' => [function (string $directory): void {
+        writeSpool($directory, 'errors', [['id' => 'a', 'data' => ['message' => 'before it'], 'timestamp' => 1]]);
+        SpoolFile::open($directory.'/errors.jsonl')->append(str_repeat("\0", 60_000_000)."\n", 1);
+    }],
+    'of an item that is far too large once decoded' => [function (string $directory): void {
+        writeSpool($directory, 'errors', [['id' => 'a', 'data' => ['message' => 'before it'], 'timestamp' => 1], ['id' => 'b', 'data' => ['x' => array_fill(0, 1_000_000, [1])], 'timestamp' => 1]]);
+    }],
+    'in the file of an older release' => [function (string $directory): void {
+        writeOldSpool($directory, 'errors', [['id' => 'a', 'data' => ['message' => 'before it'], 'timestamp' => 1]]);
+        file_put_contents($directory.'/errors.json', '{"'.str_repeat("\0", 60_000_000), FILE_APPEND);
+    }],
+]);

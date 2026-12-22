@@ -14,7 +14,8 @@ use Generator;
  *
  * Only strings and brackets are followed, which is enough to tell where an item
  * ends. Everything between the items is passed over, so a file that was damaged
- * still gives up the items that are whole.
+ * still gives up the items that are whole. What goes on for longer than an item
+ * can be is passed over as well, and is not kept in memory.
  *
  * @internal
  */
@@ -29,6 +30,7 @@ final class OldSpoolFile
     public static function items(mixed $handle): Generator
     {
         $item = '';
+        $isTooLong = false;
         $depth = 0;
         $inString = false;
         $escaped = false;
@@ -71,11 +73,14 @@ final class OldSpoolFile
                     $depth--;
 
                     if ($depth === 0) {
-                        // A newline in valid JSON only ever stands between two
-                        // tokens, and here it would end the line.
-                        yield str_replace(["\r", "\n"], ' ', $item.mb_substr($chunk, $start, $at - $start + 1, '8bit'));
+                        if (! $isTooLong) {
+                            // A newline in valid JSON only ever stands between two
+                            // tokens, and here it would end the line.
+                            yield str_replace(["\r", "\n"], ' ', $item.mb_substr($chunk, $start, $at - $start + 1, '8bit'));
+                        }
 
                         $item = '';
+                        $isTooLong = false;
                     }
 
                     continue;
@@ -88,8 +93,10 @@ final class OldSpoolFile
                 $depth++;
             }
 
-            if ($depth > 0) {
+            if ($depth > 0 && ! $isTooLong) {
                 $item .= mb_substr($chunk, $start, null, '8bit');
+                $isTooLong = mb_strlen($item, '8bit') > SpoolFile::MAX_LINE_BYTES;
+                $item = $isTooLong ? '' : $item;
             }
         }
     }
