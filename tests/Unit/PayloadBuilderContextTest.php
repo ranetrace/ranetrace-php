@@ -234,6 +234,7 @@ test('an option or a header after a scheme keeps its own value redacted', functi
     'after a scheme with another name' => [['--authorization', 'Token', '--password', 'hunter2'], ['--authorization', '[REDACTED]', '--password', '[REDACTED]']],
     'after the parameters of a digest' => [['--authorization=Digest', 'response=abc123,', '--password=hunter2'], ['--authorization=Digest', '[REDACTED]', '--password=[REDACTED]']],
     'a header' => [['--token-type=bearer', 'Authorization:', 'Bearer', 'abc123'], ['--token-type=bearer', '[REDACTED]', 'Bearer', '[REDACTED]']],
+    'a header taken for the value of a flag' => [['--show-token', 'Authorization: Bearer', 'abc123', 'jane'], ['--show-token', '[REDACTED]', '[REDACTED]', 'jane']],
     'a header glued to its option' => [['--token-type=bearer', '-HX-Api-Key:', 'abc123', 'jane'], ['--token-type=bearer', '[REDACTED]', '[REDACTED]', 'jane']],
     'a credential that starts with a dash' => [['--authorization=Bearer', '-abc123', 'jane'], ['--authorization=Bearer', '[REDACTED]', 'jane']],
     'a credential that starts with two' => [['--authorization', 'Token', '--aB3xYz', 'jane'], ['--authorization', '[REDACTED]', '[REDACTED]', 'jane']],

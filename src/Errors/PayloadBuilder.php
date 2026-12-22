@@ -1045,7 +1045,8 @@ final class PayloadBuilder
     /**
      * The value of an option as it may leave, and what the argument after it
      * is, as {@see scrubbedHeaderPart()} reads it. A sensitive option whose
-     * value is only a scheme has its credential next.
+     * value is only a scheme, or a header up to its scheme, has the credential
+     * next.
      *
      * @return array{0: string, 1: string|null}
      */
@@ -1054,6 +1055,10 @@ final class PayloadBuilder
         if ($this->isSensitiveName($name)) {
             if (preg_match('/^["\']?(?:bearer|basic|digest)\s*+$/iD', $value) === 1) {
                 return [$value, 'credential'];
+            }
+
+            if (preg_match('/[:=]\s*+["\']?(?:bearer|basic|digest)\s*+$/iD', $value) === 1) {
+                return [SecretScrubber::REDACTION, 'credential'];
             }
 
             if (mb_stripos($name, 'authorization', encoding: 'UTF-8') !== false && preg_match('/^["\']?[a-z][\w.\-]*+$/iD', $value) === 1) {
