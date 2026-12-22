@@ -309,8 +309,8 @@ it('sends nothing while the master switch is off', function (): void {
 
     expect($http->requests)->toBe([])
         ->and($report->accepted())->toBeFalse()
-        ->and($report->render())->toContain("\n  The enabled setting is false, so nothing is captured or sent.\n")
-        ->and($report->render(fromEnvironment: true))->toContain("\n  RANETRACE_ENABLED is false, so nothing is captured or sent.\n");
+        ->and($report->render())->toContain("\n  The enabled setting is false, so nothing new is captured and this test sends nothing.\n")
+        ->and($report->render(fromEnvironment: true))->toContain("\n  RANETRACE_ENABLED is false, so nothing new is captured and this test sends nothing.\n");
 });
 
 it('lifts a global pause when a 200 shows the key is accepted, and sends while it was active', function (): void {

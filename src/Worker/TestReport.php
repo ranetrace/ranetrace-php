@@ -157,7 +157,7 @@ final readonly class TestReport
     private function stop(bool $fromEnvironment): ?string
     {
         if (! $this->masterSwitchOn) {
-            return ($fromEnvironment ? 'RANETRACE_ENABLED' : 'The enabled setting').' is false, so nothing is captured or sent.';
+            return ($fromEnvironment ? 'RANETRACE_ENABLED' : 'The enabled setting').' is false, so nothing new is captured and this test sends nothing.';
         }
 
         if ($this->keyPreview !== null) {
