@@ -59,7 +59,7 @@ This file starts here, so releases before it are not recorded; the git history i
 ### Removed
 - **Breaking: public methods that nothing used.** `Worker::lastBatchAt()`, `BatchOutcome::pauses()`, `RawResponse::header()`, `EndpointTable::find()` and `EndpointTable::all()`
 
-## [1.11.0] - not released yet
+## [1.11.0] - 2026-12-22
 
 ### Changed
 - **More secrets are redacted in messages, source lines, URLs and context.** Each of these left the host readable before:
