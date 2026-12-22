@@ -578,11 +578,7 @@ final class Config
         }
 
         if (is_string($value)) {
-            $literal = self::stringLiteral($value);
-
-            if ($literal !== $value) {
-                $value = $literal;
-            }
+            $value = self::stringLiteral($value);
         }
 
         return match ($type) {
