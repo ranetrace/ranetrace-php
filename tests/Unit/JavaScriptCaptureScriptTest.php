@@ -158,7 +158,7 @@ test('console error interception stays behind its config flag', function (): voi
 
 test('it exposes the manual capture api', function (): void {
     expect(captureScript())
-        ->toContain('window.Ranetrace.captureError = function(error, context) {')
+        ->toContain('window.Ranetrace.captureError = captureError;')
         ->toContain('window.Ranetrace.addBreadcrumb = addBreadcrumb;');
 });
 

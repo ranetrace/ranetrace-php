@@ -627,9 +627,7 @@
         };
     }
 
-    // Expose API for manual error tracking
-    window.Ranetrace = window.Ranetrace || {};
-    window.Ranetrace.captureError = function(error, context) {
+    function captureError(error, context) {
         sendError({
             message: describeOr('Error', error ?? String(error)),
             stack: textOf(error, 'stack'),
@@ -639,11 +637,12 @@
             column: 0,
             context: toDetails(context)
         });
-    };
+    }
 
+    // Expose API for manual error tracking
+    window.Ranetrace = window.Ranetrace || {};
+    window.Ranetrace.captureError = captureError;
     window.Ranetrace.addBreadcrumb = addBreadcrumb;
-
-    const { captureError } = window.Ranetrace;
 
     /**
      * What each page needs, the first one and every one navigated to
