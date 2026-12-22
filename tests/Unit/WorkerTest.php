@@ -54,6 +54,19 @@ function seedBuffer(ArrayBuffer $buffer, string $type, int $count): void
     }
 }
 
+/**
+ * The stamps a worker keeps in $directory: of the last batch per type, and of
+ * the last heartbeat.
+ *
+ * @return array<string, int>
+ */
+function workerState(string $directory): array
+{
+    $file = $directory.'/state.json';
+
+    return is_file($file) ? json_decode((string) file_get_contents($file), true) : [];
+}
+
 it('sends a batch to the right endpoint with the right agent and wrapper key', function (string $type, string $path, string $agent): void {
     $harness = workerHarness(FakeHttpClient::respondingWith(200));
     seedBuffer($harness['buffer'], $type, 1);
@@ -83,7 +96,7 @@ it('sends payloads on the drain\'s wire without touching the buffer, the pauses 
         ->and($harness['http']->payload())->toBe(['events' => [['event_name' => 'test_event']]])
         ->and($harness['buffer']->payloads('events'))->toBe([['message' => 'item-0']])
         ->and(is_file($harness['directory'].'/pauses.json'))->toBeFalse()
-        ->and($harness['worker']->lastBatchAt('events'))->toBeNull();
+        ->and(workerState($harness['directory'])['events'] ?? null)->toBeNull();
 })->with([200, 401, 500]);
 
 it('reads the logs timeout from the logging config section', function (): void {
@@ -168,8 +181,8 @@ it('stamps the last successful batch', function (): void {
 
     $harness['worker']->run('errors');
 
-    expect($harness['worker']->lastBatchAt('errors'))->toBeInt()
-        ->and($harness['worker']->lastBatchAt('events'))->toBeNull()
+    expect(workerState($harness['directory'])['errors'] ?? null)->toBeInt()
+        ->and(workerState($harness['directory'])['events'] ?? null)->toBeNull()
         ->and(is_file($harness['directory'].'/state.json'))->toBeTrue();
 });
 
@@ -341,7 +354,7 @@ it('does not stamp a last batch for a failed send', function (): void {
 
     $harness['worker']->run('errors');
 
-    expect($harness['worker']->lastBatchAt('errors'))->toBeNull();
+    expect(workerState($harness['directory'])['errors'] ?? null)->toBeNull();
 });
 
 it('trims an oversize batch to the byte budget and re-buffers the tail', function (): void {
@@ -492,7 +505,7 @@ it('takes nothing, sends nothing and pauses nothing without an api key', functio
         ->and($harness['pauses']->featurePause('errors'))->toBeNull()
         ->and($harness['pauses']->globalPause())->toBeNull()
         ->and(is_file($harness['directory'].'/pauses.json'))->toBeFalse()
-        ->and($harness['worker']->lastBatchAt('errors'))->toBeNull();
+        ->and(workerState($harness['directory'])['errors'] ?? null)->toBeNull();
 })->with([
     'an empty key' => [''],
     'a space' => [' '],
@@ -848,8 +861,8 @@ it('keeps the last batch stamps when it stamps a heartbeat, and the heartbeat st
     seedBuffer($harness['buffer'], 'events', 1);
     $harness['worker']->run('events');
 
-    expect($harness['worker']->lastBatchAt('errors'))->toBe(1_700_000_000)
-        ->and($harness['worker']->lastBatchAt('events'))->toBeInt()
+    expect(workerState($harness['directory'])['errors'] ?? null)->toBe(1_700_000_000)
+        ->and(workerState($harness['directory'])['events'] ?? null)->toBeInt()
         ->and($heartbeat)->toBeInt()
         ->and($harness['worker']->lastHeartbeatAt())->toBe($heartbeat);
 });

@@ -37,14 +37,6 @@ final readonly class BatchOutcome
     ) {}
 
     /**
-     * Whether anything at all pauses on this response.
-     */
-    public function pauses(): bool
-    {
-        return $this->pauseScope !== PauseScope::None;
-    }
-
-    /**
      * The items of the batch the server named as unprocessed, each once and in
      * batch order, so the oldest stays at the head of the buffer. A position
      * outside the batch names nothing.

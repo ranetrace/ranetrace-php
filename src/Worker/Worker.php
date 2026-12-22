@@ -251,16 +251,6 @@ final class Worker
     }
 
     /**
-     * Unix timestamp of the last successful batch for a type, or null. Lets a
-     * status command tell a buffer that is waiting for its next run apart from
-     * one whose worker is not scheduled at all.
-     */
-    public function lastBatchAt(string $type): ?int
-    {
-        return $this->stampOf($type);
-    }
-
-    /**
      * The items whose data can be sent.
      *
      * One that cannot be JSON-encoded would fail the encode of the whole

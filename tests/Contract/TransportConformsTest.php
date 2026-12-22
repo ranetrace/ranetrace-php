@@ -35,7 +35,9 @@ test('the endpoint table names the path and wrapper the contract does', function
 
     expect($table->types())->toEqualCanonicalizing(WireContract::itemTypes());
 
-    foreach ($table->all() as $type => $endpoint) {
+    foreach ($table->types() as $type) {
+        $endpoint = $table->get($type);
+
         expect($endpoint->path)->toBe($contract[$type]['path'])
             ->and($endpoint->wrapper)->toBe($contract[$type]['wrapper'])
             ->and($endpoint->wrapper)->toBe($wrappers[$type]);
@@ -51,7 +53,9 @@ test('the endpoint table builds the contracted User-Agent for whichever SDK asks
     $contract = WireContract::headers();
     $table = EndpointTable::contract();
 
-    foreach ($table->all() as $endpoint) {
+    foreach ($table->types() as $type) {
+        $endpoint = $table->get($type);
+
         expect($endpoint->userAgent('PHP'))->toBe(str_replace(
             ['{SDK}', '{Feature}', '{version}'],
             ['PHP', $endpoint->feature, $contract['api_version']],

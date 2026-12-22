@@ -73,11 +73,6 @@ final class EndpointTable
         return isset($this->endpoints[$type]);
     }
 
-    public function find(string $type): ?Endpoint
-    {
-        return $this->endpoints[$type] ?? null;
-    }
-
     /**
      * @throws InvalidArgumentException When the type is not in the table. The
      *                                  caller asked to send something nothing knows how to address, which is a
@@ -94,13 +89,5 @@ final class EndpointTable
     public function types(): array
     {
         return array_keys($this->endpoints);
-    }
-
-    /**
-     * @return array<string, Endpoint>
-     */
-    public function all(): array
-    {
-        return $this->endpoints;
     }
 }

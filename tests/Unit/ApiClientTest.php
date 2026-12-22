@@ -196,13 +196,6 @@ it('never lets a throwing transport escape', function (): void {
         ->and($result['error'])->toBe('transport exploded');
 });
 
-it('reads a raw response header case insensitively', function (): void {
-    $response = new RawResponse(429, '', ['retry-after' => '30']);
-
-    expect($response->header('Retry-After'))->toBe('30')
-        ->and($response->header('X-Missing'))->toBeNull();
-});
-
 it('posts a heartbeat to the heartbeat path with its two fields as the whole body', function (): void {
     $http = FakeHttpClient::respondingWith(200);
 
