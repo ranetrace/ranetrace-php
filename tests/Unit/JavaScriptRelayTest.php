@@ -455,6 +455,35 @@ test('the type defaults to Error and the timestamp to now', function (): void {
         ->and($item['timestamp'])->toMatch('/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}[+-]\d{2}:\d{2}$/');
 });
 
+/**
+ * The API reads a timestamp as Laravel's `date` rule does: `strtotime()` takes
+ * it, and it names a day that exists. One it cannot read costs the whole item.
+ */
+test('a timestamp the api cannot read as a date is replaced, and the report kept', function (string $timestamp): void {
+    $buffer = new ArrayBuffer;
+    $breadcrumb = ['timestamp' => '2026-08-06T09:59:58.123Z', 'category' => 'user', 'message' => 'Click', 'data' => []];
+
+    $response = relay($buffer)->handleRequest(relayServer(), relayPayload([
+        'timestamp' => '2026-08-06T10:00:00.000Z',
+        'breadcrumbs' => [$breadcrumb, [...$breadcrumb, 'timestamp' => $timestamp]],
+    ]));
+    relay($buffer)->handleRequest(relayServer(), relayPayload(['timestamp' => $timestamp, 'breadcrumbs' => [[...$breadcrumb, 'timestamp' => $timestamp]]]));
+
+    [$kept, $replaced] = array_column($buffer->items['javascript_errors'], 'data');
+
+    expect($response->status)->toBe(200)
+        ->and($kept['timestamp'])->toBe('2026-08-06T10:00:00.000Z')
+        ->and(array_column($kept['breadcrumbs'], 'timestamp'))->toBe(['2026-08-06T09:59:58.123Z', '2026-08-06T10:00:00.000Z'])
+        ->and($replaced['timestamp'])->toMatch('/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}[+-]\d{2}:\d{2}$/')
+        ->and($replaced['breadcrumbs'][0]['timestamp'])->toBe($replaced['timestamp']);
+})->with([
+    'a word' => ['Invalid Date'],
+    'a word php reads as a moment, but no day' => ['now'],
+    'a time alone' => ['10:00'],
+    'a day that does not exist' => ['2026-02-31T10:00:00Z'],
+    'digits of another script' => ['٢٠٢٦-٠٨-٠٦'],
+]);
+
 test('the optional browser fields are null rather than absent when not reported', function (): void {
     $buffer = new ArrayBuffer;
 

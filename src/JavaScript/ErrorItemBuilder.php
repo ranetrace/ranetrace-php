@@ -112,7 +112,7 @@ final class ErrorItemBuilder
      * @param  int|string|null  $userId  The authenticated user, as the host knows them. A string the backend would reject for its length is sent as null.
      * @param  string|null  $sessionId  Already hashed. Never the raw session id: a leaked payload must not be replayable as a session.
      * @param  array<int, string>|(callable(string): (array<int, string>|null))|null  $sensitivePathValues  Path segment values to redact from the reported URL, the script address and any URL inside the breadcrumbs or context: a fixed list, or a per-URL resolver for a host with a router.
-     * @param  string|null  $timestampFallback  Used when the payload names no timestamp. Null reads this process's clock, which a host with a freezable clock of its own will not want.
+     * @param  string|null  $timestampFallback  Used when the payload names no timestamp the API can read. Null reads this process's clock, which a host with a freezable clock of its own will not want.
      * @return array{
      *     id: string,
      *     message: string,
@@ -127,7 +127,7 @@ final class ErrorItemBuilder
      *     environment: string,
      *     user_id: int|string|null,
      *     session_id: string|null,
-     *     breadcrumbs: list<array{timestamp: mixed, category: mixed, message: mixed, data: array<array-key, mixed>}>,
+     *     breadcrumbs: list<array{timestamp: string, category: mixed, message: mixed, data: array<array-key, mixed>}>,
      *     context: array<array-key, mixed>,
      *     browser_info: array<string, mixed>,
      * }
@@ -143,6 +143,7 @@ final class ErrorItemBuilder
         $stack = $payload['stack'] ?? null;
         $message = isset($payload['message']) && is_scalar($payload['message']) ? (string) $payload['message'] : '';
         $url = isset($payload['url']) && is_scalar($payload['url']) ? (string) $payload['url'] : '';
+        $timestamp = $this->timestamp($payload, $timestampFallback);
 
         return [
             'id' => Uuid::v4(),
@@ -156,11 +157,11 @@ final class ErrorItemBuilder
             'column' => $this->intOrNull($payload['column'] ?? null),
             'user_agent' => Utf8::repairNullable($userAgent),
             'url' => StringLimit::cutWithSuffix($this->scrubbedUrl(Utf8::repair($url), $sensitivePathValues), self::MAX_URL_LENGTH),
-            'timestamp' => $this->timestamp($payload, $timestampFallback),
+            'timestamp' => $timestamp,
             'environment' => EnvironmentName::fromConfig($this->config->get('environment')),
             'user_id' => UserId::accepted($userId),
             'session_id' => Utf8::repairNullable($sessionId),
-            'breadcrumbs' => $this->breadcrumbs($payload['breadcrumbs'] ?? [], $sensitivePathValues),
+            'breadcrumbs' => $this->breadcrumbs($payload['breadcrumbs'] ?? [], $timestamp, $sensitivePathValues),
             'context' => PayloadSizer::capBytes(
                 $this->scrubbedArray($payload['context'] ?? [], $sensitivePathValues),
                 self::MAX_CONTEXT_BYTES,
@@ -192,13 +193,15 @@ final class ErrorItemBuilder
      * Keep the LAST N breadcrumbs (the ones nearest the error are the
      * diagnostic ones) and rebuild each as exactly the four wire keys, so a
      * browser cannot smuggle a fifth. A breadcrumb's message is free text the
-     * page wrote, so it is scrubbed as the error's own message is.
+     * page wrote, so it is scrubbed as the error's own message is. One whose
+     * timestamp the API cannot read gets the report's.
      *
      * @param  mixed  $breadcrumbs  Validated to be an array or absent by this point.
+     * @param  string  $reportedAt  The report's own timestamp.
      * @param  array<int, string>|(callable(string): (array<int, string>|null))|null  $sensitivePathValues
-     * @return list<array{timestamp: mixed, category: mixed, message: mixed, data: array<array-key, mixed>}>
+     * @return list<array{timestamp: string, category: mixed, message: mixed, data: array<array-key, mixed>}>
      */
-    private function breadcrumbs(mixed $breadcrumbs, array|callable|null $sensitivePathValues): array
+    private function breadcrumbs(mixed $breadcrumbs, string $reportedAt, array|callable|null $sensitivePathValues): array
     {
         if (! is_array($breadcrumbs)) {
             return [];
@@ -208,13 +211,13 @@ final class ErrorItemBuilder
 
         $kept = $max > 0 ? array_slice(array_values($breadcrumbs), -$max) : [];
 
-        return array_map(function (mixed $breadcrumb) use ($sensitivePathValues): array {
+        return array_map(function (mixed $breadcrumb) use ($reportedAt, $sensitivePathValues): array {
             $breadcrumb = is_array($breadcrumb) ? $breadcrumb : [];
             $category = Utf8::repairDeep($breadcrumb['category'] ?? null);
             $message = Utf8::repairDeep($breadcrumb['message'] ?? null);
 
             return [
-                'timestamp' => Utf8::repairDeep($breadcrumb['timestamp'] ?? null),
+                'timestamp' => $this->readableDate($breadcrumb['timestamp'] ?? null) ?? $reportedAt,
                 'category' => is_string($category) ? StringLimit::cut($category, self::MAX_BREADCRUMB_CATEGORY_LENGTH) : $category,
                 'message' => is_string($message) ? StringLimit::cutWithSuffix($this->scrubber->scrubString($message), self::MAX_BREADCRUMB_MESSAGE_LENGTH) : $message,
                 'data' => PayloadSizer::capBytes(
@@ -277,14 +280,28 @@ final class ErrorItemBuilder
      */
     private function timestamp(array $payload, ?string $fallback): string
     {
-        $timestamp = $payload['timestamp'] ?? null;
-        $timestamp = is_string($timestamp) ? Utf8::repair($timestamp) : null;
+        return $this->readableDate($payload['timestamp'] ?? null)
+            ?? $this->readableDate($fallback)
+            ?? (new DateTimeImmutable)->format('c');
+    }
 
-        if ($timestamp !== null && mb_trim($timestamp, encoding: 'UTF-8') !== '') {
-            return $timestamp;
+    /**
+     * The value when it is a date the API can read, or null. The API refuses
+     * the whole item over one it cannot, and asks what Laravel's `date` rule
+     * asks: that `strtotime()` reads it, and that it names a day that exists,
+     * which `now`, a time alone and 31 February do not.
+     */
+    private function readableDate(mixed $value): ?string
+    {
+        if (! is_string($value) || strtotime($value) === false) {
+            return null;
         }
 
-        return Utf8::repairNullable($fallback) ?? (new DateTimeImmutable)->format('c');
+        ['month' => $month, 'day' => $day, 'year' => $year] = date_parse($value);
+
+        return is_int($month) && is_int($day) && is_int($year) && checkdate($month, $day, $year)
+            ? Utf8::repair($value)
+            : null;
     }
 
     /**
