@@ -178,6 +178,40 @@ test('it keeps a token count and still redacts every other value under its name'
         ->toBe('https://a.test/x?max_tokens=4096&api_tokens=[REDACTED]&token=[REDACTED]');
 });
 
+test('it redacts a value in json that is inside a json string', function (string $text, string $expected): void {
+    expect(scrubber()->scrubString($text))->toBe($expected);
+})->with([
+    'one level deep' => [
+        '{"body":"{\\"user\\":\\"bob\\",\\"password\\":\\"S3 cr,3t\\",\\"id\\":7}"}',
+        '{"body":"{\\"user\\":\\"bob\\",\\"password\\":\\"[REDACTED]\\",\\"id\\":7}"}',
+    ],
+    'two levels deep' => [
+        '"{\\\\\\"token\\\\\\": \\\\\\"S3cr3t\\\\\\"}"',
+        '"{\\\\\\"token\\\\\\": \\\\\\"[REDACTED]\\\\\\"}"',
+    ],
+    'a quote and a backslash in the value' => [
+        '{\\"token\\":\\"a\\\\\\"b\\\\\\\\\\",\\"id\\":7}',
+        '{\\"token\\":\\"[REDACTED]\\",\\"id\\":7}',
+    ],
+    'an object as the value' => [
+        '{\\"secrets\\":{\\"a\\":\\"b}c\\",\\"d\\":[\\"e\\"]},\\"id\\":7}',
+        '{\\"secrets\\":[REDACTED],\\"id\\":7}',
+    ],
+    'a number, a count and an empty value' => [
+        '{\\"token\\":123456,\\"max_tokens\\":4096,\\"secret\\":\\"\\"}',
+        '{\\"token\\":[REDACTED],\\"max_tokens\\":4096,\\"secret\\":\\"\\"}',
+    ],
+    'a value cut short, inside the string that holds it' => [
+        '{"body":"{\\"password\\":\\"S3cr","id":7}',
+        '{"body":"{\\"password\\":\\"[REDACTED]","id":7}',
+    ],
+    'a pair that is not json' => ['"password=\\"S3 cr3t\\" sent"', '"password=\\"[REDACTED]\\" sent"'],
+]);
+
+test('scrubSource redacts a value in json that is written in a string literal', function (): void {
+    expect(scrubSourceLine('$body = "{\\"password\\":\\"S3 cr3t\\",\\"id\\":7}";'))->toBe('$body = "{\\"password\\":\\"[REDACTED]\\",\\"id\\":7}";');
+});
+
 test('it keeps a token count in text and in source', function (string $text): void {
     expect(scrubber()->scrubString($text))->toBe($text)
         ->and(scrubber()->scrubSource([$text]))->toBe([$text]);
@@ -2143,6 +2177,18 @@ test('scrubString stays linear on long runs of word characters', function (Closu
         fn (int $scale): array => [
             str_repeat("Authorization: Hawk id=\"a\n", 500 * $scale),
             str_repeat("Authorization: [REDACTED]\n", 500 * $scale),
+        ],
+    ],
+    'an escaped value of escaped quotes' => [
+        fn (int $scale): array => [
+            '{\\"token\\":\\"'.str_repeat('\\\\\\"', 3_000 * $scale).'\\"}',
+            '{\\"token\\":\\"[REDACTED]\\"}',
+        ],
+    ],
+    'a run of backslashes after a key' => [
+        fn (int $scale): array => [
+            str_repeat('token'.str_repeat('\\', 100), 125 * $scale),
+            str_repeat('token'.str_repeat('\\', 100), 125 * $scale),
         ],
     ],
     'an insert of many rows' => [

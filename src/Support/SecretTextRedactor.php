@@ -48,6 +48,9 @@ use UnexpectedValueException;
  *   `{"token":{"value":"abc"}}` and `'password' => Hash::make('x')` lose the
  *   value and every literal it holds. So does the `string(6) "S3cr3t"` of a
  *   `var_dump()`.
+ * - A value in escaped quotes, as JSON inside a JSON string has them
+ *   (`\"password\":\"x\"`), is redacted up to the quote that is escaped the
+ *   same way, see {@see escapedBodyEnd()}.
  * - Under an `Authorization` key, whatever stands before that name, a scheme
  *   and its credential are redacted together, see
  *   {@see redactAuthorizationValue()}.
@@ -966,7 +969,7 @@ final class SecretTextRedactor
 
     /**
      * What may follow a key in {@see anchorPattern()} and {@see carryPatterns()}
-     * before its separator: its closing quote, unless it names a validation
+     * before its separator: its closing quote, escaped or not, unless it names a validation
      * message, then the `]` of a subscript, the visibility of a dumped
      * property ({@see PROPERTY_VISIBILITY}) or, before a fallback only, the
      * `)` of a call it is the argument of, after any spaces or tabs. Where the
@@ -975,7 +978,7 @@ final class SecretTextRedactor
      */
     private function keyClose(bool $fallbackFollows = true): string
     {
-        return self::KEY_QUOTE.'?'.$this->messageKeyGuard()
+        return '(?:\\\\++(?=["\']))?+'.self::KEY_QUOTE.'?'.$this->messageKeyGuard()
             .'(?:\]|'.self::PROPERTY_VISIBILITY.'|(?<=["\'])[ \t]*+\)'.($fallbackFollows ? '(?=\s*+\?[?:])' : '').')?';
     }
 
@@ -1060,6 +1063,14 @@ final class SecretTextRedactor
             $quoted = $this->redactQuotedValue($text, $start);
 
             return $quoted === null ? null : [$scheme.$quoted[0], $quoted[1], $quoted[2]];
+        }
+
+        if ($first === '\\') {
+            $escaped = $this->redactEscapedValue($text, $start);
+
+            if ($escaped !== null) {
+                return [$scheme.$escaped[0], $escaped[1], null];
+            }
         }
 
         if (! $readsCode) {
@@ -1271,8 +1282,8 @@ final class SecretTextRedactor
 
     /**
      * The offset just past the bracket that closes the one opened at $offset,
-     * counting `()[]{}` alike and skipping string literals, or the end of the
-     * line when nothing closes it.
+     * counting `()[]{}` alike and skipping string literals, escaped ones
+     * included, or the end of the line when nothing closes it.
      */
     private function bracketedValueEnd(string $text, int $offset): int
     {
@@ -1281,13 +1292,20 @@ final class SecretTextRedactor
         $position = $offset;
 
         while (true) {
-            $position += strcspn($text, "\"'()[]{}\r\n", $position);
+            $position += strcspn($text, "\"'()[]{}\\\r\n", $position);
 
             if ($position >= $length) {
                 return $length;
             }
 
             $character = $text[$position];
+
+            if ($character === '\\') {
+                $escaped = $this->redactEscapedValue($text, $position);
+                $position = $escaped === null ? $position + strspn($text, '\\', $position) : $escaped[1];
+
+                continue;
+            }
 
             if ($character === "\r" || $character === "\n") {
                 return $position;
@@ -1676,6 +1694,80 @@ final class SecretTextRedactor
         }
 
         return [$quote.SecretScrubber::REDACTION.$quote, $after, null];
+    }
+
+    /**
+     * The value in escaped quotes at $offset with its body redacted, and the
+     * offset just past it, or null when no escaped quote stands there. An
+     * empty one holds nothing and is left alone.
+     *
+     * @return array{0: string, 1: int}|null
+     */
+    private function redactEscapedValue(string $text, int $offset): ?array
+    {
+        $backslashes = strspn($text, '\\', $offset);
+        $quote = $text[$offset + $backslashes] ?? '';
+
+        if ($backslashes === 0 || ($quote !== '"' && $quote !== "'")) {
+            return null;
+        }
+
+        $from = $offset + $backslashes + 1;
+        $escapedQuote = mb_substr($text, $offset, $backslashes + 1, '8bit');
+        [$bodyEnd, $closed] = $this->escapedBodyEnd($text, $from, $backslashes, $quote);
+
+        return [
+            $escapedQuote.($bodyEnd > $from ? SecretScrubber::REDACTION : '').($closed ? $escapedQuote : ''),
+            $closed ? $bodyEnd + $backslashes + 1 : $bodyEnd,
+        ];
+    }
+
+    /**
+     * Where the body of a literal ends whose own quotes are written behind
+     * $backslashes backslashes, and whether such a quote ends it. Each level
+     * of JSON in JSON doubles the backslashes there were and adds one before
+     * the quote. So at `\"`, a backslash of the value itself is written as
+     * four and a quote in it as `\\\"`, and a run of them ends the body only
+     * when the one that escapes the closing quote is left over. A quote behind
+     * fewer backslashes closes the string around the literal, which was then
+     * cut short.
+     *
+     * @return array{0: int, 1: bool}
+     */
+    private function escapedBodyEnd(string $text, int $from, int $backslashes, string $quote): array
+    {
+        $length = mb_strlen($text, '8bit');
+        $position = $from;
+
+        while (true) {
+            $position += strcspn($text, $quote."\\\r\n", $position);
+
+            if ($position >= $length) {
+                return [$length, false];
+            }
+
+            $run = strspn($text, '\\', $position);
+
+            if (($text[$position + $run] ?? '') !== $quote) {
+                if ($run === 0) {
+                    return [$position, false];
+                }
+
+                $position += $run;
+
+                continue;
+            }
+
+            if ($run < $backslashes) {
+                return [$position, false];
+            }
+
+            if (($run - $backslashes) % (2 * ($backslashes + 1)) === 0) {
+                return [$position + $run - $backslashes, true];
+            }
+
+            $position += $run + 1;
+        }
     }
 
     /**
