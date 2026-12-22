@@ -156,13 +156,14 @@ test('retention is skipped when the configured window is not positive', function
 });
 
 test('it never throws, whatever the sink does', function (): void {
-    captureErrorLog();
+    $errorLog = captureErrorLog();
 
     $logger = loggerIn('/dev/null/impossible');
 
     $logger->critical('still fine', ['nested' => ['deep' => true]]);
 
-    expect(true)->toBeTrue();
+    expect((string) file_get_contents($errorLog))
+        ->toContain('[Ranetrace Internal CRITICAL] still fine | Context: {"nested":{"deep":true}}');
 });
 
 test('currentLogFile names the day file inside the buffer directory', function (): void {
