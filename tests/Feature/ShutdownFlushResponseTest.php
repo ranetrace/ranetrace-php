@@ -33,7 +33,8 @@ function shutdownOutput(string $code, ?string $directory = null, string $key = '
         'internal_logging' => ['enabled' => false],
     ], true);
 
-    $run = runPhp(['-d', 'session.save_path='.$directory, '-d', 'session.use_cookies=0', '-d', 'session.cache_limiter=', '-r', <<<PHP
+    // Strict mode, on by default from PHP 8.6, replaces the session id a script picks.
+    $run = runPhp(['-d', 'session.save_path='.$directory, '-d', 'session.use_strict_mode=0', '-d', 'session.use_cookies=0', '-d', 'session.cache_limiter=', '-r', <<<PHP
         require 'vendor/autoload.php';
 
         \$ranetrace = Ranetrace\\Php\\Ranetrace::init({$settings})->withHttpClient(new class implements Ranetrace\\Php\\Http\\HttpClientInterface
