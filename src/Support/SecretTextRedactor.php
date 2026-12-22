@@ -151,6 +151,9 @@ final class SecretTextRedactor
      */
     private const int MIN_KEY_BODY_LINE = 40;
 
+    /** A run of base64, which the body of a private key is made of. */
+    private const string KEY_BODY = '[A-Za-z0-9+\/]++={0,2}+';
+
     /**
      * The global functions whose first argument, and the superglobals whose
      * subscript, name where a value lives rather than hold it, see
@@ -728,6 +731,11 @@ final class SecretTextRedactor
      */
     public function privateKeyElements(array $values): array
     {
+        // Hardly any array holds a key, and every array comes through here.
+        if (! array_any($values, static fn (mixed $value): bool => is_string($value) && str_contains($value, 'PRIVATE KEY'))) {
+            return [];
+        }
+
         $values = array_filter($values, static fn (mixed $value): bool => is_string($value) && mb_trim($value, " \t\r\n", '8bit') !== '');
         $keys = array_keys($values);
         $values = array_values($values);
@@ -744,7 +752,7 @@ final class SecretTextRedactor
 
             if ($first === 'END') {
                 // A last line glued to its marker, not prose that names one.
-                if (Pcre::matchAt('/\G\s*+[A-Za-z0-9+\/]++={0,2}+-----END/', $value, 0) !== '') {
+                if (Pcre::matchAt('/\G\s*+'.self::KEY_BODY.'-----END/', $value, 0) !== '') {
                     $body[] = $index;
                 }
 
@@ -2304,7 +2312,7 @@ final class SecretTextRedactor
      * The indexes of the values from $from on that can be lines of a key's
      * body, up to the first that cannot.
      *
-     * @param  list<mixed>  $values
+     * @param  list<string>  $values
      * @return list<int>
      *
      * @throws UnexpectedValueException when PCRE gives up
@@ -2323,9 +2331,9 @@ final class SecretTextRedactor
     /**
      * @throws UnexpectedValueException when PCRE gives up
      */
-    private function isKeyBodyElement(mixed $value): bool
+    private function isKeyBodyElement(string $value): bool
     {
-        return is_string($value) && Pcre::matchAt('/\G\s*+[A-Za-z0-9+\/]++={0,2}+\s*+$/D', $value, 0) !== '';
+        return Pcre::matchAt('/\G\s*+'.self::KEY_BODY.'\s*+$/D', $value, 0) !== '';
     }
 
     /**
@@ -2342,7 +2350,7 @@ final class SecretTextRedactor
             return false;
         }
 
-        return Pcre::matchAt('/\G[A-Za-z0-9+\/]++={0,2}+$/', $body, 0) !== ''
+        return Pcre::matchAt('/\G'.self::KEY_BODY.'$/', $body, 0) !== ''
             && strpbrk($body, '0123456789') !== false
             && strpbrk($body, 'ABCDEFGHIJKLMNOPQRSTUVWXYZ') !== false
             && strpbrk($body, 'abcdefghijklmnopqrstuvwxyz') !== false;
