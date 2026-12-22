@@ -68,7 +68,8 @@ use UnexpectedValueException;
  * - The values of an SQL insert and of an `in` list stand away from the name
  *   of their column, see {@see SecretSqlRedactor}.
  * - What an XML element with a sensitive name holds is redacted up to its end
- *   tag, see {@see SecretMarkupRedactor}.
+ *   tag, and so is the value of an HTML input with such a name, see
+ *   {@see SecretMarkupRedactor}.
  *
  * @internal
  *
@@ -592,7 +593,7 @@ final class SecretTextRedactor
     public function redactString(string $text): string
     {
         $text = $this->redactPasswordHashes($this->redactPrivateKeys($text));
-        $text = $this->markup->redact($this->sql->redact($text));
+        $text = $this->markup->redact($this->sql->redact($text), readsCode: false);
 
         return $this->redactValuesInLine($this->redactEncodedPairs($this->scrubText($text, readsCode: false)[0]));
     }
@@ -639,7 +640,7 @@ final class SecretTextRedactor
         try {
             $lines = array_map($this->redactPasswordHashes(...), $lines);
             $lines = $this->redactHeredocBodies($this->redactPrivateKeyBodies($lines));
-            $lines = array_map($this->markup->redact(...), $this->sql->redactLines($lines));
+            $lines = array_map(fn (string $line): string => $this->markup->redact($line, readsCode: true), $this->sql->redactLines($lines));
             $scrubbed = [];
             $carried = null;
 

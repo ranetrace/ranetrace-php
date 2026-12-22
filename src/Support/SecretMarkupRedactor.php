@@ -9,8 +9,9 @@ use UnexpectedValueException;
 /**
  * Redacts what an XML or HTML element with a sensitive name holds,
  * `<password>x</password>`, up to the end tag that closes it, elements inside
- * it included. An attribute with a sensitive name is a pair that
- * {@see SecretTextRedactor} reads itself.
+ * it included, and the `value` of an `<input>` whose `name` is sensitive. An
+ * attribute with a sensitive name is a pair that {@see SecretTextRedactor}
+ * reads itself.
  *
  * Without an end tag a name in angle brackets is more often a placeholder
  * (`deploy <token>`) or a generic type (`array<Token>`) than an element cut
@@ -38,20 +39,109 @@ final readonly class SecretMarkupRedactor
         '(?<!\\\\)\\\\++u003c' => '(?<!\\\\)\\\\++u003e',
     ];
 
+    /**
+     * An `<input>` up to the `>` that ends it, with its attributes in group 2.
+     * A `>` between quotes does not end it, and a quote nothing closes runs to
+     * the end of the text. Nothing after the name can make a match fail, so
+     * no part of the text is read twice.
+     */
+    private const string INPUT = '~(<input)(?=[\s/])((?:[^<>"\']++|"[^"]*+(?:"|$)|\'[^\']*+(?:\'|$))*+)~iD';
+
+    /**
+     * One attribute: its name in group 1, and its value in group 4 behind the
+     * quote in group 3 (with the backslashes that escape it in group 2), or
+     * in group 5 without quotes.
+     */
+    private const string ATTRIBUTE = '~([^\s"\'<>/=\\\\]++)(?:\s*+=\s*+(?:(\\\\*+)(["\'])((?:(?!\2\3).)*+)|([^\s"\'<>\\\\]++)))?+~s';
+
     public function __construct(
         private SensitiveNames $names,
     ) {}
 
     /**
+     * @param  bool  $readsCode  Whether $text is a line of source, where the value of an input can be code.
+     *
      * @throws UnexpectedValueException when PCRE gives up
      */
-    public function redact(string $text): string
+    public function redact(string $text, bool $readsCode): string
     {
+        $text = $this->redactInputs($text, $readsCode);
+
         foreach (self::ANGLE_BRACKETS as $opening => $closing) {
             $text = $this->redactElements($text, $opening, $closing);
         }
 
         return $text;
+    }
+
+    /**
+     * @throws UnexpectedValueException when PCRE gives up
+     */
+    private function redactInputs(string $text, bool $readsCode): string
+    {
+        $redacted = preg_replace_callback(
+            self::INPUT,
+            fn (array $input): string => $input[1].$this->redactInputValue($input[2], $readsCode),
+            $text,
+        );
+
+        if ($redacted === null) {
+            throw new UnexpectedValueException(preg_last_error_msg());
+        }
+
+        return $redacted;
+    }
+
+    /**
+     * The attributes of an input with its value redacted when its name is
+     * sensitive, or its id when it has no name. In source a Blade echo without
+     * a literal in it holds no secret, and stays.
+     *
+     * @throws UnexpectedValueException when PCRE gives up
+     */
+    private function redactInputValue(string $attributes, bool $readsCode): string
+    {
+        if (preg_match_all(self::ATTRIBUTE, $attributes, $matches, PREG_SET_ORDER | PREG_OFFSET_CAPTURE | PREG_UNMATCHED_AS_NULL) === false) {
+            throw new UnexpectedValueException(preg_last_error_msg());
+        }
+
+        $names = ['name' => '', 'id' => ''];
+        $values = [];
+
+        foreach ($matches as $attribute) {
+            $name = mb_strtolower((string) $attribute[1][0], '8bit');
+            $value = $attribute[4][0] === null ? $attribute[5] : $attribute[4];
+
+            if ((string) $value[0] === '') {
+                continue;
+            }
+
+            if ($name === 'value') {
+                $values[] = $value;
+            } elseif (($names[$name] ?? null) === '') {
+                $names[$name] = $value[0];
+            }
+        }
+
+        $name = $names['name'] === '' ? $names['id'] : $names['name'];
+
+        if (! $this->names->matches($name)) {
+            return $attributes;
+        }
+
+        $redacted = '';
+        $end = 0;
+
+        foreach ($values as [$value, $offset]) {
+            $isEcho = $readsCode && preg_match('/^\{(?:\{[^"\'{}]*+\}|!![^"\'{}!]*+!!)\}$/D', $value) === 1;
+
+            if (! $isEcho && ! $this->names->isWrittenTokenCount($name, $value)) {
+                $redacted .= mb_substr($attributes, $end, $offset - $end, '8bit').SecretScrubber::REDACTION;
+                $end = $offset + mb_strlen($value, '8bit');
+            }
+        }
+
+        return $redacted.mb_substr($attributes, $end, null, '8bit');
     }
 
     /**

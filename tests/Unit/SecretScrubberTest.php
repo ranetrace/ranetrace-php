@@ -356,6 +356,43 @@ test('escaped angle brackets without a secret in them stay readable', function (
     'a comparison in prose' => ['The password length must be &gt; 8 and &lt; 64, the token count &lt;= 5.'],
 ]);
 
+test('the value of an input with a sensitive name is redacted', function (string $text, string $expected): void {
+    expect(scrubber()->scrubString($text))->toBe($expected)
+        ->and(scrubSourceLine($text))->toBe($expected);
+})->with([
+    'the name first' => ['<p>Hi</p><input type="password" name="password" value="S3 cr3t">', '<p>Hi</p><input type="password" name="password" value="[REDACTED]">'],
+    'the value first' => ['<input value="S3>cr3t" name="user[password]" required/>', '<input value="[REDACTED]" name="user[password]" required/>'],
+    'single quotes' => ["<INPUT NAME='_token' VALUE='S3\"cr3t'>", "<INPUT NAME='_token' VALUE='[REDACTED]'>"],
+    'no quotes' => ['<input name=api_key value=S3cr3t>', '<input name=api_key value=[REDACTED]>'],
+    'an id and no name' => ['<input id="password" value="S3cr3t"/>', '<input id="password" value="[REDACTED]"/>'],
+    'a blank name and an id' => ['<input name="" id="password" value="S3cr3t"/>', '<input name="" id="password" value="[REDACTED]"/>'],
+    'quotes escaped in json' => ['{"html":"<input name=\\"password\\" value=\\"S3cr3t\\">"}', '{"html":"<input name=\\"password\\" value=\\"[REDACTED]\\">"}'],
+    'cut short' => ['<input name="password" value="S3 cr3t', '<input name="password" value="[REDACTED]'],
+    'several, one with a harmless name' => [
+        '<input name="email" value="a@b.test"><input name="token" value="S3cr3t"><input name="city" value="Oss">',
+        '<input name="email" value="a@b.test"><input name="token" value="[REDACTED]"><input name="city" value="Oss">',
+    ],
+]);
+
+test('an input that holds no secret stays readable', function (string $text): void {
+    expect(scrubber()->scrubString($text))->toBe($text)
+        ->and(scrubSourceLine($text))->toBe($text);
+})->with([
+    'a harmless name' => ['<input name="email" id="password-reset-email" value="a@b.test">'],
+    'an empty value, no value and a count' => ['<input name="password" value=""><input name="password"><input name="max_tokens" value="4096">'],
+    'a sensitive word in another attribute' => ['<input name="q" placeholder="name=\'password\'" title="Your token" value="shoes">'],
+    'another attribute that ends in value' => ['<input name="password" data-value="4" aria-label="Password">'],
+    'prose' => ['Expected <input> with a name and the value of the password, or an <input-group> with value="x" in it.'],
+]);
+
+test('scrubSource keeps a blade echo without a literal as the value of an input', function (): void {
+    $line = '<input type="hidden" name="_token" value="{{ csrf_token() }}"><input name="password" value="{!! $password !!}">';
+
+    expect(scrubSourceLine($line))->toBe($line)
+        ->and(scrubSourceLine('<input name="password" value="{{ $password ?? \'S3cr3t\' }}">'))->toBe('<input name="password" value="[REDACTED]">')
+        ->and(scrubber()->scrubString('<input name="password" value="{{ S3cr3t }}">'))->toBe('<input name="password" value="[REDACTED]">');
+});
+
 test('it keeps a token count in text and in source', function (string $text): void {
     expect(scrubber()->scrubString($text))->toBe($text)
         ->and(scrubber()->scrubSource([$text]))->toBe([$text]);
@@ -2643,6 +2680,18 @@ test('scrubString stays linear on long runs of word characters', function (Closu
         fn (int $scale): array => [
             '{&quot;token&quot;:{'.str_repeat('&amp;&quot;a', 1_500 * $scale),
             '{&quot;token&quot;:[REDACTED]',
+        ],
+    ],
+    'inputs that are never closed' => [
+        fn (int $scale): array => [
+            str_repeat('<input name="token" value="x" ', 750 * $scale),
+            str_repeat('<input name="token" value="[REDACTED]" ', 750 * $scale),
+        ],
+    ],
+    'inputs with a quote that is never closed' => [
+        fn (int $scale): array => [
+            str_repeat('<input \'"', 2_500 * $scale),
+            str_repeat('<input \'"', 2_500 * $scale),
         ],
     ],
     'fragment leading the run' => [
