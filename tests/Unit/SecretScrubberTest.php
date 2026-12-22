@@ -346,7 +346,7 @@ test('a query pair is redacted when its key is percent-encoded or its value is a
     ],
     'encoded json in a value' => ['https://a.test/x?q=%7B%22token%22%3A%22S3cr3t%22%7D&page=2', 'https://a.test/x?q=[REDACTED]&page=2'],
     'an encoded value without a secret' => ['https://a.test/x?next=%2Forders%3Fpage%3D2&q=token%20expired', 'https://a.test/x?next=%2Forders%3Fpage%3D2&q=token%20expired'],
-    'a count' => ['https://a.test/x?limits%5Bmax_tokens%5D=[REDACTED]&max_tokens=4096', 'https://a.test/x?limits%5Bmax_tokens%5D=[REDACTED]&max_tokens=4096'],
+    'a count' => ['https://a.test/x?limits%5Bmax_tokens%5D=4096&max_tokens=4096', 'https://a.test/x?limits%5Bmax_tokens%5D=[REDACTED]&max_tokens=4096'],
     'a pair as the value' => ['https://a.test/x?utm_campaign=password=S3cr3t&page=2', 'https://a.test/x?utm_campaign=password=[REDACTED]&page=2'],
 ]);
 
