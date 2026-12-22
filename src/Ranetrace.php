@@ -10,6 +10,7 @@ use Ranetrace\Php\Buffer\FileBuffer;
 use Ranetrace\Php\Buffer\PauseStore;
 use Ranetrace\Php\Errors\ErrorReporter;
 use Ranetrace\Php\Events\EventTracker;
+use Ranetrace\Php\Http\AfterResponseHttpClient;
 use Ranetrace\Php\Http\ApiClient;
 use Ranetrace\Php\Http\CurlHttpClient;
 use Ranetrace\Php\Http\HttpClientInterface;
@@ -45,7 +46,9 @@ use Throwable;
  *
  * That flush runs after every shutdown function registered before the shutdown
  * began, so the process that captured a fatal error, or anything the host
- * captures in a shutdown function of its own, also sends it.
+ * captures in a shutdown function of its own, also sends it. When it has
+ * something to send it closes the response first: see
+ * {@see AfterResponseHttpClient}.
  */
 final class Ranetrace
 {
@@ -263,9 +266,10 @@ final class Ranetrace
     }
 
     /**
-     * The shutdown-time flush. The worker is already built not to throw, but a
-     * shutdown handler is the one place where an escaping error is unrecoverable
-     * for the host, so the guarantee is restated here rather than assumed.
+     * The flush for a shutdown function of the host's own. The worker is
+     * already built not to throw, but a shutdown handler is the one place where
+     * an escaping error is unrecoverable for the host, so the guarantee is
+     * restated here rather than assumed.
      */
     public function flushQuietly(?string $type = null): void
     {
@@ -297,7 +301,11 @@ final class Ranetrace
 
         $this->shutdownFlushPending = false;
 
-        $this->flushQuietly();
+        try {
+            $this->worker(new AfterResponseHttpClient($this->httpClient(), $this->log()))->run();
+        } catch (Throwable) {
+            // As in flushQuietly(): the guarantee is restated, not assumed.
+        }
     }
 
     private function httpClient(): HttpClientInterface
@@ -305,13 +313,13 @@ final class Ranetrace
         return $this->http ??= new CurlHttpClient;
     }
 
-    private function worker(): Worker
+    private function worker(?HttpClientInterface $http = null): Worker
     {
         return new Worker(
             $this->config,
             $this->buffer(),
             $this->pauses(),
-            new ApiClient($this->config, $this->httpClient(), $this->log()),
+            new ApiClient($this->config, $http ?? $this->httpClient(), $this->log()),
             $this->log(),
         );
     }
