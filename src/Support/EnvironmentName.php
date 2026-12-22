@@ -30,15 +30,16 @@ final class EnvironmentName
     public const int MAX_LENGTH = 50;
 
     /**
-     * The name sent for a configured value that is not a scalar, the same name
-     * the configuration falls back to when the host sets none.
+     * The name sent for a configured value that holds no name, the same one the
+     * configuration falls back to when the host sets none.
      */
     public const string FALLBACK = 'production';
 
     /**
      * The name as sent: a scalar cast to a string, made valid UTF-8 by
-     * {@see Utf8::repair()}, then cut to {@see MAX_LENGTH} characters. Any
-     * other value, a missing one included, is sent as {@see FALLBACK}.
+     * {@see Utf8::repair()}, trimmed, then cut to {@see MAX_LENGTH} characters.
+     * A name with nothing left, which the errors endpoint refuses, and any
+     * other value, a missing one included, are sent as {@see FALLBACK}.
      *
      * With `$log`, a name that had to be cut writes one warning naming the
      * configured name, the name as sent and the limit. A sink that fails costs
@@ -50,7 +51,11 @@ final class EnvironmentName
             return self::FALLBACK;
         }
 
-        $name = Utf8::repair((string) $configured);
+        $name = mb_trim(Utf8::repair((string) $configured), encoding: 'UTF-8');
+
+        if ($name === '') {
+            return self::FALLBACK;
+        }
 
         $sent = StringLimit::cut($name, self::MAX_LENGTH);
 
