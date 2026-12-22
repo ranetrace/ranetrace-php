@@ -7,6 +7,7 @@ namespace Ranetrace\Php;
 use Composer\Autoload\ClassLoader;
 use InvalidArgumentException;
 use Ranetrace\Php\JavaScript\MaxBreadcrumbs;
+use Ranetrace\Php\Support\Quietly;
 use ReflectionClass;
 
 /**
@@ -217,7 +218,7 @@ final class Config
 
             'base_url' => ['env' => 'RANETRACE_BASE_URL', 'default' => self::DEFAULT_BASE_URL, 'type' => 'string'],
             'environment' => ['env' => 'RANETRACE_ENVIRONMENT', 'default' => self::detectEnvironment(), 'type' => 'string'],
-            'project_root' => ['env' => 'RANETRACE_PROJECT_ROOT', 'default' => self::detectProjectRoot(), 'type' => 'string'],
+            'project_root' => ['env' => 'RANETRACE_PROJECT_ROOT', 'default' => self::detectProjectRoot(), 'type' => 'project-root'],
             'buffer_path' => ['env' => 'RANETRACE_BUFFER_PATH', 'default' => sys_get_temp_dir().'/ranetrace-buffer', 'type' => 'string'],
             'framework' => ['env' => 'RANETRACE_FRAMEWORK', 'default' => null, 'type' => 'nullable-string'],
             'framework_version' => ['env' => 'RANETRACE_FRAMEWORK_VERSION', 'default' => null, 'type' => 'nullable-string'],
@@ -401,6 +402,7 @@ final class Config
             'int' => is_numeric($value) ? (int) $value : $value,
             'float' => is_numeric($value) ? (float) $value : $value,
             'string' => is_scalar($value) ? (string) $value : $value,
+            'project-root' => is_scalar($value) ? self::resolvedRoot((string) $value) : $value,
             'nullable-string' => $value === null || $value === '' ? null : (is_scalar($value) ? (string) $value : $value),
             'array' => self::toArray($value),
             default => $value,
@@ -420,6 +422,26 @@ final class Config
             'empty', '(empty)' => '',
             default => $value,
         };
+    }
+
+    /**
+     * A configured project root by its real path. PHP names the files it loads
+     * by theirs, so a root spelled through a symlink or with `..` in it would be
+     * the start of none of them, and their absolute paths would leave the host.
+     *
+     * Kept as given when it does not resolve, and when it is relative, since
+     * the working directory says nothing about the project. `realpath()` warns
+     * under `open_basedir`, so it runs quietly.
+     */
+    private static function resolvedRoot(string $root): string
+    {
+        if (preg_match('#^(?:[/\\\\]|[A-Za-z]:[/\\\\])#', $root) !== 1) {
+            return $root;
+        }
+
+        $resolved = Quietly::call(static fn (): string|false => realpath($root));
+
+        return is_string($resolved) ? $resolved : $root;
     }
 
     private static function toBool(mixed $value): mixed

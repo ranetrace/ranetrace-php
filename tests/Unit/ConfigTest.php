@@ -98,6 +98,33 @@ test('project root defaults to the directory holding the composer autoloader', f
         ->and(is_file($root.'/composer.json'))->toBeTrue();
 });
 
+/**
+ * PHP names a loaded file by its real path, so a root spelled any other way is
+ * the start of none of them.
+ */
+test('a configured project root is resolved to its real path', function (string $spelling): void {
+    $base = (string) realpath(tempDirectory());
+    mkdir($base.'/releases/1/public', 0775, true);
+    symlink($base.'/releases/1', $base.'/current');
+
+    withEnv('RANETRACE_PROJECT_ROOT', $base.$spelling);
+
+    expect((new Config)->get('project_root'))->toBe($base.'/releases/1')
+        ->and((new Config(['project_root' => $base.$spelling]))->get('project_root'))->toBe($base.'/releases/1');
+})->with([
+    'a symlink to the release' => ['/current'],
+    'a trailing separator after the symlink' => ['/current/'],
+    'a path that climbs out of a directory' => ['/releases/1/public/..'],
+]);
+
+test('a project root that does not resolve is kept as given', function (string $root): void {
+    expect((new Config(['project_root' => $root]))->get('project_root'))->toBe($root);
+})->with([
+    'a directory that does not exist' => ['/srv/nowhere/../app'],
+    'an empty root' => [''],
+    'a relative root, which would resolve against the working directory' => ['src'],
+]);
+
 test('environment falls back to APP_ENV and then to production', function (): void {
     withEnv('APP_ENV', 'staging');
     expect((new Config)->get('environment'))->toBe('staging');

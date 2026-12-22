@@ -325,6 +325,31 @@ test('a console command started through a symlinked deployment is sent relative 
         ->and($payload['console_arguments'])->toBe(['artisan', 'schedule:run']);
 });
 
+test('an error under a project root configured as the deployment symlink names its files relative to it', function (): void {
+    ['root' => $root, 'current' => $current] = symlinkedDeployment();
+    $fail = require writeProjectFile($root, 'vendor/acme/runner/Runner.php', <<<'PHP'
+        <?php
+
+        $read = static function (): never {
+            throw new RuntimeException('Could not read '.__DIR__.'/config.php');
+        };
+
+        return static function () use ($read): void {
+            $read();
+        };
+        PHP);
+
+    try {
+        $fail();
+    } catch (RuntimeException $exception) {
+        $payload = framePayload(frameBuilder(frameProject(), ['project_root' => $current]), $exception);
+    }
+
+    expect($payload['file'])->toBe('vendor/acme/runner/Runner.php')
+        ->and($payload['message'])->toBe('Could not read vendor/acme/runner/config.php')
+        ->and($payload['frames'][0]['is_vendor'])->toBeTrue();
+});
+
 test('only the leading script path of the command line is resolved', function (): void {
     ['root' => $root, 'current' => $current] = symlinkedDeployment();
 
