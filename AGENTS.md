@@ -123,7 +123,7 @@ Every minute matches the API's 60 requests per minute per endpoint for each webs
 
 **The cron job also tells Ranetrace that the worker runs.** The SDK sends nothing while the buffer is empty, so without a signal Ranetrace cannot tell an application with nothing to report from one whose cron job stopped. After each flush `vendor/bin/ranetrace-flush` sends a heartbeat to `POST {base}/heartbeat`, at most one every 5 minutes. It carries the SDK's name and the package version (`{"sdk": "php", "sdk_version": "v1.7.0"}`) and nothing else.
 
-- It is sent when `RANETRACE_KEY` is set, `RANETRACE_ENABLED` is not `false`, nothing is globally paused (a rejected key, or a pause the API asked for) and the command can use the buffer. `--type` makes no difference.
+- It is sent when `RANETRACE_KEY` is set, `RANETRACE_ENABLED` is not `false`, the API has not rejected the key, which pauses everything for a while and the command can use the buffer. `--type` makes no difference.
 - The flush at the end of a web request (`flush_on_shutdown`) never sends one. It stops whenever a site has no visitors, which would read as an application that stopped. So an application without the cron job sends no heartbeat and is never judged by one.
 - What the API answers changes nothing: no pause, no retry before the next 5 minutes, the same exit code and no output. A heartbeat that was not accepted writes one `Heartbeat was not accepted` line to the internal log; an accepted one writes `Heartbeat sent` at debug level.
 - The time of the last attempt is the `heartbeat` key of `{buffer_path}/state.json`.
