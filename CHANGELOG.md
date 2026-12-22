@@ -6,6 +6,44 @@ This file starts here, so releases before it are not recorded; the git history i
 
 ## [Unreleased]
 
+**When you update:** the first flush converts the buffer files of an earlier release once. If you go back to an earlier release after that, what waits in the new files is sent only when you update again. Also look for `RANETRACE_` settings that hold `on` or `yes`: they are off, and have to be `true`.
+
+### Changed
+- **The visitor no longer waits for the flush at the end of a request** under PHP-FPM, FrankenPHP and LiteSpeed. When there is something to send, the session is written and closed and the response is closed first. What your application prints after that, for example in a destructor, no longer reaches the visitor, and a change to `$_SESSION` made there is not saved. Under Apache's module the visitor still waits, but the session is released
+- **A capture costs the same however much is waiting.** Every capture read and wrote the whole buffer, so about 1,000 large errors ended a process with 128 MB of memory. A flush now reads no more than one request holds
+- **A flush that is killed while sending gives its batch back.** The next run sends it first. A slow send is not sent twice
+- **Without a `buffer_path`, each key has its own folder in the system temp directory**, `ranetrace-buffer-` and a hash of the key. Applications on one machine shared one folder and sent each other's items. What waits in the old folder is moved; pauses are not. When you change the key, what still waits under the old one stays in its folder. A `buffer_path` of your own avoids that
+- **`ranetrace-flush` and `ranetrace-test` no longer create the buffer folder**, so a command run as the wrong user can't shut your web server out. `ranetrace-test` says when the folder does not exist yet. Until the first capture, `ranetrace-flush` sends a heartbeat on every run
+- **An on/off setting that holds another word than `true`, `false`, `1` or `0` is off, and the internal log names it once a day**
+- **More secrets are redacted.** Each of these left the host readable before:
+  - The values of a sensitive column in an SQL `insert`, or in an `in (...)` list
+  - A console secret typed as `--password hunter2`, and all of a quoted value after `--password=`. The word after a flag such as `--show-password` is redacted as well
+  - Every parameter of an `Authorization` header, not only the first
+  - JSON inside a JSON string, and what an XML element with a sensitive name holds
+  - Percent-encoded and nested query parameters, and a relative URL with an array parameter
+  - A private key whose lines are the elements of an array
+  - A value under `accessKey`
+- **Token counts of a language model stay readable.** `max_tokens`, `prompt_tokens`, `totalTokens` and `token_count` keep a plain whole number
+- **Enums, dates and plain objects arrive with their value** in log context and event properties, instead of a class name
+- **Breaking: a date in a context or in event properties is sent as ISO 8601 in its own timezone.** A Carbon date was sent in UTC with microseconds: `2026-08-06T08:00:00.000000Z` is now `2026-08-06T10:00:00+02:00`
+- **The JavaScript sample rate is drawn once per different error on a page.** Every repeat drew again, so an error that repeated was sent on nearly every page, whatever the rate
+- **`trigger_error()` with `E_USER_ERROR` is reported** when it ends the process
+- **Breaking: an invalid event name throws while events are off too**, so it shows up in development
+- **Breaking for a buffer of your own:** `returnItems()` in `Buffer\BufferInterface` is replaced by `settle(string $type, array $undelivered = [])`, called after every `take()`. `take()` has a third argument, `?int $maxBytes = null`
+- **`ext-mbstring` is required**, as the code always needed it
+
+### Fixed
+- **A crash is reported once when the SDK is set up more than once in a process.** The instance that registered its handlers last reports, and earlier instances are freed
+- **A fatal error carries its own stack**, without argument values, on PHP 8.5 and newer. On PHP 8.4 it carries none. It named the SDK's own reporter before
+- **An error's URL has the same scheme as an event's**: `REQUEST_SCHEME` and port 443 count when `HTTPS` is not set
+- **An item with large breadcrumbs, headers or console arguments is stored again.** The field was replaced by a marker the API refuses, and the whole item with it. It now keeps the entries that fit
+- **A JavaScript error with a timestamp the API cannot read is stored.** It is sent with the server's time instead
+
+### Removed
+- **Breaking: public methods that nothing used.** `Worker::lastBatchAt()`, `BatchOutcome::pauses()`, `RawResponse::header()`, `EndpointTable::find()` and `EndpointTable::all()`
+
+## [1.11.0] - not released yet
+
 ### Changed
 - **More secrets are redacted in messages, source lines, URLs and context.** Each of these left the host readable before:
   - A value beside a column name in backticks, as MySQL quotes one. The message of a failed query in Laravel holds the bindings, so a failed update of a user carried the password hash and the remember token: `` `password` = $2y$12$... ``
