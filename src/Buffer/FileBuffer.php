@@ -90,6 +90,15 @@ final class FileBuffer implements BufferInterface
         try {
             $buffer = $this->read($type);
 
+            if ($buffer === null) {
+                $this->log->warning('Could not read the buffer file, items not added', [
+                    'type' => $type,
+                    'count' => count($items),
+                ]);
+
+                return false;
+            }
+
             foreach ($items as $data) {
                 $buffer[] = [
                     'id' => Uuid::v4(),
@@ -132,9 +141,9 @@ final class FileBuffer implements BufferInterface
         }
 
         try {
-            $buffer = [...array_values($envelopes), ...$this->read($type)];
+            $buffer = $this->read($type);
 
-            if (! $this->writeWithinMaxSize($type, $buffer)) {
+            if ($buffer === null || ! $this->writeWithinMaxSize($type, [...array_values($envelopes), ...$buffer])) {
                 $this->logReturnLost($type, $envelopes);
             }
         } finally {
@@ -164,7 +173,7 @@ final class FileBuffer implements BufferInterface
         }
 
         try {
-            $buffer = $this->read($type);
+            $buffer = $this->read($type) ?? [];
 
             if ($buffer === []) {
                 return [];
@@ -201,7 +210,7 @@ final class FileBuffer implements BufferInterface
             return 0;
         }
 
-        return count($this->read($type));
+        return count($this->read($type) ?? []);
     }
 
     /**
@@ -241,9 +250,9 @@ final class FileBuffer implements BufferInterface
      */
     public function oldestTimestamp(string $type): ?int
     {
-        $buffer = $this->isKnownType($type) ? $this->read($type) : [];
+        $buffer = $this->isKnownType($type) ? $this->read($type) : null;
 
-        return $buffer === [] ? null : $buffer[0]['timestamp'];
+        return $buffer[0]['timestamp'] ?? null;
     }
 
     /**
@@ -342,9 +351,13 @@ final class FileBuffer implements BufferInterface
      * also hide the stalled drain `oldestTimestamp()` exists to reveal.
      * `batch.max_buffer_size` is the only bound.
      *
-     * @return array<int, array{id: string, data: array<string, mixed>, timestamp: int}>
+     * Null means that the file is there and this process cannot read it. That
+     * is not an empty buffer: a write would replace items another process can
+     * still deliver, because the rename needs no access to the file itself.
+     *
+     * @return array<int, array{id: string, data: array<string, mixed>, timestamp: int}>|null
      */
-    private function read(string $type): array
+    private function read(string $type): ?array
     {
         $file = $this->file($type);
 
@@ -356,7 +369,11 @@ final class FileBuffer implements BufferInterface
 
         $contents = Quietly::call(static fn (): mixed => file_get_contents($file));
 
-        if (! is_string($contents) || $contents === '') {
+        if (! is_string($contents)) {
+            return null;
+        }
+
+        if ($contents === '') {
             return [];
         }
 

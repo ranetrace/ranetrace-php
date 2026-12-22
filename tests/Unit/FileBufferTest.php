@@ -332,6 +332,39 @@ it('discards an unreadable buffer file rather than choking on it', function (): 
         ->and(internalLogContents($directory))->toContain('Buffer file was unreadable');
 });
 
+it('leaves a buffer file it cannot read alone, and says so when an item is not added', function (): void {
+    $directory = tempDirectory();
+    $buffer = fileBuffer($directory);
+    $buffer->addItems('errors', [['message' => 'one'], ['message' => 'two']]);
+    $taken = [['id' => 'a', 'data' => ['message' => 'taken before'], 'timestamp' => time()]];
+
+    chmod($directory.'/errors.json', 0000);
+
+    try {
+        expect($buffer->addItem('errors', ['message' => 'three']))->toBeFalse()
+            ->and($buffer->take('errors', 10))->toBe([]);
+
+        $buffer->returnItems('errors', $taken);
+    } finally {
+        chmod($directory.'/errors.json', 0600);
+    }
+
+    expect(array_column($buffer->take('errors', 10), 'data'))->toBe([['message' => 'one'], ['message' => 'two']])
+        ->and(internalLogContents($directory))
+        ->toContain('ranetrace_internal.WARNING: Could not read the buffer file, items not added {"type":"errors","count":1}')
+        ->toContain('Could not return items to the buffer, items lost {"type":"errors","count":1}');
+})->skip(runsAsRoot(...), 'root ignores file modes');
+
+it('adds to an empty buffer file', function (): void {
+    $directory = tempDirectory();
+    touch($directory.'/errors.json');
+    $buffer = fileBuffer($directory);
+
+    expect($buffer->isEmpty('errors'))->toBeTrue()
+        ->and($buffer->addItem('errors', ['message' => 'boom']))->toBeTrue()
+        ->and($buffer->count('errors'))->toBe(1);
+});
+
 it('returns false from addItems when the lock is held elsewhere', function (): void {
     $directory = tempDirectory();
     $buffer = fileBuffer($directory, ['batch' => ['lock_wait' => 0]]);
