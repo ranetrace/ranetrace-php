@@ -105,9 +105,10 @@ final class ErrorReporter
      *   would swallow that output and turn a crash into a silent exit 0, which
      *   is how Sentry's SDK handles the same case.
      * - `register_shutdown_function` catches fatal errors (E_ERROR, E_PARSE,
-     *   E_CORE_ERROR, E_COMPILE_ERROR). Those never reach an exception handler
-     *   at all, so the last error of a dying process is inspected on the way
-     *   out and reported as a synthesized {@see ErrorException}.
+     *   E_CORE_ERROR, E_COMPILE_ERROR and E_USER_ERROR). Those never reach an
+     *   exception handler at all, so the last error of a dying process is
+     *   inspected on the way out and reported as a synthesized
+     *   {@see ErrorException}.
      *
      * `set_error_handler` is deliberately NOT installed. Notices, warnings and
      * deprecations are not errors this SDK reports, and taking over the error
@@ -270,13 +271,15 @@ final class ErrorReporter
     }
 
     /**
-     * Only the error types that kill the process. Notices, warnings and
-     * deprecations are left to the host: they are not what this SDK reports,
-     * and capturing them would flood the buffer on a chatty legacy codebase.
+     * Only the error types that kill the process. An E_USER_ERROR that the
+     * host's own error handler takes does not, and PHP does not keep it as the
+     * last error either. Notices, warnings and deprecations are left to the
+     * host: they are not what this SDK reports, and capturing them would flood
+     * the buffer on a chatty legacy codebase.
      */
     private function isFatal(int $type): bool
     {
-        return in_array($type, [E_ERROR, E_PARSE, E_CORE_ERROR, E_COMPILE_ERROR], true);
+        return in_array($type, [E_ERROR, E_PARSE, E_CORE_ERROR, E_COMPILE_ERROR, E_USER_ERROR], true);
     }
 
     private function handleUncaughtThrowable(Throwable $throwable): void

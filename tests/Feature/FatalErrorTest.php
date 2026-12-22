@@ -75,3 +75,22 @@ test('a fatal error arrives without a stack when PHP keeps none', function (): v
         ->and($errors[0]['trace'])->toBe('')
         ->and($errors[0]['frames'])->toBeNull();
 });
+
+test('an E_USER_ERROR ends the process and is reported', function (): void {
+    $errors = errorsOfDyingProcess("trigger_error('The import cannot go on', E_USER_ERROR);");
+
+    expect($errors)->toHaveCount(1)
+        ->and($errors[0]['message'])->toBe('The import cannot go on')
+        ->and($errors[0]['type'])->toBe(ErrorException::class)
+        ->and($errors[0]['file'])->toBe('import.php');
+});
+
+test('an E_USER_ERROR that the error handler of the host takes is not reported', function (): void {
+    $errors = errorsOfDyingProcess(<<<'PHP'
+        set_error_handler(static fn (): bool => true);
+        trigger_error('The import cannot go on', E_USER_ERROR);
+        exit(255);
+        PHP);
+
+    expect($errors)->toBe([]);
+});
