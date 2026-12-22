@@ -612,7 +612,7 @@ final class PayloadBuilder
             }
 
             $scrubbed = $this->scrubber->scrubDeep(
-                Utf8::repairDeep($this->projectRoot->stripDeep(DataSanitizer::sanitizeForSerialization($raw))),
+                Utf8::repairDeep($this->projectRoot->stripDeep(DataSanitizer::sanitizeForSerialization($raw, $this->freeText(...)))),
                 $context->refererPathValues(...),
             );
         } catch (Throwable $failure) {

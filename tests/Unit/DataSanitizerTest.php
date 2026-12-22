@@ -193,6 +193,15 @@ test('a plain object is held to the limits an array is held to', function (): vo
         ->and(end($long['rows']))->toBe('[Max values exceeded]');
 });
 
+test('the text of a throwable goes through the callback, and no other text does', function (): void {
+    $sanitized = DataSanitizer::sanitizeForSerialization(
+        ['note' => 'plain', 'list' => [new RuntimeException('Broken')], 'object' => new ArrayObject(['plain'])],
+        static fn (string $text): string => mb_strtoupper(mb_substr($text, 0, 24, 'UTF-8'), 'UTF-8'),
+    );
+
+    expect($sanitized)->toBe(['note' => 'plain', 'list' => ['RUNTIMEEXCEPTION: BROKEN'], 'object' => '[Object: ArrayObject]']);
+});
+
 test('it survives an object whose serialization throws', function (): void {
     $object = new class
     {

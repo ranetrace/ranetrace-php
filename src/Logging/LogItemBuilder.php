@@ -102,22 +102,25 @@ final class LogItemBuilder
      */
     private function message(string $message): string
     {
-        return StringLimit::cutWithSuffix(
-            $this->scrubber->scrubString(Utf8::repair($this->projectRoot->strip($message))),
-            self::MAX_MESSAGE_LENGTH,
-        );
+        return StringLimit::cutWithSuffix($this->freeText($message), self::MAX_MESSAGE_LENGTH);
+    }
+
+    private function freeText(string $text): string
+    {
+        return $this->scrubber->scrubString(Utf8::repair($this->projectRoot->strip($text)));
     }
 
     /**
      * Free-form record data made serializable, with the project root off the
      * paths in its string values, then made valid UTF-8, ready to be scrubbed.
+     * The text of a throwable among it is scrubbed here as the message is.
      * The root is stripped before the repair, as in {@see message()}.
      *
      * @param  array<array-key, mixed>  $data
      */
     private function withoutProjectRoot(array $data): mixed
     {
-        return Utf8::repairDeep($this->projectRoot->stripDeep(DataSanitizer::sanitizeForSerialization($data)));
+        return Utf8::repairDeep($this->projectRoot->stripDeep(DataSanitizer::sanitizeForSerialization($data, $this->freeText(...))));
     }
 
     /**

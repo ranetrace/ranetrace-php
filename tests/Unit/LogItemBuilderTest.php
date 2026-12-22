@@ -57,6 +57,39 @@ test('a fixed list of sensitive values applies to every url in the record', func
         ->toBe(['link' => 'https://api.test/reset-password/[REDACTED]']);
 });
 
+test('the message of an exception in a log context is scrubbed as text', function (Throwable $exception): void {
+    $item = logItem(['exception' => $exception, 'nested' => ['errors' => [$exception]]], ['last' => $exception]);
+    $sent = json_encode([$item['context'], $item['extra']], JSON_THROW_ON_ERROR);
+
+    expect($sent)->not->toContain('S3cr3t')
+        ->and(mb_substr_count($sent, 'update users set password = [REDACTED] where id = 1'))->toBe(3);
+})->with([
+    'its message' => [new RuntimeException('update users set password = S3cr3t where id = 1')],
+    'the message of the one before it' => [new RuntimeException('Failed', 0, new LogicException('update users set password = S3cr3t where id = 1'))],
+    'an array form of its own' => [new class('') extends RuntimeException
+    {
+        /** @return array<string, mixed> */
+        public function toArray(): array
+        {
+            return ['errors' => [['text' => 'update users set password = S3cr3t where id = 1']]];
+        }
+    }],
+    'a string form of its own' => [new class('') extends RuntimeException
+    {
+        public function __toString(): string
+        {
+            return 'update users set password = S3cr3t where id = 1';
+        }
+    }],
+]);
+
+test('the text of an exception that was made a string before it was logged is scrubbed as text', function (): void {
+    $text = (string) new RuntimeException('update users set password = S3cr3t where id = 1');
+
+    expect(logItem(['error' => $text])['context']['error'])->toStartWith('RuntimeException: update users set password = [REDACTED] where id = 1 in ')
+        ->and(logItem(['trace' => "#0 login('token=S3cr3t')\n#1 {main}"])['context']['trace'])->toBe("#0 login('token=[REDACTED]')\n#1 {main}");
+});
+
 /**
  * A failed job is logged with its exception, and the string form of an
  * exception holds its message, its trace and those of every exception before

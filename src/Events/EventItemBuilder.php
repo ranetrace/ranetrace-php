@@ -84,7 +84,10 @@ final class EventItemBuilder
             // property loses its `{token}` segment the same way the event's own
             // `url` field does.
             'properties' => $this->scrubber->scrubDeep(
-                Utf8::repairDeep(DataSanitizer::sanitizeForSerialization($properties)),
+                Utf8::repairDeep(DataSanitizer::sanitizeForSerialization(
+                    $properties,
+                    fn (string $text): string => $this->scrubber->scrubString(Utf8::repair($text)),
+                )),
                 $sensitivePathValues,
             ),
             'user' => $userId === null ? null : ['id' => $userId],

@@ -389,6 +389,18 @@ test('scrubDeep redacts a query-shaped fragment that is a value of its own', fun
         ->toBe(['hash' => '#access_token=[REDACTED]&state=1', 'color' => '#ff0000', 'title' => '# Set a token=x']);
 });
 
+test('scrubDeep reads a value that starts as a pair and is no query string as text', function (string $value, string $expected): void {
+    expect(scrubber()->scrubDeep(['line' => $value]))->toBe(['line' => $expected]);
+})->with([
+    'a blank in it' => ['a=1&token=S3cr3t def', 'a=1&token=[REDACTED] def'],
+    'pairs with a blank between them' => ['user=5 token=S3cr3t action=login', 'user=5 token=[REDACTED] action=login'],
+    'a connection string' => ['host=db.test user=app password=S3cr3t', 'host=db.test user=app password=[REDACTED]'],
+    'a statement' => ['sql=update t set `token` = S3cr3t where `token` like S3cr3t', 'sql=update t set `token` = [REDACTED] where `token` like [REDACTED]'],
+    'lines' => ["APP_ENV=local\nDB_PASSWORD=S3cr3t\nAPP_URL=https://a.test", "APP_ENV=local\nDB_PASSWORD=[REDACTED]\nAPP_URL=https://a.test"],
+    'no secret' => ['took=12 ms for (page 2)', 'took=12 ms for (page 2)'],
+    'not a pair' => ['not a pair, token=abc stays', 'not a pair, token=abc stays'],
+]);
+
 test('scrubDeep hands the callable the url in a pair without its key', function (): void {
     $seen = [];
 

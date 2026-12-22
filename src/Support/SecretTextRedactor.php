@@ -420,8 +420,8 @@ final class SecretTextRedactor
      * private key and what {@see SecretShapeRedactor::redactValuesInLine()}
      * finds.
      * {@see SecretScrubber::scrubDeep()} runs it on every string value on its
-     * own, without the key pass, which the keys of an array stand in for
-     * there.
+     * own. The keys of an array stand in for the key pass there, but for the
+     * strings it names, which get {@see redactString()} as well.
      *
      * @throws UnexpectedValueException when PCRE gives up
      */

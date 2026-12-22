@@ -184,6 +184,15 @@ final class SecretScrubber implements Scrubber
      * fails becomes the placeholder, for the reason {@see scrubString()} fails
      * closed, and the rest of the data is scrubbed as usual.
      *
+     * A key inside a string is read in two cases only, where the string says
+     * by itself that it is no ordinary text under a key: one that starts as a
+     * pair but is no query string (`user=5 token=abc`), and one that holds a
+     * stack trace, since the message of what was thrown stands in front of it.
+     * Both are scrubbed as {@see scrubString()} does. In any other string
+     * `token: x` stays, because the key it is under says what it is. The text
+     * of a throwable itself is scrubbed before it comes here, see
+     * {@see DataSanitizer::sanitizeForSerialization()}.
+     *
      * Both halves of a URL can carry one. The QUERY is always scrubbed. The
      * PATH is scrubbed only for the segment values the caller declares secret,
      * because a path segment carries no marker saying "this is a token" and
@@ -624,7 +633,10 @@ final class SecretScrubber implements Scrubber
     private function scrubValues(mixed $data, array|callable|null $sensitiveValues): mixed
     {
         if (is_string($data)) {
-            return $this->redactSecretValues($this->scrubUrlValue($data, $sensitiveValues));
+            return $this->redactSecretValues($this->scrubUrlValue(
+                preg_match('/(?:^|\nStack trace:\r?\n)#0 /', $data) === 0 ? $data : $this->scrubString($data),
+                $sensitiveValues,
+            ));
         }
 
         if (is_array($data)) {
@@ -767,8 +779,9 @@ final class SecretScrubber implements Scrubber
      * A string value that starts with `$key=`, which is how a pair ends up
      * inside another (`?utm_campaign=password=x`). When all of it is a query
      * string, with or without a fragment, each pair is scrubbed as one.
-     * Otherwise everything after the key is its value, and a URL there is
-     * scrubbed as any other. When PCRE gives up on the difference, a sensitive
+     * Otherwise everything after the key is its value. A URL there is scrubbed
+     * as any other, and then all of it as text, since more pairs can follow in
+     * a way of their own (`user=5 token=abc`). When PCRE gives up on the difference, a sensitive
      * key loses everything after it, since its value can hold an `&`, and
      * behind any other key the pairs are scrubbed.
      *
@@ -784,7 +797,7 @@ final class SecretScrubber implements Scrubber
         }
 
         if ($isQuery === false) {
-            return $key.'='.$this->scrubWholeUrl(mb_substr($value, mb_strlen($key, '8bit') + 1, null, '8bit'), $sensitiveValues);
+            return $this->scrubString($key.'='.$this->scrubWholeUrl(mb_substr($value, mb_strlen($key, '8bit') + 1, null, '8bit'), $sensitiveValues));
         }
 
         $pairs = explode('&', $query);

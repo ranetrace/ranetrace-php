@@ -128,6 +128,14 @@ test('it sanitizes and scrubs event properties', function (): void {
     ]);
 });
 
+test('the message of an exception in an event property is scrubbed as text', function (): void {
+    $buffer = new ArrayBuffer;
+
+    eventTracker($buffer)->track('payment_failed', ['reason' => new RuntimeException('login with password: S3cr3t failed')]);
+
+    expect(firstEvent($buffer)['properties']['reason'])->toStartWith('RuntimeException: login with password: [REDACTED] failed in ');
+});
+
 test('an explicit user id wins over the configured resolver', function (): void {
     $buffer = new ArrayBuffer;
 

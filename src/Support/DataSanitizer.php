@@ -72,29 +72,40 @@ final class DataSanitizer
      * and object in it included. An array that is being read when they run out
      * keeps what it has, gets one marker in place of its next value and loses
      * the rest. An object that is not opened yet is replaced by the marker.
+     *
+     * $scrubText is called with every string a throwable turns into. The text
+     * of one holds its message, where a secret stands in the middle of a
+     * sentence or a statement, and once it is a string like any other nothing
+     * says so.
+     *
+     * @param  (callable(string): string)|null  $scrubText
      */
-    public static function sanitizeForSerialization(mixed $data): mixed
+    public static function sanitizeForSerialization(mixed $data, ?callable $scrubText = null): mixed
     {
         $valuesLeft = self::MAX_VALUES - 1;
 
-        return self::sanitize($data, 0, $valuesLeft);
+        return self::sanitize($data, 0, $valuesLeft, $scrubText);
     }
 
     /**
      * One value, which the caller has already taken off $valuesLeft.
+     *
+     * @param  (callable(string): string)|null  $scrubText
      */
-    private static function sanitize(mixed $data, int $depth, int &$valuesLeft): mixed
+    private static function sanitize(mixed $data, int $depth, int &$valuesLeft, ?callable $scrubText): mixed
     {
         if ($depth >= self::MAX_DEPTH) {
             return self::MAX_DEPTH_MARKER;
         }
 
         if (is_array($data)) {
-            return self::sanitizeArray($data, $depth, $valuesLeft);
+            return self::sanitizeArray($data, $depth, $valuesLeft, $scrubText);
         }
 
         if (is_object($data)) {
-            return self::sanitizeObject($data, $depth, $valuesLeft);
+            $sanitized = self::sanitizeObject($data, $depth, $valuesLeft, $scrubText);
+
+            return $data instanceof Throwable && $scrubText !== null ? self::mapStrings($sanitized, $scrubText) : $sanitized;
         }
 
         // For resources and other non-serializable types.
@@ -122,9 +133,10 @@ final class DataSanitizer
      * beside it: a sale with a very long product list keeps its product count.
      *
      * @param  array<array-key, mixed>  $data
+     * @param  (callable(string): string)|null  $scrubText
      * @return array<array-key, mixed>
      */
-    private static function sanitizeArray(array $data, int $depth, int &$valuesLeft): array
+    private static function sanitizeArray(array $data, int $depth, int &$valuesLeft, ?callable $scrubText): array
     {
         $sanitized = [];
         $nestedKeys = [];
@@ -146,17 +158,20 @@ final class DataSanitizer
                 continue;
             }
 
-            $sanitized[$key] = self::sanitize($value, $depth + 1, $valuesLeft);
+            $sanitized[$key] = self::sanitize($value, $depth + 1, $valuesLeft, $scrubText);
         }
 
         foreach ($nestedKeys as $key) {
-            $sanitized[$key] = self::sanitize($data[$key], $depth + 1, $valuesLeft);
+            $sanitized[$key] = self::sanitize($data[$key], $depth + 1, $valuesLeft, $scrubText);
         }
 
         return $sanitized;
     }
 
-    private static function sanitizeObject(object $data, int $depth, int &$valuesLeft): mixed
+    /**
+     * @param  (callable(string): string)|null  $scrubText
+     */
+    private static function sanitizeObject(object $data, int $depth, int &$valuesLeft, ?callable $scrubText): mixed
     {
         if ($data instanceof Closure) {
             return '[Closure]';
@@ -173,7 +188,7 @@ final class DataSanitizer
             if (method_exists($data, 'jsonSerialize')) {
                 return $valuesLeft === 0
                     ? self::MAX_VALUES_MARKER
-                    : self::sanitize($data->jsonSerialize(), $depth + 1, $valuesLeft);
+                    : self::sanitize($data->jsonSerialize(), $depth + 1, $valuesLeft, $scrubText);
             }
 
             // Before toArray(), which on an enum is often a static list of its cases.
@@ -185,7 +200,7 @@ final class DataSanitizer
             if (method_exists($data, 'toArray')) {
                 return $valuesLeft === 0
                     ? self::MAX_VALUES_MARKER
-                    : self::sanitize($data->toArray(), $depth + 1, $valuesLeft);
+                    : self::sanitize($data->toArray(), $depth + 1, $valuesLeft, $scrubText);
             }
 
             // For other objects, try to convert to string or return class name.
@@ -194,13 +209,25 @@ final class DataSanitizer
             }
 
             if ($data instanceof stdClass) {
-                return self::sanitizeArray(get_object_vars($data), $depth, $valuesLeft);
+                return self::sanitizeArray(get_object_vars($data), $depth, $valuesLeft, $scrubText);
             }
 
             return '[Object: '.$data::class.']';
         } catch (Throwable) {
             return '[Object: '.$data::class.' - serialization failed]';
         }
+    }
+
+    /**
+     * @param  callable(string): string  $map
+     */
+    private static function mapStrings(mixed $data, callable $map): mixed
+    {
+        if (is_array($data)) {
+            return array_map(static fn (mixed $value): mixed => self::mapStrings($value, $map), $data);
+        }
+
+        return is_string($data) ? $map($data) : $data;
     }
 
     /**

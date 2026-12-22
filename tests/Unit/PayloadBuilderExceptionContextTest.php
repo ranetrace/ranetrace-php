@@ -117,6 +117,12 @@ test('secret keys and secrets inside URL values are masked', function (): void {
     ]);
 });
 
+test('the message of an exception in a context is scrubbed as text', function (): void {
+    $context = exceptionContextPayload(throwableWithContext(fn (): array => ['cause' => new RuntimeException('login with password: S3cr3t failed')]))['exception_context'];
+
+    expect($context['cause'])->toStartWith('RuntimeException: login with password: [REDACTED] failed in ');
+});
+
 test('the path segments the host resolves as secret are redacted from URL values', function (): void {
     $payload = exceptionContextPayload(
         throwableWithContext(static fn (): array => ['next' => 'https://app.test/reset/live-reset-token']),
