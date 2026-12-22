@@ -198,6 +198,58 @@ test('a name that ends in a token count keeps a plain whole number', function ()
         ->toBe('promptTokenCount=[REDACTED] total_token_count: "[REDACTED]" tokenCounter=[REDACTED]');
 });
 
+test('the details of a token count keep their counts and lose everything else', function (): void {
+    $kept = [
+        'prompt_tokens_details' => ['cached_tokens' => 0, 'audio_tokens' => 3, 'text' => 9],
+        'completionTokensDetails' => ['reasoningTokens' => 12, 'cached' => ['ephemeral_5m' => 7]],
+        'input_tokens_details' => [],
+    ];
+
+    expect(scrubber()->scrubDeep(['usage' => $kept]))->toBe(['usage' => $kept])
+        ->and(scrubber()->scrub([
+            'promptTokensDetails' => [
+                ['modality' => 'TEXT', 'tokenCount' => 5, 'token' => 123456, 'secret' => ['a' => 1]],
+                123456,
+                'cached_tokens' => '0',
+                'score' => 1.5,
+                'user' => null,
+                'code' => 1234567890123,
+            ],
+        ]))->toBe([
+            'promptTokensDetails' => [
+                ['modality' => '[REDACTED]', 'tokenCount' => 5, 'token' => '[REDACTED]', 'secret' => '[REDACTED]'],
+                '[REDACTED]',
+                'cached_tokens' => '[REDACTED]',
+                'score' => '[REDACTED]',
+                'user' => '[REDACTED]',
+                'code' => '[REDACTED]',
+            ],
+        ])
+        ->and(scrubber()->scrub(['prompt_tokens_details' => 'abc', 'output_tokens_details' => 12, 'api_token_details' => ['id' => 5], 'secret_tokens_details' => ['id' => 5]]))
+        ->toBe(['prompt_tokens_details' => '[REDACTED]', 'output_tokens_details' => '[REDACTED]', 'api_token_details' => '[REDACTED]', 'secret_tokens_details' => '[REDACTED]']);
+});
+
+test('the details of a token count stay readable in text when they hold only counts', function (string $text): void {
+    expect(scrubber()->scrubString($text))->toBe($text)
+        ->and(scrubSourceLine($text))->toBe($text);
+})->with([
+    'json' => ['{"usage":{"prompt_tokens":12,"prompt_tokens_details":{"cached_tokens":0, "audio_tokens" : 3},"completionTokensDetails":{ "text":5 }}}'],
+    'json inside json' => ['"{\\"input_tokens_details\\":{\\"cached_tokens\\":0,\\"audio_tokens\\":3}}"'],
+    'json with escaped quotes' => ['{&quot;input_tokens_details&quot;:{&quot;cached_tokens&quot;:0}} {\\u0022input_tokens_details\\u0022:{\\u0022cached_tokens\\u0022:0}}'],
+    'an array and an empty one' => ["['input_tokens_details' => ['cached_tokens' => 0, 'audio_tokens' => 3,], 'output_tokens_details' => []]"],
+]);
+
+test('the details of a token count are redacted in text when they hold anything else', function (string $text, string $expected): void {
+    expect(scrubber()->scrubString($text))->toBe($expected);
+})->with([
+    'a string' => ['{"prompt_tokens_details":{"cached_tokens":0,"user":"S3cr3t"},"id":7}', '{"prompt_tokens_details":[REDACTED],"id":7}'],
+    'a number under a single token' => ['{"prompt_tokens_details":{"cached_tokens":0,"token":123456},"id":7}', '{"prompt_tokens_details":[REDACTED],"id":7}'],
+    'a list of numbers' => ['{"prompt_tokens_details":[123456],"id":7}', '{"prompt_tokens_details":[REDACTED],"id":7}'],
+    'a number longer than a count' => ['{"prompt_tokens_details":{"a":1234567890123},"id":7}', '{"prompt_tokens_details":[REDACTED],"id":7}'],
+    'an object inside it' => ['{"prompt_tokens_details":{"cached":{"a":1}},"id":7}', '{"prompt_tokens_details":[REDACTED],"id":7}'],
+    'an object cut short' => ['{"prompt_tokens_details":{"cached_tokens":0,"us', '{"prompt_tokens_details":[REDACTED]'],
+]);
+
 test('it redacts a value in json that is inside a json string', function (string $text, string $expected): void {
     expect(scrubber()->scrubString($text))->toBe($expected);
 })->with([
@@ -2712,6 +2764,12 @@ test('scrubString stays linear on long runs of word characters', function (Closu
         fn (int $scale): array => [
             str_repeat('<input \'"', 2_500 * $scale),
             str_repeat('<input \'"', 2_500 * $scale),
+        ],
+    ],
+    'details of a token count that are never closed' => [
+        fn (int $scale): array => [
+            str_repeat("a_tokens_details:{\n", 1_000 * $scale).'a_tokens_details:{'.str_repeat('"a":1,', 5_000 * $scale),
+            str_repeat("a_tokens_details:[REDACTED]\n", 1_000 * $scale).'a_tokens_details:[REDACTED]',
         ],
     ],
     'fragment leading the run' => [

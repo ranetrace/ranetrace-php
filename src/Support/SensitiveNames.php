@@ -70,6 +70,41 @@ final readonly class SensitiveNames
             return false;
         }
 
+        return $this->holdsNoFragmentButToken($name);
+    }
+
+    /**
+     * Whether $name is what a language model API calls the parts a number of
+     * tokens is made of, `prompt_tokens_details` or `promptTokensDetails`.
+     */
+    public function nameTokenDetails(string $name): bool
+    {
+        // The longest ending asked for is `_tokens_details`, as in nameTokenCount().
+        return preg_match('/(?:_(?i:tokens_details)|[a-z0-9]TokensDetails)$/D', mb_substr($name, -15, null, '8bit')) === 1
+            && $this->holdsNoFragmentButToken($name);
+    }
+
+    /**
+     * Whether $value may stay under $name in such details: a whole number,
+     * under a name that is not sensitive or that names a number of tokens.
+     */
+    public function isTokenDetail(string $name, mixed $value): bool
+    {
+        return is_int($value)
+            && preg_match('/^'.self::COUNT.'$/D', (string) $value) === 1
+            && $this->nameTokenDetail($name);
+    }
+
+    /**
+     * Whether $name is what {@see isTokenDetail()} asks of a name.
+     */
+    public function nameTokenDetail(string $name): bool
+    {
+        return ! $this->matches($name) || $this->nameTokenCount($name);
+    }
+
+    private function holdsNoFragmentButToken(string $name): bool
+    {
         $name = mb_strtolower($name, encoding: 'UTF-8');
 
         return ! array_any(

@@ -16,7 +16,7 @@ use Throwable;
  * name. The built-in fragment list is always applied and can be extended (never
  * shrunk) via the `scrubbing.extra_keys` config value. A number of tokens under
  * a name such as `max_tokens` is the one value a sensitive name keeps, see
- * {@see SensitiveNames::isTokenCount()}.
+ * {@see SensitiveNames::isTokenCount()} and {@see scrubTokenDetails()}.
  *
  * This is the ONE scrubber both SDKs use. What only a framework knows, which
  * path segments its router calls secret, arrives through the `$sensitiveValues`
@@ -582,7 +582,9 @@ final class SecretScrubber implements Scrubber
                     continue;
                 }
 
-                $data[$key] = self::REDACTION;
+                $data[$key] = is_array($value) && $this->names()->nameTokenDetails($key)
+                    ? $this->scrubTokenDetails($value)
+                    : self::REDACTION;
 
                 continue;
             }
@@ -593,6 +595,27 @@ final class SecretScrubber implements Scrubber
         }
 
         return $data;
+    }
+
+    /**
+     * The parts of a token count, `['cached_tokens' => 0, 'audio_tokens' => 3]`,
+     * with every value redacted that is not a count itself. The name they
+     * stand under is sensitive, so what cannot be told is not kept.
+     *
+     * @param  array<array-key, mixed>  $details
+     * @return array<array-key, mixed>
+     */
+    private function scrubTokenDetails(array $details): array
+    {
+        foreach ($details as $key => $value) {
+            if (is_array($value) && (is_int($key) || ! $this->names()->matches($key) || $this->names()->nameTokenDetails($key))) {
+                $details[$key] = $this->scrubTokenDetails($value);
+            } elseif (is_int($key) || ! $this->names()->isTokenDetail($key, $value)) {
+                $details[$key] = self::REDACTION;
+            }
+        }
+
+        return $details;
     }
 
     /**

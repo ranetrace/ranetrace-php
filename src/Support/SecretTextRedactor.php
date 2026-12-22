@@ -838,6 +838,10 @@ final class SecretTextRedactor
         $nameStart = mb_strlen($this->matchAt('/\G(?:["\'`]|'.self::UNICODE_QUOTE.')/i', $anchor, 0), '8bit');
         $name = mb_substr($anchor, $nameStart, strspn($anchor, self::NAME_CHARACTERS.'.-', $nameStart), '8bit');
 
+        if ($this->names->nameTokenDetails($name)) {
+            return $this->tokenDetailsAt($text, $offset);
+        }
+
         if (! $this->names->nameTokenCount($name)) {
             return null;
         }
@@ -845,6 +849,35 @@ final class SecretTextRedactor
         $count = $this->matchAt('/\G(?:'.SensitiveNames::COUNT.'|[1-9]\d{0,2}+(?:_\d{3}){1,3}+)(?=[\s"\',;&)\]}]|[.:!?](?:\s|$)|$)/', $text, $offset);
 
         return $count === '' ? null : [$count, $offset + mb_strlen($count, '8bit'), null];
+    }
+
+    /**
+     * The details of a token count at $offset, `{"cached_tokens":0}`, and the
+     * offset just past them, or null when they hold anything but counts under
+     * names of their own. An object inside one is not read.
+     *
+     * @return array{0: string, 1: int, 2: null}|null
+     *
+     * @throws UnexpectedValueException when PCRE gives up
+     */
+    private function tokenDetailsAt(string $text, int $offset): ?array
+    {
+        $quote = '(?:\\\\*+["\']|'.self::ENTITY_QUOTE.'|\\\\++'.self::UNICODE_QUOTE.')';
+        $details = $this->matchAt(
+            '/(*NO_START_OPT)\G[{\[]\s*+(?:'.$quote.'[\w.\-]++'.$quote.'\s*+(?::|=>)\s*+'.SensitiveNames::COUNT.'\s*+(?:,\s*+|(?=[}\]])))*+[}\]]/i',
+            $text,
+            $offset,
+        );
+
+        if ($details === '') {
+            return null;
+        }
+
+        if (preg_match_all('/'.$quote.'([\w.\-]++)/i', $details, $names) === false) {
+            throw new UnexpectedValueException(preg_last_error_msg());
+        }
+
+        return array_all($names[1], $this->names->nameTokenDetail(...)) ? [$details, $offset + mb_strlen($details, '8bit'), null] : null;
     }
 
     /**
