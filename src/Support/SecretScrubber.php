@@ -42,9 +42,11 @@ final class SecretScrubber implements Scrubber
      * - `privatekey` and `private-key` are in: 3 distinct names and 1, all of
      *   them about a private key (`privateKeyPassphrase`, Symfony's
      *   `signPrivateKey`).
-     * - `access-key` is in: no name holds it, and it is how a header spells
-     *   `access_key` (`X-Access-Key`). `accesskey` is out: the 1 name that
-     *   holds it is the HTML attribute for a keyboard shortcut.
+     * - `access-key` and `accesskey` are in: a header spells `access_key` the
+     *   first way (`X-Access-Key`) and JavaScript the second (`accessKey`).
+     *   The 1 name under `vendor/` that holds one is `accesskey`, the HTML
+     *   attribute for a keyboard shortcut, and losing that letter costs
+     *   nothing.
      * - `pass` is out: 293 distinct names hold it, nearly all of them not
      *   secret (`passed`, `passes`, `passthru`, `bypass`, `compass`,
      *   `passport`, Symfony's `CompilerPass`). As a call name it would also
@@ -76,6 +78,7 @@ final class SecretScrubber implements Scrubber
         'private-key',
         'access_key',
         'access-key',
+        'accesskey',
         'signature',
     ];
 

@@ -153,6 +153,8 @@ test('it reads a private key and an access key in camel and kebab case as sensit
         'jwtPrivateKey' => 'x',
         'private-key' => 'x',
         'X-Access-Key' => 'x',
+        'accessKey' => 'x',
+        'awsAccessKeyId' => 'x',
         'publicKey' => 'keep',
         'keyboard-access' => 'keep',
         'url' => 'https://a.test/x?privateKey=abc&page=2',
@@ -163,12 +165,15 @@ test('it reads a private key and an access key in camel and kebab case as sensit
         'jwtPrivateKey' => '[REDACTED]',
         'private-key' => '[REDACTED]',
         'X-Access-Key' => '[REDACTED]',
+        'accessKey' => '[REDACTED]',
+        'awsAccessKeyId' => '[REDACTED]',
         'publicKey' => 'keep',
         'keyboard-access' => 'keep',
         'url' => 'https://a.test/x?privateKey=[REDACTED]&page=2',
     ])
         ->and(scrubber()->scrubString('{"privateKey":"abc","publicKey":"def"}'))->toBe('{"privateKey":"[REDACTED]","publicKey":"def"}')
-        ->and(scrubber()->scrubString('<a accesskey="s" href="/save">'))->toBe('<a accesskey="s" href="/save">', 'the html attribute that names a shortcut');
+        ->and(scrubber()->scrubString('{"accessKey":"abc"}'))->toBe('{"accessKey":"[REDACTED]"}')
+        ->and(scrubber()->scrubString('<a accesskey="s" href="/save">'))->toBe('<a accesskey="[REDACTED]" href="/save">', 'the html attribute that names a shortcut goes with it');
 });
 
 test('it does not over-match unrelated keys', function (): void {
