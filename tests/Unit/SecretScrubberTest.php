@@ -246,6 +246,36 @@ test('scrubDeep redacts a string value that is a pair with a sensitive key', fun
     'another pair' => ['source=mail', 'source=mail'],
 ]);
 
+test('what an xml element or attribute with a sensitive name holds is redacted', function (string $text, string $expected): void {
+    expect(scrubber()->scrubString($text))->toBe($expected)
+        ->and(scrubSourceLine($text))->toBe($expected);
+})->with([
+    'an element' => ['<user><name>Bob</name><password>S3 cr3t</password></user>', '<user><name>Bob</name><password>[REDACTED]</password></user>'],
+    'a namespace and attributes' => [
+        '<wsse:Password Type="PasswordText">S3cr3t</wsse:Password>',
+        '<wsse:Password Type="PasswordText">[REDACTED]</wsse:Password>',
+    ],
+    'elements inside it' => ['<credentials><user>bob</user><pass>x</pass></credentials> sent', '<credentials>[REDACTED]</credentials> sent'],
+    'an element of the same name inside it' => ['<secret>a<secret>b</secret>c</secret>', '<secret>[REDACTED]</secret>'],
+    'cdata' => ['<token><![CDATA[S3<cr>3t]]></token>', '<token>[REDACTED]</token>'],
+    'inside json' => ['{"xml":"<token>S3cr3t<\\/token>"}', '{"xml":"<token>[REDACTED]<\\/token>"}'],
+    'an attribute' => ['<user name="Bob" password="S3 cr3t"/>', '<user name="Bob" password="[REDACTED]"/>'],
+    'an element cut short' => ['<user><password>S3cr3t', '<user><password>[REDACTED]'],
+    'an empty element, a closed one and a count' => [
+        '<token></token><token/><max_tokens>4096</max_tokens>',
+        '<token></token><token/><max_tokens>4096</max_tokens>',
+    ],
+    'a placeholder and a generic type' => [
+        'Usage: deploy <token> [--force]. Expected array<AccessToken>, given null.',
+        'Usage: deploy <token> [--force]. Expected array<AccessToken>, given null.',
+    ],
+]);
+
+test('an xml element that holds a secret over several lines is redacted', function (): void {
+    expect(scrubber()->scrubString("<privateKey>\n  abc\n  def\n</privateKey>\n<id>7</id>"))
+        ->toBe("<privateKey>[REDACTED]</privateKey>\n<id>7</id>");
+});
+
 test('it keeps a token count in text and in source', function (string $text): void {
     expect(scrubber()->scrubString($text))->toBe($text)
         ->and(scrubber()->scrubSource([$text]))->toBe([$text]);
@@ -2235,6 +2265,18 @@ test('scrubString stays linear on long runs of word characters', function (Closu
         fn (int $scale): array => [
             'x='.str_repeat('%25', 4_000 * $scale),
             'x='.str_repeat('%25', 4_000 * $scale),
+        ],
+    ],
+    'elements that are never closed' => [
+        fn (int $scale): array => [
+            str_repeat('<token> ', 1_500 * $scale),
+            str_repeat('<token> ', 1_500 * $scale),
+        ],
+    ],
+    'elements that each hold a secret' => [
+        fn (int $scale): array => [
+            str_repeat('<token>x</token>', 750 * $scale),
+            str_repeat('<token>[REDACTED]</token>', 750 * $scale),
         ],
     ],
     'an insert of many rows' => [

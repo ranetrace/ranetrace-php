@@ -64,6 +64,8 @@ use UnexpectedValueException;
  *   {@see SensitiveNames::isTokenCount()}.
  * - The values of an SQL insert and of an `in` list stand away from the name
  *   of their column, see {@see SecretSqlRedactor}.
+ * - What an XML element with a sensitive name holds is redacted up to its end
+ *   tag, see {@see SecretMarkupRedactor}.
  *
  * @internal
  *
@@ -537,6 +539,8 @@ final class SecretTextRedactor
 
     private readonly SecretSqlRedactor $sql;
 
+    private readonly SecretMarkupRedactor $markup;
+
     /**
      * @param  list<string>  $fragments  The sensitive key fragments, lower case.
      */
@@ -545,6 +549,7 @@ final class SecretTextRedactor
     ) {
         $this->names = new SensitiveNames($fragments);
         $this->sql = new SecretSqlRedactor($this->names);
+        $this->markup = new SecretMarkupRedactor($this->names);
     }
 
     /**
@@ -554,15 +559,16 @@ final class SecretTextRedactor
      *
      * Private keys and password hashes go before the key pass, which would
      * redact one under a sensitive key only up to the end of its first line or
-     * to its first comma. The values of an SQL statement go before it as well,
-     * while the brackets around them are as they were.
+     * to its first comma. The values of an SQL statement and of an XML element
+     * go before it as well, while the brackets and tags around them are as
+     * they were.
      *
      * @throws UnexpectedValueException when PCRE gives up
      */
     public function redactString(string $text): string
     {
         $text = $this->redactPasswordHashes($this->redactPrivateKeys($text));
-        $text = $this->sql->redact($text, readsCode: false);
+        $text = $this->markup->redact($this->sql->redact($text, readsCode: false));
 
         return $this->redactValuesInLine($this->redactEncodedPairs($this->scrubText($text, readsCode: false)[0]));
     }
@@ -608,7 +614,7 @@ final class SecretTextRedactor
         try {
             $lines = array_map($this->redactPasswordHashes(...), $lines);
             $lines = $this->redactHeredocBodies($this->redactPrivateKeyBodies($lines));
-            $lines = array_map(fn (string $line): string => $this->sql->redact($line, readsCode: true), $lines);
+            $lines = array_map(fn (string $line): string => $this->markup->redact($this->sql->redact($line, readsCode: true)), $lines);
             $scrubbed = [];
             $carried = null;
 
