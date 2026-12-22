@@ -568,7 +568,7 @@ final class SecretTextRedactor
     public function redactString(string $text): string
     {
         $text = $this->redactPasswordHashes($this->redactPrivateKeys($text));
-        $text = $this->markup->redact($this->sql->redact($text, readsCode: false));
+        $text = $this->markup->redact($this->sql->redact($text));
 
         return $this->redactValuesInLine($this->redactEncodedPairs($this->scrubText($text, readsCode: false)[0]));
     }
@@ -598,6 +598,7 @@ final class SecretTextRedactor
      *   the end of its line goes on being redacted on the lines after it, up
      *   to its closing quote, and the value goes on as code after it.
      * - A private key. See {@see redactPrivateKeyBodies()}.
+     * - An SQL statement, see {@see SecretSqlRedactor::redactLines()}.
      * - A subclass of `PDO` or `mysqli`. When the lines declare one, its
      *   `parent::__construct(` is read as a credential call in every line.
      *
@@ -614,7 +615,7 @@ final class SecretTextRedactor
         try {
             $lines = array_map($this->redactPasswordHashes(...), $lines);
             $lines = $this->redactHeredocBodies($this->redactPrivateKeyBodies($lines));
-            $lines = array_map(fn (string $line): string => $this->markup->redact($this->sql->redact($line, readsCode: true)), $lines);
+            $lines = array_map($this->markup->redact(...), $this->sql->redactLines($lines));
             $scrubbed = [];
             $carried = null;
 

@@ -21,6 +21,10 @@ use UnexpectedValueException;
  * to columns by position only when there are as many of one as of the other.
  * In every other case the whole list is redacted.
  *
+ * Source is read otherwise, see {@see redactLines()}: there the statement is
+ * as it was written, with quotes around its strings, so a list ends at the
+ * bracket that closes it.
+ *
  * Every scan goes over the text once: a closing bracket that ends nothing is
  * passed over with the ones right after it, and a search that reached the end
  * of the text without a find is not repeated. {@see SecretTextRedactor::matchAt()}
@@ -38,6 +42,24 @@ final class SecretSqlRedactor
      * before its `into`.
      */
     private const string INSERT = '~(?<!\w)(?:insert|replace)\s++(?:(?!into\b)\w++\s++){0,3}+into\s++([^\s()]++)\s*+(?:\(([^()]*+)\)\s*+)?+values?\s*+(?=\()~i';
+
+    /**
+     * What can stand between two parts of a statement in source: blanks, and
+     * the `' . '` that joins two literals. A table name takes the quote right
+     * behind it along, so the first one is optional.
+     */
+    private const string SOURCE_GAP = '\s*+(?:["\']?+\s*+\.\s*+["\']\s*+)?+';
+
+    /** {@see INSERT} in source. */
+    private const string SOURCE_INSERT = '~(?<!\w)(?:insert|replace)\s++(?:(?!into\b)\w++\s++){0,3}+into\s++([^\s()]++)'.self::SOURCE_GAP
+        .'(?:\(([^()]*+)\)'.self::SOURCE_GAP.')?+values?'.self::SOURCE_GAP.'(?=\()~i';
+
+    /**
+     * A literal in source, whose quotes can be escaped because the statement
+     * is in a literal itself.
+     */
+    private const string SOURCE_LITERAL = '~(*NO_START_OPT)\G(?:\'(?:[^\'\\\\]++|\\\\.)*+\'|"(?:[^"\\\\]++|\\\\.)*+"'
+        .'|\\\\\'(?:[^\\\\]++|\\\\(?!\'))*+\\\\\'|\\\\"(?:[^\\\\]++|\\\\(?!"))*+\\\\")~s';
 
     /**
      * What follows the last `)` of an insert's values, brackets of the text
@@ -75,13 +97,31 @@ final class SecretSqlRedactor
     ) {}
 
     /**
-     * @param  bool  $readsCode  Whether $text is a line of source, where a variable in a list is code and not a value.
+     * @throws UnexpectedValueException when PCRE gives up
+     */
+    public function redact(string $text): string
+    {
+        return $this->redactConditions($this->redactInserts($this->redactKeyDetails($text, readsCode: false), readsCode: false), readsCode: false);
+    }
+
+    /**
+     * Lines of source, read as one text because a statement can run over
+     * several, and with one line given back for each. A variable in a list is
+     * code there and not a value.
+     *
+     * @param  list<string>  $lines
+     * @return list<string>
      *
      * @throws UnexpectedValueException when PCRE gives up
      */
-    public function redact(string $text, bool $readsCode): string
+    public function redactLines(array $lines): array
     {
-        return $this->redactConditions($this->redactInserts($this->redactKeyDetails($text, $readsCode), $readsCode), $readsCode);
+        $text = implode("\n", array_map(fn (string $line): string => $this->redactKeyDetails($line, readsCode: true), $lines));
+        $redacted = explode("\n", $this->redactConditions($this->redactInserts($text, readsCode: true), readsCode: true));
+
+        return array_map(static function (string $line) use (&$redacted): string {
+            return implode("\n", array_splice($redacted, 0, mb_substr_count($line, "\n", '8bit') + 1));
+        }, $lines);
     }
 
     /**
@@ -160,7 +200,7 @@ final class SecretSqlRedactor
         $redacted = '';
         $offset = 0;
 
-        while (($matches = $this->match(self::INSERT, $text, $offset)) !== null) {
+        while (($matches = $this->match($readsCode ? self::SOURCE_INSERT : self::INSERT, $text, $offset)) !== null) {
             [$statement, $start] = $matches[0];
             $valuesStart = $start + mb_strlen($statement, '8bit');
             $columns = isset($matches[2])
@@ -174,7 +214,9 @@ final class SecretSqlRedactor
             $offset = $valuesStart;
 
             if (($text[$offset] ?? '') === '(' && array_any($columns ?? [$matches[1][0]], $this->names->matches(...))) {
-                [$values, $offset] = $this->redactRows($text, $valuesStart, $columns, $this->quoteBefore($text, $start), $readsCode);
+                [$values, $offset] = $readsCode
+                    ? $this->redactSourceRows($text, $valuesStart, $columns)
+                    : $this->redactRows($text, $valuesStart, $columns, $this->quoteBefore($text, $start));
                 $redacted .= $values;
             }
         }
@@ -192,7 +234,7 @@ final class SecretSqlRedactor
      *
      * @throws UnexpectedValueException when PCRE gives up
      */
-    private function redactRows(string $text, int $offset, ?array $columns, string $quote, bool $readsCode): array
+    private function redactRows(string $text, int $offset, ?array $columns, string $quote): array
     {
         $end = '/(*NO_START_OPT)\G\)++\s*+(?:'.($quote === '' ? '' : preg_quote($quote, '/').'(?:$|[\s,;.)\]}])|').self::INSERT_END.')/iD';
         $length = mb_strlen($text, '8bit');
@@ -222,7 +264,7 @@ final class SecretSqlRedactor
                 }
             }
 
-            $redacted .= $this->redactValue(mb_substr($text, $start, $position - $start, '8bit'), $columns === null ? null : ($columns[$column] ?? ''), $readsCode);
+            $redacted .= $this->redactValue(mb_substr($text, $start, $position - $start, '8bit'), $columns === null ? null : ($columns[$column] ?? ''), readsCode: false);
             $column++;
 
             if ($endsRow) {
@@ -239,6 +281,110 @@ final class SecretSqlRedactor
             $start = $position + mb_strlen($separator, '8bit');
             $position = $this->afterQuoted($text, $start);
         }
+    }
+
+    /**
+     * {@see redactRows()} in source.
+     *
+     * @param  list<string>|null  $columns  Null when every value is to be redacted.
+     * @return array{0: string, 1: int}
+     *
+     * @throws UnexpectedValueException when PCRE gives up
+     */
+    private function redactSourceRows(string $text, int $offset, ?array $columns): array
+    {
+        $redacted = '';
+        $counted = true;
+        $position = $offset;
+
+        while (true) {
+            [$values, $end] = $this->sourceList($text, $position + 1);
+
+            if ($end === null) {
+                return ['('.$this->placeholder(mb_substr($text, $offset + 1, null, '8bit'), true), mb_strlen($text, '8bit')];
+            }
+
+            $counted = $counted && ($columns === null || count($values) === count($columns));
+
+            foreach ($values as $index => $value) {
+                $redacted .= ($index === 0 ? '(' : ',').$this->redactValue($value, $columns === null ? null : ($columns[$index] ?? ''), readsCode: true);
+            }
+
+            $nextRow = $this->matchAt('/(*NO_START_OPT)\G\)'.self::SOURCE_GAP.','.self::SOURCE_GAP.'(?=\()/', $text, $end);
+
+            if ($nextRow === '') {
+                return [
+                    $counted ? $redacted.')' : '('.$this->placeholder(mb_substr($text, $offset + 1, $end - $offset - 1, '8bit'), true).')',
+                    $end + 1,
+                ];
+            }
+
+            $redacted .= $nextRow;
+            $position = $end + mb_strlen($nextRow, '8bit');
+        }
+    }
+
+    /**
+     * The values of the list in source whose first one starts at $offset, and
+     * the offset of the `)` that closes it, or null when nothing does. A
+     * comma or a bracket in a literal or in the brackets of a call is part of
+     * its value.
+     *
+     * @return array{0: list<string>, 1: int|null}
+     *
+     * @throws UnexpectedValueException when PCRE gives up
+     */
+    private function sourceList(string $text, int $offset): array
+    {
+        $length = mb_strlen($text, '8bit');
+        $values = [];
+        $depth = 0;
+        $start = $offset;
+        $position = $offset;
+
+        while (true) {
+            $position += strcspn($text, '(),"\'\\', $position);
+
+            if ($position >= $length) {
+                return [$values, null];
+            }
+
+            $character = $text[$position];
+
+            if ($depth === 0 && ($character === ',' || $character === ')')) {
+                $values[] = mb_substr($text, $start, $position - $start, '8bit');
+                $start = $position + 1;
+
+                if ($character === ')') {
+                    return [$values, $position];
+                }
+            }
+
+            $depth += match ($character) {
+                '(' => 1,
+                ')' => -1,
+                default => 0,
+            };
+            $literal = str_contains('"\'\\', $character) ? $this->matchAt(self::SOURCE_LITERAL, $text, $position) : '';
+            $position += max(1, mb_strlen($literal, '8bit'));
+        }
+    }
+
+    /**
+     * What $removed becomes. In source that is a placeholder for each line of
+     * it that holds something, behind its indentation, so that no line is lost.
+     */
+    private function placeholder(string $removed, bool $readsCode): string
+    {
+        if (! $readsCode || ! str_contains($removed, "\n")) {
+            return $removed === '' ? '' : SecretScrubber::REDACTION;
+        }
+
+        return implode("\n", array_map(static function (string $line): string {
+            $indent = strspn($line, " \t\r");
+
+            return $indent === mb_strlen($line, '8bit') ? $line : mb_substr($line, 0, $indent, '8bit').SecretScrubber::REDACTION;
+        }, explode("\n", $removed)));
     }
 
     /**
@@ -271,7 +417,7 @@ final class SecretSqlRedactor
         $start = strspn($value, " \t\r\n");
 
         return mb_substr($value, 0, $start, '8bit')
-            .$quote.SecretScrubber::REDACTION.$quote
+            .$quote.$this->placeholder($quote === '' ? $bare : mb_substr($bare, 1, -1, '8bit'), $readsCode).$quote
             .mb_substr($value, $start + mb_strlen($bare, '8bit'), null, '8bit');
     }
 
@@ -307,20 +453,27 @@ final class SecretSqlRedactor
             $redacted .= mb_substr($text, $offset, $listStart - $offset, '8bit');
             $offset = $listStart;
 
-            if (! $this->namesSensitiveColumn($text, $start)) {
+            // A subquery holds no values itself, and its end is not looked for,
+            // because one can stand in another to any depth.
+            if (! $this->namesSensitiveColumn($text, $start) || $this->matchAt('/(*NO_START_OPT)\G\s*+select\b/i', $text, $listStart) !== '') {
                 continue;
             }
 
-            $end = $endsAhead ? $this->conditionEnd($text, $listStart) : null;
-            $endsAhead = $end !== null;
-            $end ??= $listStart + strcspn($text, ')', $listStart);
+            if ($readsCode) {
+                $end = $this->sourceList($text, $listStart)[1] ?? mb_strlen($text, '8bit');
+            } else {
+                $end = $endsAhead ? $this->conditionEnd($text, $listStart) : null;
+                $endsAhead = $end !== null;
+                $end ??= $listStart + strcspn($text, ')', $listStart);
+            }
+
             $list = mb_substr($text, $listStart, $end - $listStart, '8bit');
 
             if ($this->holdsNoValue($list, $readsCode)) {
                 continue;
             }
 
-            $redacted .= SecretScrubber::REDACTION;
+            $redacted .= $this->placeholder($list, $readsCode);
             $offset = $end;
         }
 
@@ -399,8 +552,7 @@ final class SecretSqlRedactor
     }
 
     /**
-     * Whether an `in` list holds a subquery or only placeholders, or in source
-     * a variable.
+     * Whether an `in` list holds only placeholders, or in source a variable.
      *
      * @throws UnexpectedValueException when PCRE gives up
      */
@@ -409,7 +561,7 @@ final class SecretSqlRedactor
         $list = mb_trim($list, " \t\r\n", '8bit');
 
         return $list === ''
-            || $this->matchAt('/\G(?:select\b|(?:(?:\?|[$:@]\w++)\s*+(?:,\s*+|$))++$)/iD', $list, 0) !== ''
+            || $this->matchAt('/\G(?:(?:\?|[$:@]\w++)\s*+(?:,\s*+|$))++$/D', $list, 0) !== ''
             || ($readsCode && $this->isVariable($list));
     }
 

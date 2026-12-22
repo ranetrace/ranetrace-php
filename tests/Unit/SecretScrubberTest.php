@@ -1045,6 +1045,67 @@ test('scrubSource redacts a postgres detail in a literal and keeps code that loo
     'an unpacked array' => ['list($id, $token) = (fn (): array => $this->pair())();', 'list($id, $token) = (fn (): array => $this->pair())();'],
 ]);
 
+test('scrubSource redacts the values of a sql statement written over several lines', function (array $lines, array $expected): void {
+    expect(scrubber()->scrubSource($lines))->toBe($expected);
+})->with([
+    'the values on the next line' => [
+        ['$sql = "insert into users (email, password)', "    values ('a@b.test', 'S3cr3t')\";", 'return $sql;'],
+        ['$sql = "insert into users (email, password)', "    values ('a@b.test', '[REDACTED]')\";", 'return $sql;'],
+    ],
+    'a column and a value a line, in a heredoc' => [
+        ['DB::statement(<<<SQL', '    INSERT INTO users (', '        email,', '        password', '    ) VALUES (', "        'a@b.test',", "        'S3, cr3t'", '    )', '    SQL);', "\$name = 'Bob';"],
+        ['DB::statement(<<<SQL', '    INSERT INTO users (', '        email,', '        password', '    ) VALUES (', "        'a@b.test',", "        '[REDACTED]'", '    )', '    SQL);', "\$name = 'Bob';"],
+    ],
+    'several rows' => [
+        ['insert into users (id, password) values', "(1, 'S3cr3t'),", "(2, '0th3r')", 'SQL;', "\$name = 'Bob';"],
+        ['insert into users (id, password) values', "(1, '[REDACTED]'),", "(2, '[REDACTED]')", 'SQL;', "\$name = 'Bob';"],
+    ],
+    'literals joined with a dot' => [
+        ["\$sql = 'insert into users (email, password) '", "    .\"values ('a@b.test', 'S3cr3t'), \"", "    .\"('c@d.test', '0th3r')\";", "\$name = 'Bob';"],
+        ["\$sql = 'insert into users (email, password) '", "    .\"values ('a@b.test', '[REDACTED]'), \"", "    .\"('c@d.test', '[REDACTED]')\";", "\$name = 'Bob';"],
+    ],
+    'escaped quotes' => [
+        ["\$sql = 'insert into users (email, password)", "    values (\\'a@b.test\\', \\'S3cr3t)\\')';", "\$name = 'Bob';"],
+        ["\$sql = 'insert into users (email, password)", "    values (\\'a@b.test\\', [REDACTED])';", "\$name = 'Bob';"],
+    ],
+    'a call in a value, and variables' => [
+        ['insert into users (id, email, password) values (', '    {$user->id()},', "    lower('A@b.test'),", "    concat('S3', 'cr3t')", ')', "\$name = 'Bob';"],
+        ['insert into users (id, email, password) values (', '    {$user->id()},', "    lower('A@b.test'),", '    [REDACTED]', ')', "\$name = 'Bob';"],
+    ],
+    'more values than columns' => [
+        ['insert into users (email, password) values (', "    'a@b.test',", '', "    'S3cr3t',", '    1', ')";', "\$name = 'Bob';"],
+        ['insert into users (email, password) values (', '    [REDACTED]', '', '    [REDACTED]', '    [REDACTED]', ')";', "\$name = 'Bob';"],
+    ],
+    'a window that ends inside the values' => [
+        ['insert into users (email, password) values (', "    'a@b.test',", "    'S3cr3t'"],
+        ['insert into users (email, password) values (', '    [REDACTED]', '    [REDACTED]'],
+    ],
+    'an in list' => [
+        ['where token in (', "    'S3cr3t',", "    '0th3r)'", ') and id in (', '    1', ')', "\$name = f('Bob');"],
+        ['where token in (', '    [REDACTED]', '    [REDACTED]', ') and id in (', '    1', ')', "\$name = f('Bob');"],
+    ],
+    'an in list before more code' => [
+        ["->whereRaw(\"token in ('S3cr3t')\")", "->where('name', 'Bob')", '->get();'],
+        ['->whereRaw("token in ([REDACTED])")', "->where('name', 'Bob')", '->get();'],
+    ],
+]);
+
+test('scrubSource keeps a sql statement over several lines without a secret in it', function (array $lines): void {
+    expect(scrubber()->scrubSource($lines))->toBe($lines);
+})->with([
+    'placeholders' => [['insert into users (', '    email, password', ') values (', '    ?, ?', ')', "\$name = 'Bob';"]],
+    'named placeholders and variables' => [['insert into users (email, password, token) values (', '    :email,', '    :password,', '    {$token}', ')', "\$name = 'Bob';"]],
+    'other columns' => [['insert into users (', '    email, name', ') values (', "    'a@b.test', 'Bob'", ')']],
+    'an in list of placeholders and a subquery' => [['where token in (', '    ?, ?', ') or token in (', '    select token from logins', ')', "\$name = f('Bob');"]],
+    'prose in a comment' => [['// Insert into the users (see below) the', '// values (the ones that were sent).', "\$name = f('Bob');"]],
+]);
+
+test('scrubSource gives a line back for each line, also when one holds a line break', function (): void {
+    expect(scrubber()->scrubSource(["insert into users (password)\nvalues ('S3\ncr3t')", '', '$a = 1;']))
+        ->toBe(["insert into users (password)\nvalues ('[REDACTED]\n[REDACTED]')", '', '$a = 1;'])
+        ->and(scrubber()->scrubSource([]))->toBe([]);
+});
+
 test('scrubSource reads a backtick-quoted column that ends a line as a key', function (): void {
     expect(scrubber()->scrubSource(['set `password` =', "    'S3cr3t'"]))->toBe(['set `password` =', "    '[REDACTED]'"]);
 });
@@ -2060,6 +2121,18 @@ test('scrubSource stays linear on long windows', function (Closure $shape): void
             ['setToken(', ...array_fill(0, 10, str_repeat("('[REDACTED]', ", 2_500 * $scale))],
         ],
     ],
+    'an insert left open over the window' => [
+        fn (int $scale): array => [
+            ['insert into users (password) values', ...array_fill(0, 10, str_repeat("('a', ", 2_500 * $scale))],
+            ['insert into users (password) values', '([REDACTED]', ...array_fill(0, 9, '[REDACTED]')],
+        ],
+    ],
+    'in lists inside each other' => [
+        fn (int $scale): array => [
+            [str_repeat('token in (select where ', 1_000 * $scale)],
+            [str_repeat('token in (select where ', 1_000 * $scale)],
+        ],
+    ],
     'a credential call left open over the window' => [
         fn (int $scale): array => [
             ['$pdo = new PDO(', ...array_fill(0, 10, str_repeat("('a', ", 2_500 * $scale))],
@@ -2390,6 +2463,12 @@ test('scrubString stays linear on long runs of word characters', function (Closu
         fn (int $scale): array => [
             str_repeat('`token` in (a) x ', 750 * $scale),
             str_repeat('`token` in ([REDACTED]) x ', 750 * $scale),
+        ],
+    ],
+    'subqueries inside each other' => [
+        fn (int $scale): array => [
+            str_repeat('where token in (select ', 1_500 * $scale),
+            str_repeat('where token in (select ', 1_500 * $scale),
         ],
     ],
     'an in list of closing brackets' => [
