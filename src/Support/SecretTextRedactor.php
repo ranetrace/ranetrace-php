@@ -78,6 +78,12 @@ use UnexpectedValueException;
 final class SecretTextRedactor
 {
     /**
+     * A quote in any of these spellings, or as it is, with the backslashes
+     * that escape it.
+     */
+    public const string WRITTEN_QUOTE = '(?:\\\\*+["\']|'.self::ENTITY_QUOTE.'|\\\\++'.self::UNICODE_QUOTE.')';
+
+    /**
      * How many characters of a key token may precede the sensitive fragment
      * inside it, in {@see anchorPattern()}. Bounding this is what keeps the
      * pattern's cost linear; see that method for why, and for what it costs.

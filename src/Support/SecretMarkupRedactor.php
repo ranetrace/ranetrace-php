@@ -18,7 +18,8 @@ use UnexpectedValueException;
  * short. So then only the word glued to it is redacted, and not behind a type.
  *
  * The angle brackets can be escaped, as in XML that was put in a page
- * (`&lt;password&gt;`) or in JSON (`\u003Cpassword\u003E`).
+ * (`&lt;password&gt;`) or in JSON (`\u003Cpassword\u003E`), and the quotes in
+ * such a tag as well.
  *
  * Every tag is read once per way to write a bracket, and end tags are matched
  * to the open elements in the same pass, so the scan stays linear however many
@@ -48,11 +49,22 @@ final readonly class SecretMarkupRedactor
     private const string INPUT = '~(<input)(?=[\s/])((?:[^<>"\']++|"[^"]*+(?:"|$)|\'[^\']*+(?:\'|$))*+)~iD';
 
     /**
-     * One attribute: its name in group 1, and its value in group 4 behind the
-     * quote in group 3 (with the backslashes that escape it in group 2), or
-     * in group 5 without quotes.
+     * One attribute: its name in group 1, and its value in group 3 behind the
+     * quote in group 2 (with the backslashes that escape it), or in group 4
+     * without quotes.
      */
-    private const string ATTRIBUTE = '~([^\s"\'<>/=\\\\]++)(?:\s*+=\s*+(?:(\\\\*+)(["\'])((?:(?!\2\3).)*+)|([^\s"\'<>\\\\]++)))?+~s';
+    private const string ATTRIBUTE = '~([^\s"\'<>/=\\\\]++)(?:\s*+=\s*+(?:(\\\\*+["\'])((?:(?!\2).)*+)|([^\s"\'<>\\\\]++)))?+~s';
+
+    /** {@see ATTRIBUTE} in an input whose angle brackets are escaped. */
+    private const string ESCAPED_ATTRIBUTE = '~([^\s"\'<>/=\\\\]++)(?:\s*+=\s*+(?:(?<quote>'.SecretTextRedactor::WRITTEN_QUOTE.')('.self::ESCAPED_QUOTED.')\k<quote>?+'
+        .'|([^\s"\'<>\\\\]++)))?+~i';
+
+    /**
+     * What stands behind the quote in the group `quote`, up to the next one
+     * written the same way. A run of backslashes is read as a whole, so that
+     * a long one is not compared with that quote from each of its characters.
+     */
+    private const string ESCAPED_QUOTED = '(?:[^&"\'\\\\]++|(?!\k<quote>)(?:\\\\++|[&"\']))*+';
 
     public function __construct(
         private SensitiveNames $names,
@@ -65,7 +77,12 @@ final readonly class SecretMarkupRedactor
      */
     public function redact(string $text, bool $readsCode): string
     {
-        $text = $this->redactInputs($text, $readsCode);
+        // Most lines of source hold no input, and one look is cheaper than three.
+        if (preg_match('~input[\s/]~i', $text) !== 0) {
+            foreach (self::ANGLE_BRACKETS as $opening => $closing) {
+                $text = $this->redactInputs($text, $opening, $closing, $readsCode);
+            }
+        }
 
         foreach (self::ANGLE_BRACKETS as $opening => $closing) {
             $text = $this->redactElements($text, $opening, $closing);
@@ -75,13 +92,17 @@ final readonly class SecretMarkupRedactor
     }
 
     /**
+     * {@see redact()} for the inputs whose angle brackets match $opening and
+     * $closing.
+     *
      * @throws UnexpectedValueException when PCRE gives up
      */
-    private function redactInputs(string $text, bool $readsCode): string
+    private function redactInputs(string $text, string $opening, string $closing, bool $readsCode): string
     {
+        $isEscaped = $opening !== '<';
         $redacted = preg_replace_callback(
-            self::INPUT,
-            fn (array $input): string => $input[1].$this->redactInputValue($input[2], $readsCode),
+            $isEscaped ? $this->escapedInputPattern($opening, $closing) : self::INPUT,
+            fn (array $input): string => $input[1].$this->redactInputValue($input[2], $isEscaped ? self::ESCAPED_ATTRIBUTE : self::ATTRIBUTE, $readsCode),
             $text,
         );
 
@@ -93,24 +114,34 @@ final readonly class SecretMarkupRedactor
     }
 
     /**
-     * The attributes of an input with its value redacted when its name is
-     * sensitive, or its id when it has no name. In source a value can be code,
-     * see {@see redactedCode()}.
+     * {@see INPUT} for escaped angle brackets, where a quote can be escaped as
+     * well. Here too nothing after the name can make a match fail.
+     */
+    private function escapedInputPattern(string $opening, string $closing): string
+    {
+        return '~('.$opening.'input)(?=[\s/])((?:[^<>"\'&\\\\]++|(?!'.$opening.'|'.$closing.')'
+            .'(?:(?<quote>'.SecretTextRedactor::WRITTEN_QUOTE.')'.self::ESCAPED_QUOTED.'(?:\k<quote>|$)|\\\\++|&))*+)~iD';
+    }
+
+    /**
+     * The attributes of an input, each of which matches $attribute, with its
+     * value redacted when its name is sensitive, or its id when it has no
+     * name. In source a value can be code, see {@see redactedCode()}.
      *
      * @throws UnexpectedValueException when PCRE gives up
      */
-    private function redactInputValue(string $attributes, bool $readsCode): string
+    private function redactInputValue(string $attributes, string $attribute, bool $readsCode): string
     {
-        if (preg_match_all(self::ATTRIBUTE, $attributes, $matches, PREG_SET_ORDER | PREG_OFFSET_CAPTURE | PREG_UNMATCHED_AS_NULL) === false) {
+        if (preg_match_all($attribute, $attributes, $matches, PREG_SET_ORDER | PREG_OFFSET_CAPTURE | PREG_UNMATCHED_AS_NULL) === false) {
             throw new UnexpectedValueException(preg_last_error_msg());
         }
 
         $names = ['name' => '', 'id' => ''];
         $values = [];
 
-        foreach ($matches as $attribute) {
-            $name = mb_strtolower((string) $attribute[1][0], '8bit');
-            $value = $attribute[4][0] === null ? $attribute[5] : $attribute[4];
+        foreach ($matches as $match) {
+            $name = mb_strtolower((string) $match[1][0], '8bit');
+            $value = $match[3][0] === null ? $match[4] : $match[3];
 
             if ((string) $value[0] === '') {
                 continue;

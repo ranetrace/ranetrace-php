@@ -448,6 +448,31 @@ test('the value of an input with a sensitive name is redacted', function (string
     ],
 ]);
 
+test('the value of an input with a sensitive name is redacted when its angle brackets are escaped', function (string $text, string $expected): void {
+    expect(scrubber()->scrubString($text))->toBe($expected)
+        ->and(scrubSourceLine($text))->toBe($expected);
+})->with([
+    'entities, quotes as they are' => ['&lt;input name="password" value="S3 cr3t"&gt; sent', '&lt;input name="password" value="[REDACTED]"&gt; sent'],
+    'entities, quotes too' => ['&lt;INPUT value=&quot;S3 cr3t&quot; name=&quot;user[password]&quot;/&gt;', '&lt;INPUT value=&quot;[REDACTED]&quot; name=&quot;user[password]&quot;/&gt;'],
+    'entities, single quotes by number' => ['&lt;input id=&#039;api_key&#039; value=&#039;S3&quot;cr3t&#039;&gt;', '&lt;input id=&#039;api_key&#039; value=&#039;[REDACTED]&#039;&gt;'],
+    'entities, no quotes' => ['&lt;input name=api_key value=S3cr3t&gt;', '&lt;input name=api_key value=[REDACTED]&gt;'],
+    'entities, inside json' => ['{"html":"&lt;input name=\\"password\\" value=\\"S3cr3t\\"&gt;"}', '{"html":"&lt;input name=\\"password\\" value=\\"[REDACTED]\\"&gt;"}'],
+    'json escapes, quotes escaped' => ['{"html":"\\u003cinput name=\\"password\\" value=\\"S3 cr3t\\"\\u003e"}', '{"html":"\\u003cinput name=\\"password\\" value=\\"[REDACTED]\\"\\u003e"}'],
+    'json escapes, quotes too' => ['{"html":"\\u003Cinput name=\\u0022password\\u0022 value=\\u0022S3 cr3t\\u0022\\u003E"}', '{"html":"\\u003Cinput name=\\u0022password\\u0022 value=\\u0022[REDACTED]\\u0022\\u003E"}'],
+    'json escapes inside json' => ['"{\\"a\\":\\"\\\\u003cinput name=\\\\\\"token\\\\\\" value=\\\\\\"S3cr3t\\\\\\"\\\\u003e\\"}"', '"{\\"a\\":\\"\\\\u003cinput name=\\\\\\"token\\\\\\" value=\\\\\\"[REDACTED]\\\\\\"\\\\u003e\\"}"'],
+    'a closing bracket in the value' => ['&lt;input value="S3&gt;cr3t" name="password"&gt;', '&lt;input value="[REDACTED]" name="password"&gt;'],
+    'cut short' => ['&lt;input name=&quot;password&quot; value=&quot;S3 cr3t', '&lt;input name=&quot;password&quot; value=&quot;[REDACTED]'],
+    'behind another input' => [
+        '&lt;input name="email" value="a@b.test"&gt;&lt;input name="token" value="S3cr3t"&gt;&lt;input name="city" value="Oss"&gt;',
+        '&lt;input name="email" value="a@b.test"&gt;&lt;input name="token" value="[REDACTED]"&gt;&lt;input name="city" value="Oss"&gt;',
+    ],
+    'without a secret' => [
+        '&lt;input name="email" value="a@b.test"&gt; \\u003cinput name=\\"max_tokens\\" value=\\"4096\\"\\u003e &lt;input name=&quot;password&quot; value=&quot;&quot;&gt;',
+        '&lt;input name="email" value="a@b.test"&gt; \\u003cinput name=\\"max_tokens\\" value=\\"4096\\"\\u003e &lt;input name=&quot;password&quot; value=&quot;&quot;&gt;',
+    ],
+    'prose' => ['Expected &lt;input&gt; with a name and the value of the password.', 'Expected &lt;input&gt; with a name and the value of the password.'],
+]);
+
 test('an input that holds no secret stays readable', function (string $text): void {
     expect(scrubber()->scrubString($text))->toBe($text)
         ->and(scrubSourceLine($text))->toBe($text);
@@ -2871,6 +2896,24 @@ test('scrubString stays linear on long runs of word characters', function (Closu
         fn (int $scale): array => [
             str_repeat('<input \'"', 2_500 * $scale),
             str_repeat('<input \'"', 2_500 * $scale),
+        ],
+    ],
+    'escaped inputs back to back' => [
+        fn (int $scale): array => [
+            str_repeat('&lt;input name=&quot;token&quot; value=&quot;x&quot; \\u003cinput name=\\"token\\" value=\\"x\\" ', 400 * $scale),
+            str_repeat('&lt;input name=&quot;token&quot; value=&quot;[REDACTED]&quot; \\u003cinput name=\\"token\\" value=\\"[REDACTED]\\" ', 400 * $scale),
+        ],
+    ],
+    'escaped inputs with quotes that nothing closes' => [
+        fn (int $scale): array => [
+            str_repeat('&lt;input &quot;\\u0022\\"', 2_500 * $scale),
+            str_repeat('&lt;input &quot;\\u0022\\"', 2_500 * $scale),
+        ],
+    ],
+    'an escaped input with long runs of backslashes' => [
+        fn (int $scale): array => [
+            '&lt;input name=token value='.str_repeat('\\', 6_250 * $scale).'"'.str_repeat(str_repeat('\\', 100).'x&', 125 * $scale),
+            '&lt;input name=token value='.str_repeat('\\', 6_250 * $scale).'"[REDACTED]',
         ],
     ],
     'details of a token count that are never closed' => [
