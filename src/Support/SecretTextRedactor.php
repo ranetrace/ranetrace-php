@@ -696,8 +696,7 @@ final class SecretTextRedactor
      */
     public function privateKeyElements(array $values): array
     {
-        $values = array_filter($values, static fn (mixed $value): bool => is_string($value) && mb_trim($value, ' 	
-', '8bit') !== '');
+        $values = array_filter($values, static fn (mixed $value): bool => is_string($value) && mb_trim($value, " \t\r\n", '8bit') !== '');
         $keys = array_keys($values);
         $values = array_values($values);
         $body = [];
@@ -799,9 +798,10 @@ final class SecretTextRedactor
 
     /**
      * The token count at $offset and the offset just past it, when $anchor is
-     * the key and separator of one, or null. See {@see SensitiveNames::isTokenCount()}. The
-     * number has to end where a value does, or at the punctuation that ends a
-     * sentence, so `4096abc` and `4096.abc` are not one. `128_000` is how source writes it.
+     * the key and separator of one, or null. See
+     * {@see SensitiveNames::isTokenCount()}. The number has to end where a
+     * value does, or at the punctuation that ends a sentence, so `4096abc` and
+     * `4096.abc` are not one. `128_000` is how source writes it.
      *
      * @return array{0: string, 1: int, 2: null}|null
      *
@@ -1268,8 +1268,9 @@ final class SecretTextRedactor
      * - Any other scheme (`Token`, `ApiKey`, `AWS4-HMAC-SHA256`) is redacted
      *   with the one word after it, or with every `name=value` when that word
      *   is one, since any of them can be the secret (`mac`, `oauth_nonce`).
-     *   No list of schemes is complete, so the scheme cannot be told from the first word of prose
-     *   (`authorization: failed for bob`), which then loses its second too.
+     *   No list of schemes is complete, so the scheme cannot be told from the
+     *   first word of prose (`authorization: failed for bob`), which then
+     *   loses its second too.
      *
      * In source only a `:` makes such a key, as a header in a literal has it,
      * and code after it or a variable in place of the credential is left to

@@ -299,10 +299,6 @@
     }
 
     /**
-     * Send error to Ranetrace. Called from the page's own code as well as from a
-     * listener, so whatever goes wrong here stays here.
-     */
-    /**
      * The draw of an error against the sample rate, from 0 up to 1.
      *
      * It is computed from the error and the page's seed rather than drawn and
@@ -324,6 +320,10 @@
         return ((hash ^ (hash >>> 16)) >>> 0) / 4294967296;
     }
 
+    /**
+     * Send error to Ranetrace. Called from the page's own code as well as from a
+     * listener, so whatever goes wrong here stays here.
+     */
     function sendError(errorData) {
         attempt(() => reportError(errorData));
     }

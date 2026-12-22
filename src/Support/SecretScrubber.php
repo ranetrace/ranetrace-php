@@ -524,8 +524,9 @@ final class SecretScrubber implements Scrubber
     /**
      * Whether a string is a run of `key=value` pairs, the shape {@see scrubQuery()}
      * is safe to rewrite. One pair is enough: a part beside it can be empty or
-     * a key alone, as in `token=x&debug` and `token=x&`. Used for the query of a relative reference and for a
-     * fragment, both of which are free-form until proven otherwise.
+     * a key alone, as in `token=x&debug` and `token=x&`. Used for the query of a
+     * relative reference and for a fragment, both of which are free-form until
+     * proven otherwise.
      */
     private function isQueryShaped(string $value): bool
     {
