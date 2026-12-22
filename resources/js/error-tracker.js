@@ -499,7 +499,7 @@
             sendError({
                 message: 'Console Error: ' + message,
                 type: 'ConsoleError',
-                stack: textOf(args[0], 'stack'),
+                stack: textOf(args.find(isError), 'stack'),
                 filename: '',
                 line: 0,
                 column: 0

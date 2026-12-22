@@ -677,3 +677,16 @@ test('an error with only a stack is reported under a name', function (): void {
 
     expect($page['reports'][0])->toMatchArray(['message' => 'Error', 'stack' => 'at pay (app.js:1:2)']);
 });
+
+test('a console error carries the stack of the first error among its arguments', function (string $arguments, string $stack): void {
+    $page = pageRunning(
+        "const at = (stack) => Object.assign(new Error('declined'), { stack }); console.error({$arguments});",
+        ['captureConsoleErrors' => true],
+    );
+
+    expect($page['reports'][0]['stack'])->toBe($stack);
+})->with([
+    'after a text' => ['"Failed:", at("at pay")', 'at pay'],
+    'the first of two' => ['"Failed:", 402, at("at pay"), at("at retry")', 'at pay'],
+    'none' => ['"Failed:", { status: 402 }', ''],
+]);
