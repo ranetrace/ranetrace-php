@@ -34,6 +34,7 @@ final readonly class TestResult
     /**
      * @param  string  $message  The API's or the transport's error message.
      * @param  string  $logFile  For {@see TestOutcome::NotCaptured} only: where the capture path wrote why, or `''` when internal logging is off.
+     * @param  ?string  $word  For {@see TestOutcome::Skipped} only: see {@see skipped()}.
      */
     private function __construct(
         public TestOutcome $outcome,
@@ -41,6 +42,7 @@ final readonly class TestResult
         public string $message = '',
         public int $seconds = 0,
         public string $logFile = '',
+        public ?string $word = null,
     ) {}
 
     /**
@@ -67,10 +69,12 @@ final readonly class TestResult
 
     /**
      * The type's own feature flag is off.
+     *
+     * @param  ?string  $word  What the flag holds, when that is neither true nor false.
      */
-    public static function skipped(): self
+    public static function skipped(?string $word = null): self
     {
-        return new self(TestOutcome::Skipped);
+        return new self(TestOutcome::Skipped, word: $word);
     }
 
     /**
@@ -168,7 +172,8 @@ final readonly class TestResult
             TestOutcome::Unreachable => "failed: could not reach {$baseUrl} ({$this->message})",
             TestOutcome::Failed => "failed: the API answered {$this->status} ({$this->message})",
             TestOutcome::NotSent => 'not sent: the key was refused',
-            TestOutcome::Skipped => 'skipped: '.($fromEnvironment ? 'RANETRACE_'.mb_strtoupper($type, encoding: 'UTF-8').'_ENABLED' : $type.'.enabled').' is false',
+            TestOutcome::Skipped => 'skipped: '.($fromEnvironment ? 'RANETRACE_'.mb_strtoupper($type, encoding: 'UTF-8').'_ENABLED' : $type.'.enabled')
+                .($this->word === null ? ' is false' : " is '{$this->word}', which is not true or false, so it counts as false"),
             TestOutcome::NotCaptured => $this->logFile === ''
                 ? 'not captured: the SDK could not build the test item. Turn internal logging on to see why'
                 : "not captured: the SDK could not build the test item. The reason is in {$this->logFile}",

@@ -313,6 +313,31 @@ it('sends nothing while the master switch is off', function (): void {
         ->and($report->render(fromEnvironment: true))->toContain("\n  RANETRACE_ENABLED is false, so nothing new is captured and this test sends nothing.\n");
 });
 
+it('names the word that switched the test off', function (): void {
+    $http = new FakeHttpClient(sendTestResponse(200));
+
+    $off = sendTestSdk(tempDirectory(), $http, ['enabled' => 'on'])->sendTest();
+    $eventsOff = sendTestSdk(tempDirectory(), $http, ['events' => ['enabled' => 'yes']])->sendTest();
+
+    expect($off->render(fromEnvironment: true))
+        ->toContain("\n  RANETRACE_ENABLED is 'on', which is not true or false, so nothing new is captured and this test sends nothing.\n")
+        ->and($eventsOff->render())
+        ->toContain("  events   skipped: events.enabled is 'yes', which is not true or false, so it counts as false\n");
+});
+
+it('names a word that came from the environment as well', function (): void {
+    putenv('RANETRACE_ERRORS_ENABLED=on');
+
+    try {
+        $report = sendTestSdk(tempDirectory(), new FakeHttpClient(sendTestResponse(200)))->sendTest();
+    } finally {
+        putenv('RANETRACE_ERRORS_ENABLED');
+    }
+
+    expect($report->render(fromEnvironment: true))
+        ->toContain("  errors   skipped: RANETRACE_ERRORS_ENABLED is 'on', which is not true or false, so it counts as false\n");
+});
+
 it('lifts a global pause when a 200 shows the key is accepted, and sends while it was active', function (): void {
     $directory = tempDirectory();
     $http = new FakeHttpClient(sendTestResponse(200), sendTestResponse(200));

@@ -36,6 +36,7 @@ final readonly class TestReport
      * @param  ?int  $oldestWaitSeconds  How long the oldest waiting item has waited.
      * @param  list<array{scope: string, reason: string}>  $lifted  Pauses a 200 lifted, `scope` being `everything` or a type.
      * @param  list<array{scope: string, reason: string, seconds: int}>  $pauses  Pauses still active after the lifting, with their seconds left.
+     * @param  ?string  $masterSwitchWord  What the master switch holds, when that is neither true nor false.
      */
     public function __construct(
         public ?string $keyPreview,
@@ -49,6 +50,7 @@ final readonly class TestReport
         public ?int $oldestWaitSeconds,
         public array $lifted,
         public array $pauses,
+        public ?string $masterSwitchWord = null,
     ) {}
 
     /**
@@ -158,7 +160,9 @@ final readonly class TestReport
     private function stop(bool $fromEnvironment): ?string
     {
         if (! $this->masterSwitchOn) {
-            return ($fromEnvironment ? 'RANETRACE_ENABLED' : 'The enabled setting').' is false, so nothing new is captured and this test sends nothing.';
+            return ($fromEnvironment ? 'RANETRACE_ENABLED' : 'The enabled setting')
+                .($this->masterSwitchWord === null ? ' is false' : " is '{$this->masterSwitchWord}', which is not true or false")
+                .', so nothing new is captured and this test sends nothing.';
         }
 
         if ($this->keyPreview !== null) {

@@ -94,6 +94,7 @@ final class TestRun
             oldestWaitSeconds: $oldest === null ? null : max(0, time() - $oldest),
             lifted: $lifted,
             pauses: $this->activePauses(),
+            masterSwitchWord: $this->unreadWord('enabled', 'RANETRACE_ENABLED'),
         );
     }
 
@@ -102,6 +103,17 @@ final class TestRun
         $until = strtotime($pausedUntil);
 
         return $until === false ? 0 : max(1, $until - time());
+    }
+
+    /**
+     * What a switch holds that is neither true nor false, or null. The
+     * configuration names it after where it was set.
+     */
+    private function unreadWord(string $dotKey, string $variable): ?string
+    {
+        $unread = $this->config->unreadSwitches();
+
+        return $unread[$dotKey] ?? $unread[$variable] ?? null;
     }
 
     /**
@@ -118,7 +130,7 @@ final class TestRun
     private function test(string $type, bool $keyRefused, array &$lifted): TestResult
     {
         if ($this->config->get($type.'.enabled') !== true) {
-            return TestResult::skipped();
+            return TestResult::skipped($this->unreadWord($type.'.enabled', 'RANETRACE_'.mb_strtoupper($type, encoding: 'UTF-8').'_ENABLED'));
         }
 
         if ($keyRefused) {
