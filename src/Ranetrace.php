@@ -42,6 +42,10 @@ use Throwable;
  * shutdown means telemetry leaves the process even in the simplest deployment;
  * `bin/ranetrace-flush` on a schedule is the better arrangement, and the two
  * compose safely because the buffer is locked and drained atomically.
+ *
+ * That flush runs after every shutdown function registered before the shutdown
+ * began, so the process that captured a fatal error, or anything the host
+ * captures in a shutdown function of its own, also sends it.
  */
 final class Ranetrace
 {
@@ -69,6 +73,8 @@ final class Ranetrace
 
     private ?HttpClientInterface $http = null;
 
+    private bool $shutdownFlushPending = false;
+
     /**
      * @param  array<string, mixed>  $config
      *
@@ -78,9 +84,28 @@ final class Ranetrace
     {
         $this->config = new Config($config);
 
-        if ($this->config->get('flush_on_shutdown') === true) {
-            register_shutdown_function($this->flushQuietly(...));
+        if ($this->config->get('flush_on_shutdown') !== true) {
+            return;
         }
+
+        $this->shutdownFlushPending = true;
+
+        // Shutdown functions run in the order they were registered, and this
+        // one is registered before the SDK's fatal reporter and most of the
+        // host's. One registered during shutdown goes to the end of the line.
+        register_shutdown_function(function (): void {
+            register_shutdown_function($this->flushOnShutdown(...));
+        });
+    }
+
+    /**
+     * A host's shutdown function that calls `exit()` cancels every one after
+     * it, the flush included. PHP still runs destructors then, so a flush that
+     * has not run by now runs here.
+     */
+    public function __destruct()
+    {
+        $this->flushOnShutdown();
     }
 
     /**
@@ -261,6 +286,17 @@ final class Ranetrace
         $this->http = $http;
 
         return $this;
+    }
+
+    private function flushOnShutdown(): void
+    {
+        if (! $this->shutdownFlushPending) {
+            return;
+        }
+
+        $this->shutdownFlushPending = false;
+
+        $this->flushQuietly();
     }
 
     private function httpClient(): HttpClientInterface

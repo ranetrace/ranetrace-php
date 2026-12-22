@@ -109,7 +109,7 @@ Keep each `*_TIMEOUT` at 8 seconds or more. The server takes up to 8 seconds ove
 Two things are not automatic. Without either, the SDK captures or delivers nothing.
 
 1. **`$ranetrace->registerErrorHandlers();`** installs `set_exception_handler` (chains the previous handler; rethrows when there was none, so PHP's own uncaught-exception output and non-zero exit survive) and a `register_shutdown_function` for fatals (`E_ERROR`, `E_PARSE`, `E_CORE_ERROR`, `E_COMPILE_ERROR`). `set_error_handler` is deliberately not installed: notices, warnings and deprecations are out of scope. `report()` works without any of this.
-2. **A flush path.** Captured items sit in the file spool until a flush ships them. `flush_on_shutdown` is `true` by default, which covers the simplest deployment. For steady throughput add cron:
+2. **A flush path.** Captured items sit in the file spool until a flush ships them. `flush_on_shutdown` is `true` by default, which covers the simplest deployment. That flush runs after every shutdown function registered before the shutdown began, your own included, so a fatal error and anything they capture are sent by the same process. For steady throughput add cron:
 
 ```cron
 * * * * * /path/to/app/vendor/bin/ranetrace-flush >/dev/null 2>&1

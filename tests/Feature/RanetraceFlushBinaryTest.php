@@ -136,6 +136,40 @@ it('drains on shutdown by default', function (): void {
         ->and(internalLogContents($directory))->toContain('Network error during batch send');
 });
 
+/**
+ * Shutdown functions run in the order they were registered, and `init()` comes
+ * first in a bootstrap: before the SDK's own fatal reporter, and before
+ * anything the host registers.
+ */
+it('sends what is captured while the process shuts down from that same process', function (string $script, string $path, string $message): void {
+    $directory = tempDirectory();
+
+    $run = againstFakeApi(static fn (array $api): array => runPhp(
+        ['-r', 'require "vendor/autoload.php"; $ranetrace = Ranetrace\Php\Ranetrace::init(); '.$script],
+        array_merge(flushEnvironment($directory), $api),
+    ));
+
+    expect(array_column($run['requests'], 'path'))->toBe([$path])
+        ->and($run['requests'][0]['body'])->toContain($message)
+        ->and(glob($directory.'/*.json'))->toBe([$directory.'/state.json']);
+})->with([
+    'a fatal error' => [
+        '$ranetrace->registerErrorHandlers(); function twice(): void {} eval("function twice(): void {}");',
+        '/v1/errors/store',
+        'Cannot redeclare function twice()',
+    ],
+    'an event tracked in a shutdown function of the host' => [
+        'register_shutdown_function(fn () => $ranetrace->trackEvent("late_event"));',
+        '/v1/events/store',
+        'late_event',
+    ],
+    'an event tracked before a shutdown function of the host that calls exit' => [
+        'register_shutdown_function(function () use ($ranetrace): void { $ranetrace->trackEvent("late_event"); exit; });',
+        '/v1/events/store',
+        'late_event',
+    ],
+]);
+
 it('leaves the buffer alone on shutdown when the flush is disabled', function (): void {
     $directory = tempDirectory();
     spoolItem($directory);
