@@ -475,26 +475,17 @@ final class SecretScrubber implements Scrubber
 
     /**
      * Redact the sensitive query parameters of a fragment-free URL, leaving
-     * every other byte of it exactly as it was.
+     * every other byte of it exactly as it was. The query is what follows the
+     * first `?`, not what `parse_url()` makes of it: that gives up on a URL
+     * with an odd host or port, and the query would ship as it was.
      */
     private function scrubUrlQuery(string $url): string
     {
-        $query = parse_url($url, PHP_URL_QUERY);
-        if (! is_string($query) || $query === '') {
-            return $url;
-        }
+        [$beforeQuery, $query] = array_pad(explode('?', $url, 2), 2, null);
 
-        $scrubbed = $this->scrubQuery($query, $this->sensitiveFragments());
-        if ($scrubbed === $query) {
-            return $url;
-        }
-
-        $queryStart = mb_strpos($url, '?', encoding: 'UTF-8');
-        if ($queryStart === false) {
-            return $url;
-        }
-
-        return mb_substr($url, 0, $queryStart, encoding: 'UTF-8').'?'.$scrubbed;
+        return $query === null
+            ? $url
+            : $beforeQuery.'?'.$this->scrubQuery($query, $this->sensitiveFragments());
     }
 
     /**
@@ -579,9 +570,9 @@ final class SecretScrubber implements Scrubber
      * Recursively apply {@see scrubUrlValue()} and then the value pass to
      * every string value, leaving all other values untouched.
      *
-     * The value pass runs last because {@see scrubUrl()} reads the query with
-     * `parse_url()`, which gives up on the `[` of a placeholder in a URL's
-     * userinfo and would then leave the query unscrubbed.
+     * The value pass runs last so that a callable in $sensitiveValues is
+     * handed the URL as it was recorded, without a placeholder in it that a
+     * router could trip over.
      *
      * @param  array<int, string>|(callable(string): (array<int, string>|null))|null  $sensitiveValues
      */

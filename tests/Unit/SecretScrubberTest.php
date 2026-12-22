@@ -2255,6 +2255,22 @@ test('a resolver that throws leaves the path unscrubbed instead of breaking the 
         ->and(internalLogContents($directory))->toContain('the router is not booted');
 });
 
+test('scrubUrl redacts the query of a url php cannot parse', function (string $url, string $expected): void {
+    // parse_url() answers false for each of these, and a browser or a client
+    // still reports them.
+    expect(scrubber()->scrubUrl($url))->toBe($expected);
+})->with([
+    'a port that is not a number' => ['https://a.test:abc/x?token=abc&page=2', 'https://a.test:abc/x?token=[REDACTED]&page=2'],
+    'a port out of range' => ['https://a.test:99999/x?token=abc', 'https://a.test:99999/x?token=[REDACTED]'],
+    'no host' => ['http:///x?token=abc', 'http:///x?token=[REDACTED]'],
+]);
+
+test('scrubUrl keeps every byte of a query it redacts nothing in or around', function (): void {
+    expect(scrubber()->scrubUrl("https://a.test/x?q=a\tb&token=abc"))->toBe("https://a.test/x?q=a\tb&token=[REDACTED]")
+        ->and(scrubber()->scrubUrl('https://a.test/x?'))->toBe('https://a.test/x?')
+        ->and(scrubber()->scrubUrl('https://a.test:99999/x?page=2'))->toBe('https://a.test:99999/x?page=2');
+});
+
 test('scrubUrl redacts a query-shaped fragment', function (string $url, string $expected): void {
     // The OAuth implicit flow puts the grant in the fragment, so the fragment
     // is read like a query.
