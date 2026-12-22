@@ -416,21 +416,34 @@ test('the value of an array parameter with a sensitive name is redacted in text'
     'a ternary' => ['is_array($token) ? $token[1] : $text', 'is_array($token) ? $token[1] : $text'],
 ]);
 
-test('scrubSource leaves the text in a blade component with a sensitive word in its name', function (string $line, string $expected): void {
-    expect(scrubSourceLine($line))->toBe($expected);
+test('scrubSource leaves only a label in a blade component with a sensitive word in its name', function (string $content, bool $stays): void {
+    expect(scrubSourceLine("<x-app.confirms-password wire:then=\"on\">{$content}</x-app.confirms-password>"))
+        ->toBe('<x-app.confirms-password wire:then="on">'.($stays ? $content : '[REDACTED]').'</x-app.confirms-password>');
 })->with([
-    'a label' => ['<x-app.confirms-password wire:then="on">Turn on</x-app.confirms-password>', '<x-app.confirms-password wire:then="on">Turn on</x-app.confirms-password>'],
-    'one word' => ['<x-password-hint>Confirm</x-password-hint>', '<x-password-hint>Confirm</x-password-hint>'],
-    'an echo' => ['<x-api-token>{{ $label2 }}</x-api-token>', '<x-api-token>{{ $label2 }}</x-api-token>'],
-    'a component in it' => ['<x-confirms-password><x-button>Go</x-button></x-confirms-password>', '<x-confirms-password><x-button>Go</x-button></x-confirms-password>'],
-    'a component nothing closes' => ['<x-confirms-password>Turn on', '<x-confirms-password>Turn on'],
-    'a secret in a header of that name' => ['<x-api-key>S3cr3t</x-api-key><x-api-key>abcdefghijklmnop</x-api-key>', '<x-api-key>[REDACTED]</x-api-key><x-api-key>[REDACTED]</x-api-key>'],
-    'a secret in an element in it' => ['<x-confirms-password><password>Hunter</password></x-confirms-password>', '<x-confirms-password><password>[REDACTED]</password></x-confirms-password>'],
-    'another element' => ['<password>Turn on</password>', '<password>[REDACTED]</password>'],
+    'words' => ["Don't ask again, please!", true],
+    'one word' => ['Herstel', true],
+    'a word with a digit' => ['Turn on S3cr3t', false],
+    'a long word' => ['abcdefghijklmnop', false],
+    'a scheme' => ['Bearer abcdef', false],
+    'a scheme behind a word' => ['Send Basic abcdef', false],
+    'a cdata section' => ['<![CDATA[abcdef]]>', false],
+    'an element' => ['<v>abcdef</v>', false],
+    'a bracket' => ['abc(def', false],
+    'an echo' => ['{{ $label }}', false],
 ]);
 
-test('what a header holds that is written as an element is redacted in a message', function (): void {
-    expect(scrubber()->scrubString('<x-api-key>Hunter two</x-api-key>'))->toBe('<x-api-key>[REDACTED]</x-api-key>');
+test('scrubSource redacts what a header holds that is written as an element', function (string $element, string $expected): void {
+    expect(scrubSourceLine($element))->toBe($expected);
+})->with([
+    'a scheme and a token' => ['<x-api-key>Bearer abc123</x-api-key>', '<x-api-key>[REDACTED]</x-api-key>'],
+    'a cdata section' => ['<x-auth-token><![CDATA[abc123]]></x-auth-token>', '<x-auth-token>[REDACTED]</x-auth-token>'],
+    'an element' => ['<x-api-key><v>abc123</v></x-api-key>', '<x-api-key>[REDACTED]</x-api-key>'],
+    'a bracket' => ['<x-api-key>abc(123</x-api-key>', '<x-api-key>[REDACTED]</x-api-key>'],
+    'words' => ['<x-access-token>Hunter two</x-access-token>', '<x-access-token>[REDACTED]</x-access-token>'],
+]);
+
+test('the text in a component with a sensitive word in its name is redacted in a message', function (): void {
+    expect(scrubber()->scrubString('<x-app.password>Hunter two</x-app.password>'))->toBe('<x-app.password>[REDACTED]</x-app.password>');
 });
 
 test('what an xml element or attribute with a sensitive name holds is redacted', function (string $text, string $expected): void {

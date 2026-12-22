@@ -66,6 +66,9 @@ final readonly class SecretMarkupRedactor
      */
     private const string ESCAPED_QUOTED = '(?:[^&"\'\\\\]++|(?!\k<quote>)(?:\\\\++|[&"\']))*+';
 
+    /** Text that is only words of letters, none of them long or the scheme of a credential. */
+    private const string LABEL = '/^(?:(?!(?:bearer|basic|digest)\b)[a-z\x80-\xff\'\-]{1,15}+[.,:!?]?+(?:\s++|$))++$/iD';
+
     public function __construct(
         private SensitiveNames $names,
     ) {}
@@ -192,9 +195,9 @@ final readonly class SecretMarkupRedactor
 
     /**
      * {@see redact()} for the elements whose angle brackets match $opening
-     * and $closing. In source a name with `x-` in front is that of a Blade
-     * component more often than of a header, `<x-confirms-password>Turn on`. So
-     * there only a word that can be a secret is redacted in one.
+     * and $closing. In source the label in a Blade component stays,
+     * `<x-app.confirms-password>Turn on`, see {@see LABEL}. The dot in the name
+     * tells it from a header, `<x-api-key>`.
      *
      * @throws UnexpectedValueException when PCRE gives up
      */
@@ -213,7 +216,7 @@ final readonly class SecretMarkupRedactor
 
             if ($content === ''
                 || $this->names->isWrittenTokenCount($name, $content)
-                || ($readsCode && str_starts_with($name, 'x-') && Pcre::match('/^(?=\D*+\d|.{16})[^\s<>{}()]++$/Ds', $content) === null)) {
+                || ($readsCode && Pcre::matchAt('/\Gx-[\w\-]++\./', $name, 0) !== '' && Pcre::match(self::LABEL, $content) !== null)) {
                 continue;
             }
 
