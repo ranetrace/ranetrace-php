@@ -1329,6 +1329,39 @@ test('a value that a condition compares a sensitive column with is redacted', fu
     'a value like a placeholder' => ['`token` like :S3cr3t', '`token` like [REDACTED]'],
 ]);
 
+test('a value stays only when all of it holds no secret', function (string $value, string $expected): void {
+    expect(scrubber()->scrubString("select * from t where a.token <> {$value} and id = 1"))->toBe("select * from t where a.token <> {$expected} and id = 1");
+})->with([
+    'a blank in front, in quotes' => ["' S3cr3t'", "'[REDACTED]'"],
+    'a semicolon in front, in quotes' => ["';S3cr3t'", "'[REDACTED]'"],
+    'a semicolon in front' => [';S3cr3t', '[REDACTED]'],
+    'a placeholder in front' => ['? S3cr3t', '[REDACTED]'],
+    'null in front' => ['null S3cr3t', '[REDACTED]'],
+    'a column in front' => ['b.token S3cr3t', '[REDACTED]'],
+    'a column in quotes in front' => ['"b"."token" S3cr3t', '[REDACTED]'],
+    'an empty string joined to it' => ["'' || 'S3cr3t'", "'' || '[REDACTED]'"],
+    'a placeholder with a type' => ['?::text', '?::text'],
+    'nothing' => ['', ''],
+]);
+
+test('both values of a between are redacted, in a message and in source', function (string $values, string $expected): void {
+    $statement = "select 1 where token between {$values} and id = 1";
+
+    expect(scrubber()->scrubString($statement))->toBe("select 1 where token between {$expected} and id = 1")
+        ->and(scrubSourceLine($statement))->toBe("select 1 where token between {$expected} and id = 1");
+})->with([
+    'strings' => ["'S3cr3t' and '0th3r'", "'[REDACTED]' and '[REDACTED]'"],
+    'a call first' => ["lower('S3cr3t') and '0th3r'", "lower([REDACTED]) and '[REDACTED]'"],
+    'calls' => ["lower('S3cr3t') and trim('0th3r')", 'lower([REDACTED]) and trim([REDACTED])'],
+    'brackets' => ["('S3cr3t') and ('0th3r')", '([REDACTED]) and ([REDACTED])'],
+    'a type first' => ["'S3cr3t'::varchar(9) and '0th3r'", "'[REDACTED]'::varchar(9) and '[REDACTED]'"],
+    'strings that are joined' => ["'S3' || 'cr3t' and '0th' || '3r'", "'[REDACTED]' || '[REDACTED]' and '[REDACTED]' || '[REDACTED]'"],
+    'a placeholder first' => ["? and '0th3r'", "? and '[REDACTED]'"],
+    'a call of a placeholder first' => ["lower(?) and lower('0th3r')", 'lower(?) and lower([REDACTED])'],
+    'an empty string first' => ["'' and '0th3r'", "'' and '[REDACTED]'"],
+    'a placeholder last' => ["'S3cr3t' and ?", "'[REDACTED]' and ?"],
+]);
+
 test('the value that is compared ends where the text around the statement goes on', function (string $text, string $expected): void {
     expect(scrubber()->scrubString($text))->toBe($expected);
 })->with([
@@ -1365,6 +1398,9 @@ test('scrubSource redacts the literal that a sensitive column is compared with',
     'escaped quotes' => ['\'where token <> \\\'S3cr3t\\\'\'', '\'where token <> \\\'[REDACTED]\\\'\''],
     'a doubled quote' => ["where token <> 'S3''cr3t'", "where token <> '[REDACTED]'"],
     'a tuple' => ["->whereRaw(\"(email, token) in (('a', 'S3cr3t'))\")", '->whereRaw("(email, token) in ([REDACTED])")'],
+    'a blank in front' => ["where token <> ' S3cr3t' and token <> ';S3cr3t'", "where token <> '[REDACTED]' and token <> '[REDACTED]'"],
+    'a variable with more behind it' => ['"where token like \'" . $term . "S3cr3t\'"', '"where token like \'[REDACTED]\'"'],
+    'a variable before a second value' => ["where token between \$from and 'S3cr3t'", "where token between \$from and '[REDACTED]'"],
     'a variable' => ['"where token like \'%{$term}%\' and token <> \'$x\'"', '"where token like \'%{$term}%\' and token <> \'$x\'"'],
     'a variable that is joined' => ['"where token like \'" . $term . "\'"', '"where token like \'" . $term . "\'"'],
     'code' => ['if ($a and $token > 5 && (token < limit))', 'if ($a and $token > 5 && (token < limit))'],
@@ -3014,6 +3050,12 @@ test('scrubString stays linear on long runs of word characters', function (Closu
         fn (int $scale): array => [
             'where '.str_repeat("token like 'x ", 2_500 * $scale).'x',
             'where token like [REDACTED]',
+        ],
+    ],
+    'comparisons with a string and nothing behind it' => [
+        fn (int $scale): array => [
+            'where '.str_repeat("`token` <> 'x' ", 2_500 * $scale),
+            'where '.str_repeat("`token` <> '[REDACTED]' ", 2_500 * $scale),
         ],
     ],
     'comparisons with an open bracket' => [

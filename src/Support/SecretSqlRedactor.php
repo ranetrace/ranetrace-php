@@ -89,6 +89,9 @@ final class SecretSqlRedactor
     private const string COMPARISON = '~(?<![\w$])(?:[ir]?like|regexp(?:\s++binary\b)?+|similar\s++to|sounds\s++like|is\s++(?:not\s++)?+distinct\s++from|(?<between>between)|against(?=\s*+\())(?![\w.])'
         .'|(?<![-=<>!:&|?*+/\~%^])(?:<=>|<>|<=|>=|[<>]|&lt;(?:=?&gt;|=)?|&gt;=?|(?<=[)\'\s])(?<equals>!?=))(?![=>]|&gt;)|(?<=\s)!?\~\~?\*?(?=\s)~i';
 
+    /** The type Postgres reads a value or a column as. */
+    private const string CAST = '::\w++(?:\s++varying)?+(?:\(\d++\))?+';
+
     /** What a statement has before the first condition in it. */
     private const string CONDITION = '~(?<![\w$])(?:where|having|join|case)(?!\w)~i';
 
@@ -96,7 +99,7 @@ final class SecretSqlRedactor
      * What follows a value without quotes, which can hold blanks itself. A
      * double quote is that of the JSON string the statement is in.
      */
-    private const string VALUE_END = '~\s*+(?:$|[\r\n]|;(?:\s|$)|(?<=\s)(?:and|or|xor|&&|\|\||order|group|having|limit|offset|union|for|returning|on|fetch|where|when|then|else|end|as|asc|desc|escape|collate|(?:inner|left|right|cross)\s++join)(?!\w)'
+    private const string VALUE_END = '~\s*+(?:$|[\r\n]|;(?:\s|$)|(?<=\s)(?:and|or|xor|&&|order|group|having|limit|offset|union|for|returning|on|fetch|where|when|then|else|end|as|asc|desc|escape|collate|(?:inner|left|right|cross)\s++join)(?!\w)'
         .'|(?<=\s)(?:\(Connection:|'.self::TEXT_AFTER.')|\\\\*+"(?:$|,\s*+\\\\*+"|[}\]]))~iD';
 
     /**
@@ -522,8 +525,9 @@ final class SecretSqlRedactor
     }
 
     /**
-     * What a condition compares a sensitive column with: one value, both of a
-     * `between`, or the list behind a tuple. A plain `=` or `!=` behind the
+     * What a condition compares a sensitive column with: a value, one joined to
+     * it (`'a' || 'b'`), the second one of a `between`, or the list behind a
+     * tuple. A plain `=` or `!=` behind the
      * bare name of a column is left to {@see SecretTextRedactor}.
      *
      * Outside source nothing is read before the first word that starts a
@@ -556,9 +560,9 @@ final class SecretSqlRedactor
                 continue;
             }
 
-            $values = ($matches['between'][1] ?? -1) >= 0 ? 2 : 1;
+            $joiner = ($matches['between'][1] ?? -1) >= 0 ? '(?:\|\||\+|(?<=\s)and\s)' : '(?:\|\||\+)';
 
-            while ($values > 0) {
+            do {
                 $search += strspn($text, " \t\r\n", $search);
                 [$valueStart, $valueEnd] = $readsCode
                     ? $this->sourceComparedValue($text, $search, $column)
@@ -570,11 +574,10 @@ final class SecretSqlRedactor
                     $offset = $valueEnd;
                 }
 
-                $search = $valueEnd;
-                $and = Pcre::matchAt('/(*NO_START_OPT)\G\\\\?["\']?\s++and\s/i', $text, $search);
-                $search += mb_strlen($and, '8bit');
-                $values = $and === '' ? 0 : $values - 1;
-            }
+                $joined = Pcre::matchAt('/(*NO_START_OPT)\G[,)\]}"\'\\\\.]*+(?:'.self::CAST.')?+\s*+'.$joiner.'/i', $text, $valueEnd);
+                $search = $valueEnd + mb_strlen($joined, '8bit');
+                $joiner = $joined !== '' && ctype_space($joined[-1]) ? '(?:\|\||\+)' : $joiner;
+            } while ($joined !== '');
         }
 
         return $redacted.mb_substr($text, $offset, null, '8bit');
@@ -605,7 +608,8 @@ final class SecretSqlRedactor
      * a subquery, `null` or a number of tokens.
      *
      * A value without quotes can hold a blank, a comma or a bracket, so it
-     * goes on to what follows a value in a statement. $quotes says which
+     * goes on to what follows a value in a statement, and it stays only when
+     * all of it is no secret. $quotes says which
      * quotes still end something further on, so that no search to the end of
      * the text is repeated, and $brackets is what {@see listEnd()} keeps.
      *
@@ -628,22 +632,13 @@ final class SecretSqlRedactor
 
             $end = $this->listEnd($text, $start, $brackets);
 
-            return $this->holdsNoValue(mb_substr($text, $start, $end - $start, '8bit'), $column, readsCode: false) ? [$start, $start] : [$start, $end];
-        }
-
-        $word = mb_rtrim(mb_substr($text, $offset, strcspn($text, " \t\r\n;", $offset), '8bit'), ',)]}"\'\\.', '8bit');
-        $end = $offset + mb_strlen($word, '8bit');
-
-        if ($word === ''
-            || $this->holdsOnlyPlaceholders(Pcre::replace(['/::\w++$/D' => ''], $word), $column)
-            || $this->names->isWrittenTokenCount($column, $word)
-            || Pcre::matchAt('/\G(?:null|true|false|(?:`[\w\-]++`\.)*+`[\w\-]++`?|(?:"[\w\-]++"\.)++"[\w\-]++|(?:\[\w++\]\.)++\[\w++|(?:\w++\.)++'.preg_quote($column, '/').')$/iD', $word, 0) !== '') {
-            return [$end, $end];
+            return $this->holdsNoValue(mb_substr($text, $start, $end - $start, '8bit'), $column, readsCode: false) ? [$end, $end] : [$start, $end];
         }
 
         $quote = Pcre::matchAt('/(*NO_START_OPT)\G\\\\*+["\']/', $text, $offset);
 
-        if ($quote !== '' && $quotes[$quote[-1]]) {
+        // Two names in quotes with a dot between them are a column, not a string.
+        if ($quote !== '' && $quotes[$quote[-1]] && Pcre::matchAt('/(*NO_START_OPT)\G"[\w\-]++"\."/', $text, $offset) === '') {
             $start = $offset + mb_strlen($quote, '8bit');
             $quotePattern = preg_quote($quote, '/');
 
@@ -657,14 +652,23 @@ final class SecretSqlRedactor
             $quotes[$quote[-1]] = false;
         }
 
-        $end = Pcre::match(self::VALUE_END, $text, $offset + 1)[0][1] ?? mb_strlen($text, '8bit');
+        $end = Pcre::match(self::VALUE_END, $text, $offset)[0][1] ?? mb_strlen($text, '8bit');
+        $value = mb_rtrim(mb_substr($text, $offset, $end - $offset, '8bit'), ',)]}"\'\\.', '8bit');
+        $end = $offset + mb_strlen($value, '8bit');
 
-        return [$offset, $offset + mb_strlen(mb_rtrim(mb_substr($text, $offset, $end - $offset, '8bit'), ',)]}"\'\\.', '8bit'), '8bit')];
+        if ($value === ''
+            || $this->holdsOnlyPlaceholders(Pcre::replace(['/'.self::CAST.'$/D' => ''], $value), $column)
+            || $this->names->isWrittenTokenCount($column, $value)
+            || Pcre::matchAt('/\G(?:null|true|false|(?:`[\w\-]++`\.)*+`[\w\-]++`?|(?:"[\w\-]++"\.)++"[\w\-]++|(?:\[\w++\]\.)++\[\w++|(?:\w++\.)++'.preg_quote($column, '/').')$/iD', $value, 0) !== '') {
+            return [$end, $end];
+        }
+
+        return [$offset, $end];
     }
 
     /**
-     * {@see comparedValue()} in source, where a value is a literal that holds
-     * more than a variable, or the brackets of a call with one in them.
+     * {@see comparedValue()} in source, where only a literal that holds more
+     * than a variable, or the brackets of a call with one in them, is redacted.
      *
      * @return array{0: int, 1: int}
      *
@@ -676,31 +680,42 @@ final class SecretSqlRedactor
 
         if ($call !== '') {
             $start = $offset + mb_strlen($call, '8bit');
+
+            if (Pcre::matchAt('/(*NO_START_OPT)\G\s*+select\b/i', $text, $start) !== '') {
+                return [$start, $start];
+            }
+
             $end = $this->sourceList($text, $start)[1] ?? $start;
             $list = mb_substr($text, $start, $end - $start, '8bit');
 
-            return strpbrk($list, '"\'') === false || $this->holdsNoValue($list, $column, readsCode: true) ? [$start, $start] : [$start, $end];
+            return strpbrk($list, '"\'') === false || $this->holdsNoValue($list, $column, readsCode: true) ? [$end, $end] : [$start, $end];
         }
 
         $literal = Pcre::matchAt(self::SOURCE_LITERAL, $text, $offset);
 
+        if ($literal === '') {
+            $end = $offset + mb_strlen(Pcre::matchAt('/(*NO_START_OPT)\G(?:\?|\{\$[^{}\r\n]++\}|[$:@]?+\w++(?:->\w++|\.\w++)*+)/', $text, $offset), '8bit');
+
+            return [$end, $end];
+        }
+
         // A quote that is doubled is part of the literal.
-        while ($literal !== '' && ($text[$offset + mb_strlen($literal, '8bit')] ?? '') === $literal[0] && ($more = Pcre::matchAt(self::SOURCE_LITERAL, $text, $offset + mb_strlen($literal, '8bit'))) !== '') {
+        while (($text[$offset + mb_strlen($literal, '8bit')] ?? '') === $literal[0] && ($more = Pcre::matchAt(self::SOURCE_LITERAL, $text, $offset + mb_strlen($literal, '8bit'))) !== '') {
             $literal .= $more;
         }
 
-        $quote = ($literal[0] ?? '') === '\\' ? 2 : 1;
+        $quote = $literal[0] === '\\' ? 2 : 1;
         $start = $offset + $quote;
         $end = $offset + mb_strlen($literal, '8bit') - $quote;
 
-        if ($end <= $start) {
-            return [$offset, $offset];
+        if ($end === $start) {
+            return [$end, $end];
         }
 
         $content = mb_substr($text, $start, $end - $start, '8bit');
 
         // Of a variable joined to the statement, `'" . $token . "'`, the quotes look like a literal.
-        $isCode = Pcre::matchAt('/(*NO_START_OPT)\G["\']?\s*+[.+]\s/', $content, 0) !== ''
+        $isCode = Pcre::matchAt('/(*NO_START_OPT)\G["\']?\s*+[.+]\s++(?:\$|[\w\\\\]++(?:\(|::))[^"\']*+["\']?$/D', $content, 0) !== ''
             || Pcre::matchAt('/\G[?%_\s]++$/D', $content, 0) !== ''
             || $this->isVariable(mb_trim($content, '%_', '8bit'));
 
@@ -741,7 +756,7 @@ final class SecretSqlRedactor
 
         $before = mb_substr($text, max(0, $end - self::COLUMN_REACH), min($end, self::COLUMN_REACH), '8bit');
         $suffix = str_contains($before, '::') || mb_stripos($before, 'collate', encoding: '8bit') !== false
-                    ? Pcre::match('/(?:::\w++(?:\s++varying)?+(?:\(\d++\))?+|\scollate\s++["\w.\-]++)$/Di', $before)[0][0] ?? ''
+                    ? Pcre::match('/(?:'.self::CAST.'|\scollate\s++["\w.\-]++)$/Di', $before)[0][0] ?? ''
             : '';
         $end = $this->blanksBefore($text, $end - mb_strlen($suffix, '8bit'));
 
