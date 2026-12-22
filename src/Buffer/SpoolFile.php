@@ -54,10 +54,8 @@ final class SpoolFile
     private const int CHUNK_BYTES = 65_536;
 
     /**
-     * The memory the items of one read may take once they are decoded. A flush
-     * needs up to 10 MB more to encode them and send them, and has to get
-     * through under a `memory_limit` of 128 MB, also at the end of a web
-     * request.
+     * The memory the items of one read may take once they are decoded, in a
+     * process that has plenty left, see {@see memoryForItems()}.
      */
     private const int MAX_READ_MEMORY = 25_165_824;
 
@@ -321,6 +319,7 @@ final class SpoolFile
         $lines = 0;
         $unreadable = 0;
         $failed = false;
+        $maxMemory = self::memoryForItems();
 
         fseek($this->handle, $this->head);
 
@@ -335,7 +334,7 @@ final class SpoolFile
 
             $needed = self::memoryToDecode($line);
 
-            if ($envelopes !== [] && ($bytes + $length > ($maxBytes ?? PHP_INT_MAX) || $memory + $needed > self::MAX_READ_MEMORY)) {
+            if ($envelopes !== [] && ($bytes + $length > ($maxBytes ?? PHP_INT_MAX) || $memory + $needed > $maxMemory)) {
                 break;
             }
 
@@ -584,6 +583,22 @@ final class SpoolFile
             'cut_from' => is_string($header['cut_from'] ?? null) ? $header['cut_from'] : null,
             'joined' => is_string($header['joined'] ?? null) ? $header['joined'] : null,
         ];
+    }
+
+    /**
+     * The memory the items of one read may take. A flush at the end of a web
+     * request gets what the application left of `memory_limit`, and needs up to
+     * twice as much again to encode the items and send them.
+     */
+    private static function memoryForItems(): int
+    {
+        $limit = ini_parse_quantity((string) ini_get('memory_limit'));
+
+        if ($limit <= 0) {
+            return self::MAX_READ_MEMORY;
+        }
+
+        return min(self::MAX_READ_MEMORY, intdiv(max(0, $limit - memory_get_usage()), 3));
     }
 
     /**

@@ -402,3 +402,23 @@ it('sends from a queue of more than one batch while the disk is full', function 
 
     expect($run['stdout'])->toBe('[true,true]');
 });
+
+/**
+ * The flush at the end of a web request gets what the application left.
+ */
+it('takes no more than fits in what the application left of the memory limit', function (): void {
+    $directory = tempDirectory();
+    writeSpool($directory, 'errors', array_map(static fn (int $index): array => [
+        'id' => 'item-'.$index,
+        'data' => ['context' => array_fill(0, 9_900, [1])],
+        'timestamp' => 1,
+    ], range(1, 30)));
+
+    $run = runPhp(['-d', 'memory_limit=128M', crashScript($directory, <<<'PHP'
+        $application = str_repeat('x', 108_000_000);
+        $ranetrace->flush();
+        echo $ranetrace->buffer()->count('errors'), ' ', ($ranetrace->pauses()->featurePause('errors') ?? [])['reason'] ?? 'no send';
+        PHP)]);
+
+    expect($run['stdout'])->toBe('30 network');
+});
