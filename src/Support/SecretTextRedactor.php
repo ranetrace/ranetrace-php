@@ -869,9 +869,8 @@ final class SecretTextRedactor
      */
     private function tokenDetailsAt(string $text, int $offset): ?array
     {
-        $quote = '(?:\\\\*+["\']|'.self::ENTITY_QUOTE.'|\\\\++'.self::UNICODE_QUOTE.')';
         $details = Pcre::matchAt(
-            '/(*NO_START_OPT)\G[{\[]\s*+(?:'.$quote.'[\w.\-]++'.$quote.'\s*+(?::|=>)\s*+'.SensitiveNames::COUNT.'\s*+(?:,\s*+|(?=[}\]]))){0,'.self::MAX_TOKEN_DETAILS.'}+[}\]]/i',
+            '/(*NO_START_OPT)\G[{\[]\s*+(?:'.self::WRITTEN_QUOTE.'[\w.\-]++'.self::WRITTEN_QUOTE.'\s*+(?::|=>)\s*+'.SensitiveNames::COUNT.'\s*+(?:,\s*+|(?=[}\]]))){0,'.self::MAX_TOKEN_DETAILS.'}+[}\]]/i',
             $text,
             $offset,
         );
@@ -880,7 +879,7 @@ final class SecretTextRedactor
             return null;
         }
 
-        $names = Pcre::matchAll('/'.$quote.'([\w.\-]++)/i', $details);
+        $names = Pcre::matchAll('/'.self::WRITTEN_QUOTE.'([\w.\-]++)/i', $details);
 
         return array_all($names[1], $this->names->nameTokenDetail(...)) ? [$details, $offset + mb_strlen($details, '8bit'), null] : null;
     }
@@ -1170,7 +1169,7 @@ final class SecretTextRedactor
      */
     private function keyClose(bool $fallbackFollows = true): string
     {
-        return '(?:'.self::ENTITY_QUOTE.'|\\\\++'.self::UNICODE_QUOTE.'|(?:\\\\++(?=["\']))?+'.self::KEY_QUOTE.'?)'.$this->messageKeyGuard()
+        return '(?:'.self::WRITTEN_QUOTE.'|`?)'.$this->messageKeyGuard()
             .'(?:\]|'.self::PROPERTY_VISIBILITY.'|(?<=["\'])[ \t]*+\)'.($fallbackFollows ? '(?=\s*+\?[?:])' : '').')?';
     }
 
