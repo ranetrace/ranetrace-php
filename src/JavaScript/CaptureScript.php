@@ -110,7 +110,10 @@ final class CaptureScript
      * rate of 1.0 spelled as a float, so the emitted config reads as what it is.
      * JSON_UNESCAPED_SLASHES leaves the endpoint URL readable; the usual reason
      * to escape a slash is `</script>`, and JSON_HEX_TAG already makes that
-     * impossible by escaping the `<` itself.
+     * impossible by escaping the `<` itself. JSON_INVALID_UTF8_SUBSTITUTE puts
+     * the replacement character where a value holds a byte that is not UTF-8:
+     * json_encode() otherwise returns false, which leaves the script without a
+     * config and every page with a syntax error.
      *
      * @param  array<string, mixed>  $config
      */
@@ -118,7 +121,7 @@ final class CaptureScript
     {
         return (string) json_encode(
             $config,
-            JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_PRESERVE_ZERO_FRACTION,
+            JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_PRESERVE_ZERO_FRACTION | JSON_INVALID_UTF8_SUBSTITUTE,
         );
     }
 

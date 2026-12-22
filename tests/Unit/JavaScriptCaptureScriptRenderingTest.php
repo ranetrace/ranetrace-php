@@ -110,3 +110,18 @@ test('structural quotes survive so the literal is valid javascript', function ()
 test('unicode in a config value is not escaped', function (): void {
     expect(CaptureScript::withConfig(['ignoredErrors' => ['naïve']]))->toContain('naïve');
 });
+
+/**
+ * JSON has no way to write a byte that is not UTF-8. Refused, one of them in a
+ * pattern or a URL leaves nothing to substitute, and the script is a syntax error
+ * on every page.
+ */
+test('an invalid byte in a config value costs that character and not the script', function (): void {
+    $script = CaptureScript::withConfig(['endpoint' => "/caf\xE9/js-errors", 'enabled' => true, 'ignoredErrors' => ["caf\xE9 closed", 'Script error.']]);
+
+    expect(capturedScriptConfig($script))->toBe([
+        'endpoint' => '/caf�/js-errors',
+        'enabled' => true,
+        'ignoredErrors' => ['caf� closed', 'Script error.'],
+    ]);
+});
