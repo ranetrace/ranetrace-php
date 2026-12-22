@@ -839,7 +839,8 @@ test('a javascript error over the per-item byte budget is shrunk before it is bu
     expect($response->status)->toBe(200)
         ->and(array_keys($item))->toBe(JAVASCRIPT_ERROR_KEYS)
         ->and($item)->not->toHaveKey('_truncated')
-        ->and($item['breadcrumbs'])->toBe(['_truncated' => 'Field exceeded the per-item budget and was removed'])
+        ->and($item['breadcrumbs'])->toHaveCount(20)
+        ->and($item['breadcrumbs'][19])->toBe($breadcrumbs[19])
         ->and(mb_strlen((string) json_encode($item), '8bit'))->toBeLessThanOrEqual(ItemByteBudget::MAX_ITEM_BYTES);
 });
 

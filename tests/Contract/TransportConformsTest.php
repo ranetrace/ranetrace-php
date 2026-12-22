@@ -12,6 +12,7 @@ use Ranetrace\Php\Http\RawResponse;
 use Ranetrace\Php\Http\ResponsePolicy;
 use Ranetrace\Php\Support\InternalLogger;
 use Ranetrace\Php\Support\ItemByteBudget;
+use Ranetrace\Php\Tests\Contract\DescriptorValidator;
 use Ranetrace\Php\Tests\Doubles\ArrayBuffer;
 use Ranetrace\Php\Tests\Doubles\FakeHttpClient;
 use Ranetrace\Php\Worker\Worker;
@@ -234,6 +235,34 @@ test('an item the budget dropped is never replaced with a marker payload', funct
     // errors endpoint matches field sets strictly, so a marker key would only
     // get the item refused out of the SDK's sight.
     expect($budget->cap('errors', $item))->toBeNull();
+});
+
+/**
+ * The backend refuses a `_truncated` marker where a field has a shape, and the
+ * whole item with it. `DescriptorValidator` cannot see that for breadcrumbs: a
+ * nested rule says nothing there about an entry that is not an array.
+ */
+test('the budget puts no marker in a field the contract gives a shape', function (): void {
+    $budget = new ItemByteBudget(new InternalLogger(testConfig([
+        'buffer_path' => tempDirectory(),
+        'internal_logging' => ['enabled' => false],
+    ])));
+
+    foreach (WireContract::itemTypes() as $type) {
+        $fields = WireContract::item($type)['fields'];
+        $full = WireContract::item($type)['examples']['full'];
+
+        $shaped = array_filter(DescriptorValidator::topLevelKeys($fields), static fn (string $field): bool => isset($fields[$field]['keys'])
+            || array_any($fields, static fn (array $rule, string $name): bool => str_starts_with($name, $field.'.') && isset($rule['type'])));
+
+        foreach ($shaped as $field) {
+            // Dropping the item is allowed: frames that cannot be encoded cost it.
+            $item = $budget->cap($type, [...$full, $field => ['entry' => INF]]) ?? $full;
+
+            expect($item[$field] ?? [])->not->toHaveKey('_truncated', message: "{$type}.{$field}")
+                ->and(DescriptorValidator::violationsOf($type, $item))->toBe([]);
+        }
+    }
 });
 
 test('every fixed-length pause the contract names is the same default length', function (): void {

@@ -548,3 +548,91 @@ test('an error item JSON cannot encode keeps its frames and previous exceptions 
 
     expect($capped)->toBe([...$item, 'exception_context' => ['_truncated' => PayloadSizer::UNENCODABLE_REASON]]);
 });
+
+/**
+ * `$count` breadcrumbs, each named by its position and carrying `$dataBytes`
+ * bytes of data.
+ *
+ * @return list<array{timestamp: string, category: string, message: string, data: array<string, string>}>
+ */
+function budgetBreadcrumbs(int $count, int $dataBytes, string $message = 'Fetch completed'): array
+{
+    return array_map(static fn (int $index): array => [
+        'timestamp' => '2026-08-06T10:00:00.000Z',
+        'category' => 'http',
+        'message' => "{$message} {$index}",
+        'data' => ['body' => str_repeat('b', $dataBytes)],
+    ], range(1, $count));
+}
+
+/**
+ * The API holds each breadcrumb to a timestamp, a category and a message, so
+ * a marker in place of the list costs the whole error.
+ */
+test('breadcrumbs over the field budget lose the data of the oldest first and keep every breadcrumb', function (): void {
+    $breadcrumbs = budgetBreadcrumbs(20, 4_000);
+
+    $item = itemBudget(tempDirectory())->cap('javascript_errors', ['message' => 'boom', 'breadcrumbs' => $breadcrumbs]);
+
+    expect(array_column($item['breadcrumbs'], 'message'))->toBe(array_column($breadcrumbs, 'message'))
+        ->and($item['breadcrumbs'][19])->toBe($breadcrumbs[19])
+        ->and($item['breadcrumbs'][18]['data'])->toBe(['_truncated' => 'Field exceeded the per-item budget and was removed'])
+        ->and(PayloadSizer::encodedBytes($item['breadcrumbs']))->toBeLessThanOrEqual(ItemByteBudget::MAX_ITEM_FIELD_BYTES);
+});
+
+test('breadcrumbs still over the field budget without their data keep the newest that fit', function (): void {
+    $breadcrumbs = budgetBreadcrumbs(20, 10, str_repeat('→', 490));
+
+    $item = itemBudget(tempDirectory())->cap('javascript_errors', [
+        'message' => 'boom',
+        'context' => ['blob' => str_repeat('c', 40_000)],
+        'breadcrumbs' => $breadcrumbs,
+    ]);
+
+    // Each is a little over 3,000 bytes, its message alone, and its data is
+    // smaller than the marker that would replace it.
+    expect($item['breadcrumbs'])->toBe(array_slice($breadcrumbs, 18))
+        ->and($item['context'])->toBe(['_truncated' => 'Field exceeded the per-item budget and was removed']);
+});
+
+test('a breadcrumb JSON cannot encode loses its data, or goes when that does not help', function (): void {
+    $breadcrumbs = budgetBreadcrumbs(3, 10);
+    $breadcrumbs[0]['data'] = ['ratio' => INF];
+    $breadcrumbs[1]['message'] = "\xFF";
+
+    $item = itemBudget(tempDirectory())->cap('javascript_errors', ['message' => 'boom', 'breadcrumbs' => $breadcrumbs]);
+
+    expect($item['breadcrumbs'])->toBe([
+        [...$breadcrumbs[0], 'data' => ['_truncated' => PayloadSizer::UNENCODABLE_REASON]],
+        $breadcrumbs[2],
+    ]);
+});
+
+test('headers over the field budget keep the ones that fit', function (): void {
+    $headers = ['host' => ['shop.test'], 'x-large' => [str_repeat('x', 9_000)]];
+
+    foreach (range(1, 20) as $index) {
+        $headers["x-custom-{$index}"] = [str_repeat('h', 480)];
+    }
+
+    $item = itemBudget(tempDirectory())->cap('errors', [...throwSiteItem('', 1), 'message' => 'boom', 'headers' => $headers, 'exception_context' => ['blob' => str_repeat('c', 60_000)]]);
+
+    expect(array_keys($item['headers']))->toBe(['host', ...array_map(static fn (int $index): string => "x-custom-{$index}", range(1, 16))])
+        ->and($item['headers']['x-custom-16'])->toBe($headers['x-custom-16'])
+        ->and(PayloadSizer::encodedBytes($item['headers']))->toBeLessThanOrEqual(ItemByteBudget::MAX_ITEM_FIELD_BYTES)
+        ->and($item['exception_context'])->toBe(['_truncated' => 'Field exceeded the per-item budget and was removed']);
+});
+
+test('headers of which none fits become null, which the API takes where it refuses an empty list', function (): void {
+    $item = itemBudget(tempDirectory())->cap('errors', [...throwSiteItem('', 1), 'headers' => ['x-large' => [str_repeat('x', 80_000)]]]);
+
+    expect($item['headers'])->toBeNull();
+});
+
+test('console arguments over the field budget keep the first that fit, with none left out between them', function (): void {
+    $arguments = ['artisan', 'import', str_repeat('→', 500), str_repeat('→', 500), str_repeat('→', 500), '--force'];
+
+    $item = itemBudget(tempDirectory())->cap('errors', [...throwSiteItem('', 1), 'console_arguments' => $arguments, 'exception_context' => ['blob' => str_repeat('c', 70_000)]]);
+
+    expect($item['console_arguments'])->toBe(array_slice($arguments, 0, 4));
+});

@@ -91,9 +91,7 @@ final class ItemByteBudget
      * short of the field budget at a character boundary is over it with its
      * suffix, so a second cut would keep part of that suffix. Then oversize
      * strings of the other item types are cut to the per-field budget, and
-     * oversize sub-arrays are replaced wholesale by
-     * {@see PayloadSizer::capBytes()} (truncating a structure mid-way yields
-     * invalid JSON).
+     * every array field is held to it by {@see withinFieldBudget()}.
      *
      * An item still over budget after both is dropped outright, and is NOT
      * replaced with a marker payload: a marker payload has none of the
@@ -105,10 +103,10 @@ final class ItemByteBudget
      *
      * An item JSON cannot encode is over every budget, never zero bytes, so it
      * takes the same path, past the within-budget return and the return of a
-     * shrunk error item that fits: an unencodable array field gets the
-     * `_truncated` marker from {@see PayloadSizer::capBytes()}, and an item
-     * that still cannot be encoded after that is dropped. Kept, it would fail
-     * the encode of the buffer it is written to or of the batch it is sent in.
+     * shrunk error item that fits: {@see withinFieldBudget()} takes out what
+     * cannot be encoded, and an item that still cannot be encoded after that
+     * is dropped. Kept, it would fail the encode of the buffer it is written
+     * to or of the batch it is sent in.
      *
      * @param  string  $type  Buffer type, for the diagnostics entry.
      * @param  array<string, mixed>  $payload
@@ -150,7 +148,7 @@ final class ItemByteBudget
             }
 
             if (is_array($value)) {
-                $payload[$key] = PayloadSizer::capBytes($value, self::MAX_ITEM_FIELD_BYTES, self::FIELD_TRUNCATION_REASON);
+                $payload[$key] = self::withinFieldBudget($type, $key, $value);
             }
         }
 
@@ -183,6 +181,152 @@ final class ItemByteBudget
         ]);
 
         return $payload;
+    }
+
+    /**
+     * An array field held to {@see MAX_ITEM_FIELD_BYTES}, in a way the field's
+     * own shape allows.
+     *
+     * A free-shape field (log context and extra, event properties, the context
+     * of a JavaScript error or an exception) is replaced wholesale by the
+     * `_truncated` marker of {@see PayloadSizer::capBytes()}. A field whose
+     * keys or entries the contract holds to a shape never is: the backend
+     * would refuse the marker there, and the whole item with it. Such a field
+     * loses entries instead, or becomes null where it means something only as
+     * a whole. A field that `contract/items` gives a shape needs a line here.
+     *
+     * @param  array<array-key, mixed>  $value
+     * @return array<array-key, mixed>|null
+     */
+    private static function withinFieldBudget(string $type, string $field, array $value): ?array
+    {
+        return match ("{$type}.{$field}") {
+            'javascript_errors.breadcrumbs' => self::newestBreadcrumbsThatFit($value),
+            'errors.headers' => self::entriesThatFit($value) ?: null,
+            'errors.console_arguments', 'page_visits.human_probability_reasons' => self::firstEntriesThatFit($value),
+            'errors.user', 'events.user', 'javascript_errors.browser_info' => self::fitsField($value) ? $value : null,
+            default => PayloadSizer::capBytes($value, self::MAX_ITEM_FIELD_BYTES, self::FIELD_TRUNCATION_REASON),
+        };
+    }
+
+    /**
+     * The breadcrumbs that fit the field budget. The oldest ones first lose
+     * their `data`, the one free-shape part of a breadcrumb, to the marker,
+     * and when that is not enough they go themselves: the breadcrumbs nearest
+     * the error say the most about it.
+     *
+     * @param  array<array-key, mixed>  $breadcrumbs
+     * @return list<mixed>
+     */
+    private static function newestBreadcrumbsThatFit(array $breadcrumbs): array
+    {
+        $breadcrumbs = array_values($breadcrumbs);
+        $sizes = [];
+
+        foreach ($breadcrumbs as $index => $breadcrumb) {
+            $sizes[$index] = PayloadSizer::encodedBytes($breadcrumb);
+
+            if ($sizes[$index] === null && is_array($breadcrumb) && is_array($breadcrumb['data'] ?? null)) {
+                $breadcrumbs[$index]['data'] = PayloadSizer::capBytes($breadcrumb['data'], self::MAX_ITEM_FIELD_BYTES, self::FIELD_TRUNCATION_REASON);
+                $sizes[$index] = PayloadSizer::encodedBytes($breadcrumbs[$index]);
+            }
+
+            if ($sizes[$index] === null) {
+                unset($breadcrumbs[$index], $sizes[$index]);
+            }
+        }
+
+        foreach ($breadcrumbs as $index => $breadcrumb) {
+            if (self::listBytes($sizes) <= self::MAX_ITEM_FIELD_BYTES) {
+                break;
+            }
+
+            if (! is_array($breadcrumb) || ! is_array($breadcrumb['data'] ?? null)) {
+                continue;
+            }
+
+            $breadcrumb['data'] = ['_truncated' => self::FIELD_TRUNCATION_REASON];
+            $bytes = PayloadSizer::encodedBytes($breadcrumb);
+
+            if ($bytes !== null && $bytes < $sizes[$index]) {
+                $breadcrumbs[$index] = $breadcrumb;
+                $sizes[$index] = $bytes;
+            }
+        }
+
+        foreach (array_keys($breadcrumbs) as $index) {
+            if (self::listBytes($sizes) <= self::MAX_ITEM_FIELD_BYTES) {
+                break;
+            }
+
+            unset($breadcrumbs[$index], $sizes[$index]);
+        }
+
+        return array_values($breadcrumbs);
+    }
+
+    /**
+     * What a JSON list takes whose entries take these sizes.
+     *
+     * @param  array<int, int>  $sizes
+     */
+    private static function listBytes(array $sizes): int
+    {
+        return 2 + array_sum($sizes) + max(0, count($sizes) - 1);
+    }
+
+    /**
+     * The entries that fit the field budget together, in their order. One that
+     * does not fit is passed over, so it costs none of those after it.
+     *
+     * @param  array<array-key, mixed>  $entries
+     * @return array<array-key, mixed>
+     */
+    private static function entriesThatFit(array $entries): array
+    {
+        $kept = [];
+
+        foreach ($entries as $key => $entry) {
+            if (self::fitsField($kept + [$key => $entry])) {
+                $kept[$key] = $entry;
+            }
+        }
+
+        return $kept;
+    }
+
+    /**
+     * The first entries of a list that fit the field budget together. It ends
+     * at the first that does not, because a gap in a list does not show.
+     *
+     * @param  array<array-key, mixed>  $entries
+     * @return list<mixed>
+     */
+    private static function firstEntriesThatFit(array $entries): array
+    {
+        $kept = [];
+
+        foreach ($entries as $entry) {
+            if (! self::fitsField([...$kept, $entry])) {
+                break;
+            }
+
+            $kept[] = $entry;
+        }
+
+        return $kept;
+    }
+
+    /**
+     * Whether the value encodes as JSON and is within {@see MAX_ITEM_FIELD_BYTES}.
+     *
+     * @param  array<array-key, mixed>  $value
+     */
+    private static function fitsField(array $value): bool
+    {
+        $bytes = PayloadSizer::encodedBytes($value);
+
+        return $bytes !== null && $bytes <= self::MAX_ITEM_FIELD_BYTES;
     }
 
     /**
