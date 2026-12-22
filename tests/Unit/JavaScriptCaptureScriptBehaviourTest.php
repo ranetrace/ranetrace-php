@@ -10,8 +10,8 @@ use Ranetrace\Php\Tests\Doubles\FakeHttpClient;
  * script's text, which proves a line is there and not what it does: a guard can
  * be present in the source and still never fire. These run the script that
  * ships, the minified twin as `CaptureScript` renders it, in node against a
- * stand-in page (tests/Doubles/browser.js), fire `error` events at it and look at
- * what it posted.
+ * stand-in page (tests/Doubles/browser.js), fire events at it and look at what it
+ * posted.
  *
  * They need node, which the suite otherwise does not, so they skip without it,
  * like the syntax check in `JavaScriptCaptureScriptBuildTest`. The text guards in
@@ -19,17 +19,14 @@ use Ranetrace\Php\Tests\Doubles\FakeHttpClient;
  */
 
 /**
- * The reports the shipped script posts when a page fires these `error` events.
+ * The shipped script, rendered with this runtime config, as a file.
  *
  * Nothing is on the ignore list, so a report that stays away was dropped by the
  * script itself and not by a pattern.
  *
- * @param  list<array<string, mixed>>  $events  `target` is "window" or "element".
- * @param  array<string, mixed>  $config  Runtime config that replaces the defaults below.
- * @param  list<float>  $draws  What `Math.random()` returns in the page, in turn and then over again. Empty leaves it random.
- * @return list<array<string, mixed>>
+ * @param  array<string, mixed>  $config  Replaces the defaults below.
  */
-function reportsPostedFor(array $events, array $config = [], array $draws = []): array
+function renderedCaptureScript(array $config = []): string
 {
     $script = tempDirectory('ranetrace-capture-').'/capture.js';
 
@@ -42,17 +39,55 @@ function reportsPostedFor(array $events, array $config = [], array $draws = []):
         'ignoredErrors' => [],
     ], $config)));
 
+    return $script;
+}
+
+/**
+ * What comes of a page that carries the shipped script and takes these steps.
+ * tests/Doubles/browser.js says what a step can be and what each key holds.
+ *
+ * @param  list<array<string, mixed>>  $steps
+ * @param  array<string, mixed>  $config
+ * @param  list<float>  $draws  What `Math.random()` returns in the page, in turn and then over again. Empty leaves it random.
+ * @return array{reports: list<array<string, mixed>>, posts: list<array{headers: array<string, string>, keepalive: bool, refused: bool}>, thrown: list<string>, warnings: list<string>, errors: list<int>}
+ */
+function pageAfter(array $steps, array $config = [], array $draws = []): array
+{
     exec(implode(' ', array_map(escapeshellarg(...), [
         'node',
         dirname(__DIR__).'/Doubles/browser.js',
-        $script,
-        json_encode($events, JSON_THROW_ON_ERROR),
+        renderedCaptureScript($config),
+        json_encode($steps, JSON_THROW_ON_ERROR),
         json_encode($draws, JSON_THROW_ON_ERROR),
     ])).' 2>&1', $output, $status);
 
     expect($status)->toBe(0, implode("\n", $output));
 
     return json_decode(implode("\n", $output), true, 512, JSON_THROW_ON_ERROR);
+}
+
+/**
+ * The reports the shipped script posts when a page fires these `error` events.
+ *
+ * @param  list<array<string, mixed>>  $events  `target` is "window" or "element".
+ * @param  array<string, mixed>  $config
+ * @param  list<float>  $draws
+ * @return list<array<string, mixed>>
+ */
+function reportsPostedFor(array $events, array $config = [], array $draws = []): array
+{
+    return pageAfter($events, $config, $draws)['reports'];
+}
+
+/**
+ * What the shipped script does when the page runs this JavaScript itself.
+ *
+ * @param  array<string, mixed>  $config
+ * @return array{reports: list<array<string, mixed>>, posts: list<array{headers: array<string, string>, keepalive: bool, refused: bool}>, thrown: list<string>, warnings: list<string>, errors: list<int>}
+ */
+function pageRunning(string $javascript, array $config = []): array
+{
+    return pageAfter([['run' => $javascript]], $config);
 }
 
 beforeEach(function (): void {
@@ -167,4 +202,155 @@ test('at a sample rate of 0.5 half the errors reach the buffer', function (): vo
         ->and(array_column($reports, 'message'))->toContain('Uncaught Error: failure 1')
         ->not->toContain('Uncaught Error: failure 2')
         ->and($sdk->buffer()->count('javascript_errors'))->toBe(20);
+});
+
+/**
+ * A page hands over whatever it holds, and JSON cannot encode all of it. What it
+ * cannot encode may cost that one value, not the report it is in, and nothing
+ * of it may reach the page as an exception.
+ */
+test('a value json cannot encode costs itself and not the report', function (string $value, mixed $sent): void {
+    $page = pageRunning(<<<JS
+        const circular = {};
+        circular.self = circular;
+
+        const details = Object.defineProperty({ step: 'pay', retry() {}, coupon: undefined }, 'value', { enumerable: true, get: () => {$value} });
+
+        Ranetrace.addBreadcrumb('cart', 'Paid', details);
+        Ranetrace.captureError(new Error('Payment failed'), details);
+        JS);
+
+    expect($page['thrown'])->toBe([])
+        ->and($page['reports'])->toHaveCount(1)
+        ->and($page['reports'][0]['context'])->toBe(['step' => 'pay', 'value' => $sent])
+        ->and($page['reports'][0]['breadcrumbs'][1]['data'])->toBe(['step' => 'pay', 'value' => $sent]);
+})->with([
+    'a circular object' => ['circular', '[not encodable]'],
+    'a bigint' => ['10n', '10'],
+    'a bigint deeper down' => ['({ id: 10n })', ['id' => '10']],
+    'a getter that throws' => ['(() => { throw new Error("no") })()', '[not encodable]'],
+    'a toJSON that throws' => ['({ toJSON() { throw new Error("no") } })', '[not encodable]'],
+]);
+
+test('capturing something that is no error reports it and throws nothing', function (string $captured, string $message): void {
+    $page = pageRunning("const circular = { status: 500 }; circular.self = circular; Ranetrace.captureError({$captured});");
+
+    expect($page['thrown'])->toBe([])
+        ->and(array_column($page['reports'], 'message'))->toBe([$message])
+        ->and($page['reports'][0]['type'])->toBe('ManualError');
+})->with([
+    'null' => ['null', 'null'],
+    'undefined' => ['undefined', 'undefined'],
+    'a string' => ['"Out of stock"', 'Out of stock'],
+    'a symbol' => ['Symbol("cart")', 'Symbol(cart)'],
+    'an object' => ['{ status: 500 }', '{"status":500}'],
+    'a circular object' => ['circular', '{"status":500,"self":"[not encodable]"}'],
+    'an object without a prototype' => ['Object.assign(Object.create(null), circular)', '{"status":500,"self":"[not encodable]"}'],
+]);
+
+/**
+ * The page can have replaced fetch by one that throws instead of rejecting.
+ */
+test('a send that throws does not throw into the page', function (): void {
+    $page = pageAfter([
+        ['run' => 'window.fetch = () => { throw new Error("offline"); };'],
+        ['script' => renderedCaptureScript()],
+        ['run' => 'Ranetrace.captureError(new Error("Payment failed"));'],
+        ['target' => 'window', 'message' => 'Uncaught TypeError: cart.total is not a function'],
+    ], ['enabled' => false]);
+
+    expect($page['thrown'])->toBe([]);
+});
+
+test('an error whose own properties throw is still reported', function (): void {
+    $page = pageRunning(<<<'JS'
+        const error = new Error('Payment failed');
+        Object.defineProperty(error, 'stack', { get() { throw new Error('no'); } });
+        Object.defineProperty(error, 'name', { get() { throw new Error('no'); } });
+
+        Ranetrace.captureError(error);
+        JS);
+
+    expect($page['thrown'])->toBe([])
+        ->and($page['reports'][0])->toMatchArray(['message' => 'Payment failed', 'stack' => '', 'type' => 'ManualError']);
+});
+
+/**
+ * The script stands between the page and its console, so what it throws there is
+ * thrown at the page's own `console.error()`.
+ */
+test('a console error with a value json cannot encode reaches the console and throws nothing', function (): void {
+    $page = pageRunning(<<<'JS'
+        const circular = { status: 500 };
+        circular.self = circular;
+
+        console.error('Failed:', circular, Object.create(null), 10n, null, undefined);
+        JS, ['captureConsoleErrors' => true]);
+
+    expect($page['thrown'])->toBe([])
+        ->and($page['errors'])->toBe([6])
+        ->and(array_column($page['reports'], 'message'))
+        ->toBe(['Console Error: Failed: {"status":500,"self":"[not encodable]"} {} 10 null undefined']);
+});
+
+/**
+ * A form gives a field precedence over its own property of that name, so
+ * `form.action` is an element when the form has a field named "action". React
+ * hangs its own circular objects on an element.
+ */
+test('a form with fields named after its properties is recorded by its attributes', function (): void {
+    $page = pageRunning(<<<'JS'
+        const field = new Element('INPUT');
+        field.__reactFiber = { stateNode: field };
+
+        const names = ['id', 'action', 'method', 'tagName', 'textContent', 'className'];
+        const form = new HTMLFormElement(
+            { id: 'checkout', class: 'wide', action: '/orders', method: 'POST' },
+            Object.fromEntries(names.map((name) => [name, field])),
+        );
+
+        document.dispatchEvent(new Event('click', { target: form }));
+        document.dispatchEvent(new Event('submit', { target: form }));
+        Ranetrace.captureError(new Error('Payment failed'));
+        JS);
+
+    expect($page['thrown'])->toBe([])
+        ->and($page['reports'])->toHaveCount(1)
+        ->and(array_column($page['reports'][0]['breadcrumbs'], 'data'))->toBe([
+            ['url' => 'https://shop.test/checkout'],
+            ['tag' => 'unknown', 'id' => 'checkout', 'class' => 'wide', 'text' => ''],
+            ['action' => 'https://shop.test/orders', 'method' => 'post'],
+        ]);
+});
+
+test('a click and a submit are recorded with what the element says of itself', function (): void {
+    $page = pageRunning(<<<'JS'
+        document.dispatchEvent(new Event('click', { target: new Element('BUTTON', { id: 'pay', class: 'primary' }, 'Pay now') }));
+        document.dispatchEvent(new Event('click', { target: document }));
+        document.dispatchEvent(new Event('submit', { target: new HTMLFormElement() }));
+        Ranetrace.captureError(new Error('Payment failed'));
+        JS);
+
+    expect($page['thrown'])->toBe([])
+        ->and(array_column($page['reports'][0]['breadcrumbs'], 'data'))->toBe([
+            ['url' => 'https://shop.test/checkout'],
+            ['tag' => 'button', 'id' => 'pay', 'class' => 'primary', 'text' => 'Pay now'],
+            ['tag' => 'unknown', 'id' => '', 'class' => '', 'text' => ''],
+            ['action' => 'https://shop.test/checkout', 'method' => 'get'],
+        ]);
+});
+
+/**
+ * The script waits for the page's own requests, so it hands on what they reject
+ * with, which need not be an error.
+ */
+test('a request that is rejected with null is rejected with null for the page too', function (): void {
+    $page = pageAfter([
+        ['run' => 'window.fetch = () => Promise.reject(null);'],
+        ['script' => renderedCaptureScript()],
+        ['run' => 'fetch("/api/cart").catch((reason) => console.warn("rejected with", reason));'],
+    ], ['enabled' => false]);
+
+    expect($page['thrown'])->toBe([])
+        ->and($page['warnings'])->toBe(['rejected with null']);
 });

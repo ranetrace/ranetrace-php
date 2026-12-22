@@ -77,6 +77,88 @@
     requestHeaders['X-Requested-With'] = 'XMLHttpRequest';
 
     /**
+     * What `read` returns, or an empty string when it throws.
+     *
+     * A value of the page's can throw from a getter, a toJSON() or a proxy, and
+     * nothing this script does may throw into the page.
+     */
+    function attempt(read) {
+        try {
+            return read();
+        } catch (e) {
+            return '';
+        }
+    }
+
+    /**
+     * A property that has to be text, or an empty string when it is not. A form
+     * gives a field precedence over its own property of that name, so any
+     * property of an element can be another element.
+     */
+    function textOf(value, key) {
+        const text = attempt(() => value[key]);
+
+        return typeof text === 'string' ? text : '';
+    }
+
+    function attributeOf(element, name) {
+        return attempt(() => element.getAttribute(name)) || '';
+    }
+
+    /**
+     * A form's own property, past any field of that name: the getter on the
+     * prototype still answers for the form, with `action` resolved to a full URL.
+     */
+    function formProperty(form, name) {
+        return attempt(() => Object.getOwnPropertyDescriptor(HTMLFormElement.prototype, name).get.call(form));
+    }
+
+    /**
+     * The value as JSON. A bigint, which JSON has no way to write, becomes text.
+     */
+    function encode(value) {
+        return JSON.stringify(value, (key, item) => typeof item === 'bigint' ? String(item) : item);
+    }
+
+    /**
+     * The value as it is now, reduced to what JSON can hold. When it cannot be
+     * encoded as a whole (a circular reference, a getter that throws), each
+     * property that is the cause is replaced and the others stay. A function or
+     * an undefined property is left out, as JSON.stringify() leaves it out.
+     */
+    function toPlain(value) {
+        try {
+            return JSON.parse(encode(value));
+        } catch (e) {
+            const plain = {};
+
+            attempt(() => Object.keys(value).forEach(key => {
+                plain[key] = '[not encodable]';
+                attempt(() => {
+                    const text = encode(value[key]);
+
+                    plain[key] = text && JSON.parse(text);
+                });
+            }));
+
+            return plain;
+        }
+    }
+
+    /**
+     * Any value in words, for a message.
+     */
+    function describe(value) {
+        return attempt(() => {
+            if (value instanceof Error) {
+                return textOf(value, 'message') || textOf(value, 'name');
+            }
+
+            return value && typeof value === 'object' ? encode(toPlain(value)) : String(value);
+        });
+    }
+
+    /**
      * Add a breadcrumb for debugging context
      */
     function addBreadcrumb(category, message, data = {}) {
@@ -84,7 +166,7 @@
             timestamp: new Date().toISOString(),
             category: category,
             message: message,
-            data: data
+            data: toPlain(data)
         });
 
         // Keep only the last N breadcrumbs
@@ -148,9 +230,14 @@
     }
 
     /**
-     * Send error to Ranetrace
+     * Send error to Ranetrace. Called from the page's own code as well as from a
+     * listener, so whatever goes wrong here stays here.
      */
     function sendError(errorData) {
+        attempt(() => reportError(errorData));
+    }
+
+    function reportError(errorData) {
         // Apply sample rate
         if (config.sampleRate < 1.0 && Math.random() > config.sampleRate) {
             return;
@@ -247,12 +334,12 @@
         }
 
         sendError({
-            message: event.message || event.error?.message || '',
+            message: event.message || textOf(event.error, 'message'),
             filename: event.filename || '',
             line: event.lineno || 0,
             column: event.colno || 0,
-            stack: event.error?.stack || '',
-            type: event.error?.name || 'Error'
+            stack: textOf(event.error, 'stack'),
+            type: textOf(event.error, 'name') || 'Error'
         });
     }, true);
 
@@ -267,17 +354,13 @@
         let type = 'UnhandledRejection';
 
         if (reason instanceof Error) {
-            message = reason.message || message;
-            stack = reason.stack || '';
-            type = reason.name || type;
+            message = textOf(reason, 'message') || message;
+            stack = textOf(reason, 'stack');
+            type = textOf(reason, 'name') || type;
         } else if (typeof reason === 'string') {
             message = reason;
         } else if (reason && typeof reason === 'object') {
-            try {
-                message = JSON.stringify(reason);
-            } catch (e) {
-                message = String(reason);
-            }
+            message = describe(reason);
         }
 
         sendError({
@@ -301,24 +384,12 @@
 
             // Capture the error
             const args = Array.from(arguments);
-            const message = args.map(arg => {
-                if (arg instanceof Error) {
-                    return arg.message;
-                }
-                if (typeof arg === 'object') {
-                    try {
-                        return JSON.stringify(arg);
-                    } catch (e) {
-                        return String(arg);
-                    }
-                }
-                return String(arg);
-            }).join(' ');
+            const message = args.map(describe).join(' ');
 
             sendError({
                 message: 'Console Error: ' + message,
                 type: 'ConsoleError',
-                stack: args[0] instanceof Error ? args[0].stack : '',
+                stack: args[0] instanceof Error ? textOf(args[0], 'stack') : '',
                 filename: '',
                 line: 0,
                 column: 0
@@ -338,16 +409,12 @@
      */
     document.addEventListener('click', function(event) {
         const target = event.target;
-        const tagName = target.tagName?.toLowerCase() || 'unknown';
-        const id = target.id || '';
-        const className = target.className || '';
-        const text = target.textContent?.substring(0, 50) || '';
 
         addBreadcrumb('user', 'Click', {
-            tag: tagName,
-            id: id,
-            class: className,
-            text: text
+            tag: textOf(target, 'tagName').toLowerCase() || 'unknown',
+            id: attributeOf(target, 'id'),
+            class: attributeOf(target, 'class'),
+            text: textOf(target, 'textContent').substring(0, 50)
         });
     }, true);
 
@@ -356,12 +423,10 @@
      */
     document.addEventListener('submit', function(event) {
         const form = event.target;
-        const action = form.action || '';
-        const method = form.method || '';
 
         addBreadcrumb('user', 'Form submitted', {
-            action: action,
-            method: method
+            action: formProperty(form, 'action'),
+            method: formProperty(form, 'method')
         });
     }, true);
 
@@ -416,7 +481,7 @@
                     addBreadcrumb('http', 'Fetch completed', {
                         method: method,
                         url: url,
-                        status: response.status
+                        status: response?.status
                     });
                     return response;
                 })
@@ -424,7 +489,7 @@
                     addBreadcrumb('http', 'Fetch failed', {
                         method: method,
                         url: url,
-                        error: error.message
+                        error: describe(error)
                     });
                     throw error;
                 });
@@ -435,13 +500,13 @@
     window.Ranetrace = window.Ranetrace || {};
     window.Ranetrace.captureError = function(error, context) {
         sendError({
-            message: error.message || String(error),
-            stack: error.stack || '',
-            type: error.name || 'ManualError',
+            message: describe(error),
+            stack: textOf(error, 'stack'),
+            type: textOf(error, 'name') || 'ManualError',
             filename: '',
             line: 0,
             column: 0,
-            context: context || {}
+            context: toPlain(context || {})
         });
     };
 

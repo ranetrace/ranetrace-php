@@ -45,7 +45,7 @@ test('the error listener leaves an event fired on an element alone and makes up 
 
     $listener = mb_strpos($script, "window.addEventListener('error', function(event) {");
     $guard = mb_strpos($script, 'if (event.target !== window) {');
-    $send = mb_strpos($script, "message: event.message || event.error?.message || '',");
+    $send = mb_strpos($script, "message: event.message || textOf(event.error, 'message'),");
 
     expect($guard)->toBeGreaterThan($listener)
         ->and($send)->toBeGreaterThan($guard)
