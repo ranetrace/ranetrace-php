@@ -449,6 +449,37 @@ it('clears a type on request', function (): void {
     expect($buffer->count('errors'))->toBe(0);
 });
 
+it('clears nothing while another process holds the lock, and says so', function (): void {
+    $directory = tempDirectory();
+    $buffer = fileBuffer($directory, ['batch' => ['lock_wait' => 0]]);
+    $buffer->addItem('errors', ['message' => 'boom']);
+
+    $contender = fopen($directory.'/errors.lock', 'c');
+    flock($contender, LOCK_EX);
+
+    try {
+        $buffer->clear('errors');
+    } finally {
+        flock($contender, LOCK_UN);
+        fclose($contender);
+    }
+
+    expect($buffer->count('errors'))->toBe(1)
+        ->and(internalLogContents($directory))->toContain('Could not acquire buffer lock to clear items {"type":"errors"}');
+
+    $buffer->clear('errors');
+
+    expect($buffer->count('errors'))->toBe(0);
+});
+
+it('clears a buffer that does not exist yet without creating it', function (): void {
+    $directory = tempDirectory().'/absent';
+
+    fileBuffer($directory)->clear('errors');
+
+    expect(file_exists($directory))->toBeFalse();
+});
+
 it('sees no access problem in a buffer directory that does not exist yet, and creates nothing', function (): void {
     $directory = tempDirectory().'/absent';
 

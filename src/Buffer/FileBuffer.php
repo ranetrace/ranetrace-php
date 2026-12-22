@@ -257,16 +257,30 @@ final class FileBuffer implements BufferInterface
 
     /**
      * Discard everything spooled for a type, for operators who need to abandon
-     * a poisoned backlog.
+     * a poisoned backlog. It takes the lock, because a capture that read the
+     * backlog before the delete would write it back after.
      */
     public function clear(string $type): void
     {
-        if (! $this->isKnownType($type)) {
+        if (! $this->isKnownType($type) || ! is_dir($this->directory())) {
             return;
         }
 
-        JsonFile::delete($this->file($type));
-        $this->clearOverflowFlag($type);
+        $lock = $this->lock($type);
+        $handle = $lock->acquire();
+
+        if ($handle === null) {
+            $this->log->warning('Could not acquire buffer lock to clear items', ['type' => $type]);
+
+            return;
+        }
+
+        try {
+            JsonFile::delete($this->file($type));
+            $this->clearOverflowFlag($type);
+        } finally {
+            $lock->release($handle);
+        }
     }
 
     /**
