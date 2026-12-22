@@ -797,3 +797,80 @@ it('reports a spool file this process cannot use', function (string $type, array
     'a lock file it cannot open for writing' => ['errors', ['message' => 'boom'], 'errors.lock', 0444, 'the lock file errors.lock is not writable'],
     'a buffer file it cannot read' => ['events', ['event_name' => 'signup'], 'events.jsonl', 0200, 'the buffer file events.jsonl is not readable'],
 ])->skip(runsAsRoot(...), 'root ignores file modes');
+
+/**
+ * Run $run while the files in $directory can be used but not listed, as when a
+ * process has run out of file handles.
+ */
+function whileUnlistable(string $directory, callable $run): mixed
+{
+    chmod($directory, 0300);
+
+    try {
+        return $run();
+    } finally {
+        chmod($directory, 0700);
+    }
+}
+
+it('takes and drops nothing while it cannot list its directory, and says so', function (): void {
+    $directory = tempDirectory();
+    $config = ['batch' => ['max_buffer_size' => 3]];
+
+    foreach ([1, 2] as $number) {
+        $buffer = fileBuffer($directory, $config);
+        $buffer->addItem('errors', ['number' => $number]);
+        $buffer->settle('errors', $buffer->take('errors', 10));
+    }
+
+    whileUnlistable($directory, function () use ($directory, $config): void {
+        $buffer = fileBuffer($directory, $config);
+
+        expect($buffer->addItem('errors', ['number' => 3]))->toBeTrue()
+            ->and($buffer->take('errors', 10))->toBe([])
+            ->and($buffer->take('errors', 10))->toBe([])
+            ->and($buffer->isEmpty('errors'))->toBeFalse()
+            ->and($buffer->count('errors'))->toBeGreaterThan(0)
+            ->and($buffer->oldestTimestamp('errors'))->toBeInt()
+            ->and($buffer->accessProblem())->toBe('the files in the buffer directory cannot be listed');
+
+        $buffer->clear('errors');
+    });
+
+    expect(mb_substr_count(internalLogContents($directory), 'ranetrace_internal.ERROR: Could not list the buffer directory, what waits in it stays there'))->toBe(1)
+        ->and(fileBuffer($directory)->count('errors'))->toBe(3);
+})->skip(runsAsRoot(...), 'root ignores file modes');
+
+it('does not call a buffer empty that it cannot list', function (): void {
+    $directory = tempDirectory();
+    $buffer = fileBuffer($directory);
+
+    whileUnlistable($directory, function () use ($buffer): void {
+        expect($buffer->isEmpty('errors'))->toBeFalse()
+            ->and($buffer->count('errors'))->toBeGreaterThan(0)
+            ->and($buffer->oldestTimestamp('errors'))->toBeInt();
+    });
+
+    expect($buffer->isEmpty('errors'))->toBeTrue();
+})->skip(runsAsRoot(...), 'root ignores file modes');
+
+it('keeps the queue within the maximum size while it cannot list its directory', function (): void {
+    $directory = tempDirectory();
+    $buffer = fileBuffer($directory, ['batch' => ['max_buffer_size' => 3]]);
+
+    whileUnlistable($directory, fn () => $buffer->addItems('errors', array_map(static fn (int $number): array => ['number' => $number], range(1, 5))));
+
+    expect(array_column(array_column($buffer->take('errors', 10), 'data'), 'number'))->toBe([3, 4, 5]);
+})->skip(runsAsRoot(...), 'root ignores file modes');
+
+it('never puts a batch over a file that is there', function (int $limit): void {
+    $directory = tempDirectory();
+    $buffer = fileBuffer($directory);
+    // Something this buffer passes by when it lists its batches.
+    mkdir($directory.'/errors.batch-0000000001.jsonl');
+    $buffer->addItems('errors', [['number' => 1], ['number' => 2], ['number' => 3]]);
+
+    expect($buffer->take('errors', $limit))->toHaveCount($limit)
+        ->and(is_file($directory.'/errors.batch-0000000002.jsonl'))->toBeTrue()
+        ->and(is_dir($directory.'/errors.batch-0000000001.jsonl'))->toBeTrue();
+})->with(['all of the queue' => [3], 'the head of it' => [2]]);

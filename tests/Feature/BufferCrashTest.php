@@ -255,3 +255,23 @@ it('loses only the items that did not fit when the disk is full', function (): v
     expect(array_column(array_column(array_slice($taken, 0, -1), 'data'), 'number'))->toBe(range(0, (int) $run['stdout'] - 1))
         ->and($taken[count($taken) - 1]['data'])->toBe(['message' => 'after the disk had room again']);
 });
+
+/**
+ * A host can switch single functions off, and one of them was the way to list
+ * a directory.
+ */
+it('loses nothing over failed runs on a host that disabled scandir and glob', function (): void {
+    $directory = tempDirectory();
+
+    $run = runPhp(['-d', 'disable_functions=scandir,glob,opendir', crashScript($directory, <<<'PHP'
+        foreach (range(1, 5) as $number) {
+            $ranetrace->buffer()->addItem('errors', ['number' => $number]);
+            $ranetrace->flush();
+            $ranetrace->pauses()->clearFeaturePause('errors');
+        }
+
+        echo $ranetrace->buffer()->count('errors');
+        PHP)]);
+
+    expect($run['stdout'])->toBe('5');
+});

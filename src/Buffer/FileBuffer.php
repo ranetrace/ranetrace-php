@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Ranetrace\Php\Buffer;
 
+use FilesystemIterator;
 use Generator;
 use Ranetrace\Php\Config;
 use Ranetrace\Php\Support\BufferDirectory;
@@ -99,6 +100,8 @@ final class FileBuffer implements BufferInterface
      * @var array<string, list<array{file: SpoolFile, ids: array<string, true>, whole: bool}>>
      */
     private array $taken = [];
+
+    private bool $isListingFailureLogged = false;
 
     public function __construct(
         private readonly Config $config,
@@ -203,6 +206,15 @@ final class FileBuffer implements BufferInterface
 
         try {
             $files = $this->waitingFiles($type);
+
+            // Without the batches, there is no telling what comes first, nor
+            // which name is free for the next one.
+            if ($files === null) {
+                $this->logListingFailure($type);
+
+                return [];
+            }
+
             $waiting = self::countIn($files);
             $taken = [];
             $bytes = 0;
@@ -287,18 +299,28 @@ final class FileBuffer implements BufferInterface
         }
     }
 
+    /**
+     * When the directory cannot be listed, the batches in it are not known. That
+     * counts as one more item, so that nobody takes the buffer for empty.
+     */
     public function count(string $type): int
     {
         if (! $this->isKnownType($type)) {
             return 0;
         }
 
-        return $this->look($type, fn (): int => self::countIn($this->waitingFiles($type, onlyLook: true)) + iterator_count($this->oldItems($type)));
+        return $this->look($type, function () use ($type): int {
+            $files = $this->waitingFiles($type, onlyLook: true);
+            $known = $files ?? $this->queues($type, onlyLook: true);
+
+            return self::countIn($known) + iterator_count($this->oldItems($type)) + ($files === null ? 1 : 0);
+        });
     }
 
     /**
      * Answered from the size of the files alone, unless a batch is all there
-     * is: that one waits only when nobody is sending it.
+     * is: that one waits only when nobody is sending it. A directory that cannot
+     * be listed is not empty, as far as anyone knows.
      */
     public function isEmpty(string $type): bool
     {
@@ -323,7 +345,8 @@ final class FileBuffer implements BufferInterface
      * Unix timestamp of the oldest spooled item, or null when the buffer is
      * empty. Every file has its oldest item first, so only those are read. Lets
      * diagnostics tell a buffer that is simply waiting for its next drain apart
-     * from one that is genuinely stalled.
+     * from one that is genuinely stalled. When the directory cannot be listed,
+     * an item of now stands for the batches in it.
      */
     public function oldestTimestamp(string $type): ?int
     {
@@ -332,10 +355,15 @@ final class FileBuffer implements BufferInterface
         }
 
         return $this->look($type, function () use ($type): ?int {
+            $files = $this->waitingFiles($type, onlyLook: true);
             $timestamps = array_map(
                 static fn (SpoolFile $file): ?int => $file->read(1)['envelopes'][0]['timestamp'] ?? null,
-                $this->waitingFiles($type, onlyLook: true),
+                $files ?? $this->queues($type, onlyLook: true),
             );
+
+            if ($files === null) {
+                $timestamps[] = time();
+            }
 
             foreach ($this->oldItems($type) as $item) {
                 $timestamps[] = json_decode($item, true)['timestamp'] ?? null;
@@ -369,7 +397,15 @@ final class FileBuffer implements BufferInterface
         }
 
         try {
-            foreach ($this->waitingFiles($type) as $file) {
+            $files = $this->waitingFiles($type);
+
+            if ($files === null) {
+                $this->logListingFailure($type);
+
+                return;
+            }
+
+            foreach ($files as $file) {
                 $file->delete();
             }
 
@@ -409,6 +445,10 @@ final class FileBuffer implements BufferInterface
             return 'the buffer path is not a directory this user can write to';
         }
 
+        if ($this->batchFiles(self::TYPES[0]) === null) {
+            return 'the files in the buffer directory cannot be listed';
+        }
+
         foreach (self::TYPES as $type) {
             $lockFile = $this->lockFile($type);
 
@@ -416,7 +456,7 @@ final class FileBuffer implements BufferInterface
                 return 'the lock file '.basename($lockFile).' is not writable';
             }
 
-            foreach ([...$this->batchFiles($type), $this->backlogFile($type), $this->oldFilePath($type), $this->queueFile($type)] as $file) {
+            foreach ([...$this->batchFiles($type) ?? [], $this->backlogFile($type), $this->oldFilePath($type), $this->queueFile($type)] as $file) {
                 if (file_exists($file) && ! is_readable($file)) {
                     return 'the buffer file '.basename($file).' is not readable';
                 }
@@ -535,28 +575,24 @@ final class FileBuffer implements BufferInterface
      * that start.
      *
      * @param  bool  $onlyLook  Whether to leave every file as it is.
-     * @return list<SpoolFile>
+     * @return list<SpoolFile>|null Null when the directory cannot be listed, so nobody knows which batches there are.
      */
-    private function waitingFiles(string $type, bool $onlyLook = false): array
+    private function waitingFiles(string $type, bool $onlyLook = false): ?array
     {
+        $paths = $this->batchFiles($type);
+
+        if ($paths === null) {
+            return null;
+        }
+
         $open = $onlyLook ? SpoolFile::inspect(...) : SpoolFile::open(...);
-        $queues = [];
-
-        if (is_file($this->backlogFile($type)) && SpoolFile::recognises($this->backlogFile($type))) {
-            $queues[] = $open($this->backlogFile($type));
-        }
-
-        if (is_file($this->queueFile($type))) {
-            $queues[] = $open($this->queueFile($type));
-        }
-
-        $queues = array_values(array_filter($queues));
+        $queues = $this->queues($type, $onlyLook);
         $starts = array_map(static fn (SpoolFile $file): string => $file->position(), $queues);
 
         $own = array_map(static fn (array $batch): string => $batch['file']->path(), $this->taken[$type] ?? []);
         $batches = [];
 
-        foreach (array_diff($this->batchFiles($type), $own) as $path) {
+        foreach (array_diff($paths, $own) as $path) {
             // Locked before anything of it is read or put right.
             $batch = $open($path, locked: true);
 
@@ -576,6 +612,29 @@ final class FileBuffer implements BufferInterface
         }
 
         return [...$batches, ...$queues];
+    }
+
+    /**
+     * The files items are taken from into a batch, oldest first. Must be called
+     * under the type's lock.
+     *
+     * @param  bool  $onlyLook  Whether to leave every file as it is.
+     * @return list<SpoolFile>
+     */
+    private function queues(string $type, bool $onlyLook = false): array
+    {
+        $open = $onlyLook ? SpoolFile::inspect(...) : SpoolFile::open(...);
+        $files = [];
+
+        if (is_file($this->backlogFile($type)) && SpoolFile::recognises($this->backlogFile($type))) {
+            $files[] = $open($this->backlogFile($type));
+        }
+
+        if (is_file($this->queueFile($type))) {
+            $files[] = $open($this->queueFile($type));
+        }
+
+        return array_values(array_filter($files));
     }
 
     /**
@@ -602,9 +661,10 @@ final class FileBuffer implements BufferInterface
         }
 
         $batch = $file;
-        $path = $this->batchFile($type, $file->path());
 
-        if ($path !== $file->path()) {
+        if (! $this->isBatchFile($type, $file->path())) {
+            $path = $this->freeBatchFile($type);
+
             $batch = $read['complete']
                 ? ($file->lock() && $file->moveTo($path) ? $file : null)
                 : $this->copyToBatch($file, $path, $read['to'], $read['lines']);
@@ -651,10 +711,20 @@ final class FileBuffer implements BufferInterface
      * Drop the oldest of what waits beyond `batch.max_buffer_size`. Under
      * sustained overflow the recent past describes the incident better than the
      * start of the backlog. Must be called under the type's lock.
+     *
+     * When the batches are not known, the queues are held to it by themselves.
+     * What that drops would have to go in any case.
      */
     private function keepWithinMaxSize(string $type): void
     {
         $files = $this->waitingFiles($type);
+
+        if ($files === null) {
+            $this->logListingFailure($type);
+
+            $files = $this->queues($type);
+        }
+
         $maxSize = $this->maxBufferSize();
         $excess = self::countIn($files) - $maxSize;
 
@@ -876,6 +946,21 @@ final class FileBuffer implements BufferInterface
         return new FileLock($this->lockFile($type), $this->config->lockWait());
     }
 
+    /**
+     * Once per process, since every capture and every type meets the same
+     * failure.
+     */
+    private function logListingFailure(string $type): void
+    {
+        if ($this->isListingFailureLogged) {
+            return;
+        }
+
+        $this->isListingFailureLogged = true;
+
+        $this->log->error('Could not list the buffer directory, what waits in it stays there', ['type' => $type, 'path' => $this->directory()]);
+    }
+
     private function ensureDirectory(): bool
     {
         if (BufferDirectory::ensure($this->config)) {
@@ -942,36 +1027,54 @@ final class FileBuffer implements BufferInterface
     }
 
     /**
-     * Every batch file of a type, oldest first. Listed rather than matched with
-     * `glob()`, which would read a bracket in the buffer path as a pattern.
+     * Every batch file of a type, oldest first, or null when the directory
+     * cannot be listed. That is no reason to think there are none: a process
+     * that has too many files open cannot list it either.
      *
-     * @return list<string>
+     * An iterator, because a host can switch `scandir()` off, and because
+     * `glob()` reads a bracket in the buffer path as a pattern.
+     *
+     * @return list<string>|null
      */
-    private function batchFiles(string $type): array
+    private function batchFiles(string $type): ?array
     {
-        $names = Quietly::call(fn (): array|false => scandir($this->directory()));
+        $directory = $this->directory();
 
-        return array_map(
-            fn (string $name): string => $this->directory().'/'.$name,
-            array_values(preg_grep('/\A'.$type.'\.batch-\d{10}\.jsonl\z/', is_array($names) ? $names : []) ?: []),
-        );
+        if (! is_dir($directory)) {
+            return [];
+        }
+
+        $paths = Quietly::call(static fn (): array => iterator_to_array(new FilesystemIterator($directory, FilesystemIterator::CURRENT_AS_PATHNAME), preserve_keys: false));
+
+        if (! is_array($paths)) {
+            return null;
+        }
+
+        $paths = array_filter($paths, fn (string $path): bool => $this->isBatchFile($type, $path));
+        sort($paths);
+
+        return $paths;
+    }
+
+    private function isBatchFile(string $type, string $path): bool
+    {
+        return preg_match('/\A'.$type.'\.batch-\d{10}\.jsonl\z/', basename($path)) === 1;
     }
 
     /**
-     * The path of the batch the items of a file are taken into: its own when it
-     * is one, otherwise one behind every batch there is.
+     * The path of the next batch: a free one behind every batch there is. Must
+     * be called under the type's lock, which is what keeps it free.
      */
-    private function batchFile(string $type, string $path): string
+    private function freeBatchFile(string $type): string
     {
-        $batches = $this->batchFiles($type);
+        $batches = $this->batchFiles($type) ?? [];
+        $number = $batches === [] ? 0 : (int) mb_substr($batches[count($batches) - 1], -16, 10, '8bit');
 
-        if (in_array($path, $batches, true)) {
-            return $path;
-        }
+        do {
+            $path = sprintf('%s/%s.batch-%010d.jsonl', $this->directory(), $type, ++$number);
+        } while (file_exists($path));
 
-        $last = $batches === [] ? 0 : (int) mb_substr($batches[count($batches) - 1], -16, 10, '8bit');
-
-        return sprintf('%s/%s.batch-%010d.jsonl', $this->directory(), $type, $last + 1);
+        return $path;
     }
 
     private function lockFile(string $type): string
