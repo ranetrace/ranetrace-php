@@ -36,12 +36,16 @@ use UnexpectedValueException;
 final class SecretSqlRedactor
 {
     /**
+     * The start of an insert, with its table in group 1. `replace into` is
+     * one, and so is an insert with a word such as `ignore` before its `into`.
+     */
+    private const string INSERT_INTO = '~(?<!\w)(?:insert|replace)\s++(?:(?!into\b)\w++\s++){0,3}+into\s++([^\s()]++)';
+
+    /**
      * An insert up to the first `(` of its values, its table in group 1 and
      * its columns in group 2, when it names them.
-     * `replace into` is one, and so is an insert with a word such as `ignore`
-     * before its `into`.
      */
-    private const string INSERT = '~(?<!\w)(?:insert|replace)\s++(?:(?!into\b)\w++\s++){0,3}+into\s++([^\s()]++)\s*+(?:\(([^()]*+)\)\s*+)?+values?\s*+(?=\()~i';
+    private const string INSERT = self::INSERT_INTO.'\s*+(?:\(([^()]*+)\)\s*+)?+values?\s*+(?=\()~i';
 
     /**
      * What can stand between two parts of a statement in source: blanks, and
@@ -51,7 +55,7 @@ final class SecretSqlRedactor
     private const string SOURCE_GAP = '\s*+(?:["\']?+\s*+\.\s*+["\']\s*+)?+';
 
     /** {@see INSERT} in source. */
-    private const string SOURCE_INSERT = '~(?<!\w)(?:insert|replace)\s++(?:(?!into\b)\w++\s++){0,3}+into\s++([^\s()]++)'.self::SOURCE_GAP
+    private const string SOURCE_INSERT = self::INSERT_INTO.self::SOURCE_GAP
         .'(?:\(([^()]*+)\)'.self::SOURCE_GAP.')?+values?'.self::SOURCE_GAP.'(?=\()~i';
 
     /**
