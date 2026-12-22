@@ -16,11 +16,9 @@ namespace Ranetrace\Php\Support;
 final class JsonFile
 {
     /**
-     * The mode the SDK asks for when it creates the buffer directory. Both
-     * writers that can get there first, `ensureDirectory()` and the internal
-     * log, use it, so the directory's mode does not depend on which one did.
+     * The mode the SDK asks for when it creates the buffer directory.
      */
-    public const int DIRECTORY_MODE = 0770;
+    private const int DIRECTORY_MODE = 0770;
 
     /**
      * Encode a value and write it atomically.

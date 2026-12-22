@@ -232,13 +232,11 @@ final class InternalLogger implements Diagnostics
      */
     private function writeToFile(string $line): bool
     {
-        $directory = $this->directory();
-
-        if (! is_dir($directory) && ! $this->quietly(fn (): bool => mkdir($directory, JsonFile::DIRECTORY_MODE, true)) && ! is_dir($directory)) {
+        if (! BufferDirectory::ensure($this->config)) {
             return false;
         }
 
-        $this->prune($directory);
+        $this->prune($this->directory());
 
         return $this->quietly(fn (): mixed => file_put_contents($this->currentLogFile(), $line, FILE_APPEND | LOCK_EX)) !== false;
     }
