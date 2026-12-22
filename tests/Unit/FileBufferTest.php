@@ -388,6 +388,24 @@ it('leaves items in place when the remainder cannot be persisted', function (): 
     expect($buffer->count('errors'))->toBe(2);
 })->skip(fn (): bool => function_exists('posix_getuid') && posix_getuid() === 0, 'root ignores directory permissions');
 
+it('hands out nothing when the drained file cannot be deleted', function (): void {
+    $directory = tempDirectory();
+    $logDirectory = tempDirectory();
+    $buffer = fileBufferLoggingElsewhere($directory, $logDirectory);
+    $buffer->addItems('errors', [['message' => 'one'], ['message' => 'two']]);
+
+    chmod($directory, 0500);
+
+    try {
+        expect($buffer->take('errors', 10))->toBe([]);
+    } finally {
+        chmod($directory, 0700);
+    }
+
+    expect($buffer->count('errors'))->toBe(2)
+        ->and(internalLogContents($logDirectory))->toContain('Could not persist buffer after take, items left in place {"type":"errors"}');
+})->skip(runsAsRoot(...), 'root ignores file modes');
+
 it('clears a type on request', function (): void {
     $directory = tempDirectory();
     $buffer = fileBuffer($directory);

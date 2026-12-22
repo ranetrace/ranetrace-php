@@ -87,8 +87,21 @@ it('deletes a file and shrugs at one that is already gone', function (): void {
     $file = tempDirectory().'/state.json';
     file_put_contents($file, '{}');
 
-    JsonFile::delete($file);
-    JsonFile::delete($file);
-
-    expect(is_file($file))->toBeFalse();
+    expect(JsonFile::delete($file))->toBeTrue()
+        ->and(JsonFile::delete($file))->toBeTrue()
+        ->and(is_file($file))->toBeFalse();
 });
+
+it('reports a file it could not delete', function (): void {
+    $directory = tempDirectory();
+    $file = $directory.'/state.json';
+    JsonFile::write($file, ['a' => 1]);
+
+    chmod($directory, 0500);
+
+    try {
+        expect(JsonFile::delete($file))->toBeFalse();
+    } finally {
+        chmod($directory, 0700);
+    }
+})->skip(runsAsRoot(...), 'root ignores file modes');

@@ -99,11 +99,18 @@ final class JsonFile
     }
 
     /**
-     * Remove a file, best effort. A file that cannot be deleted is left where it
-     * is: every caller is already on a path where the failure is handled.
+     * Remove a file, best effort, and report whether it is gone afterwards. One
+     * that was not there counts as gone, one that cannot be deleted is left
+     * where it is.
      */
-    public static function delete(string $file): void
+    public static function delete(string $file): bool
     {
-        Quietly::call(static fn (): bool => unlink($file));
+        if (Quietly::call(static fn (): bool => unlink($file)) === true) {
+            return true;
+        }
+
+        clearstatcache(true, $file);
+
+        return ! file_exists($file);
     }
 }

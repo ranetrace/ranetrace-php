@@ -371,9 +371,7 @@ final class FileBuffer implements BufferInterface
         $file = $this->file($type);
 
         if ($envelopes === []) {
-            JsonFile::delete($file);
-
-            return true;
+            return JsonFile::delete($file);
         }
 
         $encoded = json_encode($envelopes);
