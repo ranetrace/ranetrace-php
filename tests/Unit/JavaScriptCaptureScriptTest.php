@@ -26,7 +26,7 @@ function captureScript(): string
 
 test('the template exposes exactly one config token for the snippet to replace', function (): void {
     expect(mb_substr_count(captureScript(), '__RANETRACE_CONFIG__'))->toBe(1)
-        ->and(captureScript())->toContain('const config = __RANETRACE_CONFIG__;');
+        ->and(captureScript())->toContain('let config = __RANETRACE_CONFIG__;');
 });
 
 test('it registers both capture listeners, the error one in the capture phase', function (): void {
@@ -90,7 +90,7 @@ test('it posts with the two headers every host sends', function (): void {
     expect(captureScript())
         ->toContain("'Content-Type': 'application/json'")
         ->toContain("requestHeaders['X-Requested-With'] = 'XMLHttpRequest';")
-        ->toContain('headers: requestHeaders,');
+        ->toContain('headers: relayHeaders(),');
 });
 
 /**
@@ -151,7 +151,7 @@ test('the keepalive trim ladder keeps its three rungs in order', function (): vo
 });
 
 test('console error interception stays behind its config flag', function (): void {
-    expect(captureScript())->toContain('if (config.captureConsoleErrors) {')
+    expect(captureScript())->toContain('if (consoleIsWrapped || !config.captureConsoleErrors) {')
         ->toContain("message: 'Console Error: ' + message,")
         ->toContain("type: 'ConsoleError',");
 });

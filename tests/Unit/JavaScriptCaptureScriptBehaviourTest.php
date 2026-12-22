@@ -463,3 +463,109 @@ test('half an emoji does not cost the report', function (): void {
     expect($page['reports'][0]['message'])->toBe('Broken �, written out \ud83d, whole 👍')
         ->and($page['reports'][0]['breadcrumbs'][1]['data']['text'])->toBe(str_repeat('x', 49).'�');
 });
+
+/**
+ * Livewire's `wire:navigate` and Turbo swap the body and run its scripts again,
+ * while `window` and `document` keep the listeners of the page before.
+ */
+test('a script that runs again in the same page reports each error once', function (): void {
+    $script = renderedCaptureScript(['captureConsoleErrors' => true]);
+
+    $page = pageAfter([
+        ['run' => 'location.href = "https://shop.test/orders";'],
+        ['script' => $script],
+        ['script' => $script],
+        ['run' => <<<'JS'
+            document.dispatchEvent(new Event('click', { target: new Element('BUTTON') }));
+            fetch('/api/cart');
+            JS],
+        ['target' => 'window', 'message' => 'Uncaught TypeError: cart.total is not a function'],
+        ['run' => 'dispatchEvent(new Event("unhandledrejection", { reason: "Out of stock" }));'],
+        ['run' => 'console.error("Payment failed");'],
+    ], ['captureConsoleErrors' => true]);
+
+    expect(array_column($page['reports'], 'message'))->toBe([
+        'Uncaught TypeError: cart.total is not a function',
+        'Out of stock',
+        'Console Error: Payment failed',
+    ])
+        ->and($page['errors'])->toBe([1])
+        ->and(array_column($page['reports'][0]['breadcrumbs'], 'message'))
+        ->toBe(['Page loaded', 'Page loaded', 'Page loaded', 'Click', 'Fetch completed']);
+});
+
+test('what happened before a navigation stays with the page after it', function (): void {
+    $page = pageAfter([
+        ['run' => 'Ranetrace.addBreadcrumb("cart", "Paid");'],
+        ['target' => 'window', 'message' => 'Uncaught Error: seen before'],
+        ['run' => 'location.href = "https://shop.test/orders";'],
+        ['script' => renderedCaptureScript()],
+        ['target' => 'window', 'message' => 'Uncaught Error: seen before'],
+        ['target' => 'window', 'message' => 'Uncaught Error: new'],
+    ]);
+
+    $breadcrumbs = array_filter($page['reports'][1]['breadcrumbs'], fn (array $breadcrumb): bool => $breadcrumb['category'] !== 'http');
+
+    expect(array_column($page['reports'], 'message'))->toBe(['Uncaught Error: seen before', 'Uncaught Error: new'])
+        ->and(array_column($breadcrumbs, 'message'))->toBe(['Page loaded', 'Paid', 'Page loaded'])
+        ->and(array_column(array_column($breadcrumbs, 'data'), 'url'))->toBe(['https://shop.test/checkout', 'https://shop.test/orders']);
+});
+
+/**
+ * A login gives the session a new CSRF token, and Laravel's relay answers 419 to
+ * the old one.
+ */
+test('a script that runs again takes over the new config', function (): void {
+    $page = pageAfter([
+        ['target' => 'window', 'message' => 'Uncaught Error: first'],
+        ['script' => renderedCaptureScript(['csrfToken' => 'after-login', 'ignoredErrors' => ['ignored'], 'captureConsoleErrors' => true])],
+        ['target' => 'window', 'message' => 'Uncaught Error: second'],
+        ['target' => 'window', 'message' => 'Uncaught Error: ignored'],
+        ['run' => 'console.error("Payment failed");'],
+        ['script' => renderedCaptureScript()],
+        ['target' => 'window', 'message' => 'Uncaught Error: third'],
+        ['run' => 'console.error("Payment failed again");'],
+    ], ['csrfToken' => 'before-login']);
+
+    expect(array_column($page['reports'], 'message'))->toBe([
+        'Uncaught Error: first',
+        'Uncaught Error: second',
+        'Console Error: Payment failed',
+        'Uncaught Error: third',
+    ])
+        ->and(array_map(fn (array $post): ?string => $post['headers']['X-CSRF-TOKEN'] ?? null, $page['posts']))
+        ->toBe(['before-login', 'after-login', 'after-login', null]);
+});
+
+test('a script that runs again switched off stops sending until one is switched on', function (): void {
+    $page = pageAfter([
+        ['script' => renderedCaptureScript(['enabled' => false])],
+        ['target' => 'window', 'message' => 'Uncaught Error: while off'],
+        ['run' => 'Ranetrace.captureError(new Error("captured while off"));'],
+        ['script' => renderedCaptureScript()],
+        ['target' => 'window', 'message' => 'Uncaught Error: on again'],
+    ]);
+
+    expect($page['thrown'])->toBe([])
+        ->and(array_column($page['reports'], 'message'))->toBe(['Uncaught Error: on again']);
+});
+
+test('a script that runs again keeps what the page put on window.Ranetrace', function (): void {
+    $page = pageAfter([
+        ['run' => <<<'JS'
+            const capture = Ranetrace.captureError;
+
+            Ranetrace.captureError = (error) => capture(error, { release: Ranetrace.release });
+            Ranetrace.release = 'v7';
+            JS],
+        ['script' => renderedCaptureScript()],
+        ['run' => 'Ranetrace.captureError(new Error("wrapped"));'],
+        ['run' => 'window.Ranetrace = { release: "v8" };'],
+        ['script' => renderedCaptureScript()],
+        ['run' => 'Ranetrace.addBreadcrumb("cart", "Paid"); Ranetrace.captureError(new Error("replaced"), { release: Ranetrace.release });'],
+    ]);
+
+    expect($page['thrown'])->toBe([])
+        ->and(array_column($page['reports'], 'message'))->toBe(['wrapped', 'replaced'])
+        ->and(array_column($page['reports'], 'context'))->toBe([['release' => 'v7'], ['release' => 'v8']]);
+});

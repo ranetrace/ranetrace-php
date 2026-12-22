@@ -37,7 +37,16 @@
 (function() {
     'use strict';
 
-    const config = __RANETRACE_CONFIG__;
+    let config = __RANETRACE_CONFIG__;
+
+    // Livewire's wire:navigate and Turbo swap the body and run its scripts again
+    // in the same page, where the listeners and wrappers below still stand. The
+    // run that set them up takes the new config, and this one ends here.
+    if (window._ranetrace_navigated) {
+        window._ranetrace_navigated(config);
+
+        return;
+    }
 
     if (!config.enabled) {
         return;
@@ -69,7 +78,8 @@
     const SUFFIX = '... (truncated)';
 
     /**
-     * The headers every relay POST carries.
+     * The headers every relay POST carries, read at each send because a
+     * navigation can bring a new token.
      *
      * X-CSRF-TOKEN is sent only when the host configured a token. The Laravel
      * SDK's relay sits behind CSRF middleware and supplies one; the
@@ -79,15 +89,19 @@
      * check anyway. Insertion order fixes the header order, which is the order
      * both relays have always been sent.
      */
-    const requestHeaders = {
-        'Content-Type': 'application/json'
-    };
+    function relayHeaders() {
+        const requestHeaders = {
+            'Content-Type': 'application/json'
+        };
 
-    if (config.csrfToken) {
-        requestHeaders['X-CSRF-TOKEN'] = config.csrfToken;
+        if (config.csrfToken) {
+            requestHeaders['X-CSRF-TOKEN'] = config.csrfToken;
+        }
+
+        requestHeaders['X-Requested-With'] = 'XMLHttpRequest';
+
+        return requestHeaders;
     }
-
-    requestHeaders['X-Requested-With'] = 'XMLHttpRequest';
 
     /**
      * What `read` returns, or an empty string when it throws.
@@ -278,6 +292,11 @@
     }
 
     function reportError(errorData) {
+        // A navigation can bring a config that switches the script off
+        if (!config.enabled) {
+            return;
+        }
+
         // Apply sample rate
         if (config.sampleRate < 1.0 && Math.random() > config.sampleRate) {
             return;
@@ -316,7 +335,7 @@
         // Send to server
         fetch(config.endpoint, {
             method: 'POST',
-            headers: requestHeaders,
+            headers: relayHeaders(),
             body: body,
             keepalive: keepalive
         }).catch(function(err) {
@@ -419,13 +438,26 @@
     });
 
     /**
-     * Capture console errors (optional)
+     * Capture console errors (optional). The console is wrapped only once a
+     * config asks for it, and a later one can still switch the capture off.
      */
-    if (config.captureConsoleErrors) {
+    let consoleIsWrapped = false;
+
+    function wrapConsole() {
+        if (consoleIsWrapped || !config.captureConsoleErrors) {
+            return;
+        }
+
+        consoleIsWrapped = true;
+
         const originalConsoleError = console.error;
         console.error = function() {
             // Call original console.error
             originalConsoleError.apply(console, arguments);
+
+            if (!config.captureConsoleErrors) {
+                return;
+            }
 
             // Capture the error
             const args = Array.from(arguments);
@@ -441,13 +473,6 @@
             });
         };
     }
-
-    /**
-     * Track navigation breadcrumbs
-     */
-    addBreadcrumb('navigation', 'Page loaded', {
-        url: window.location.href
-    });
 
     /**
      * Track clicks (helps debug user interactions before errors)
@@ -556,5 +581,35 @@
     };
 
     window.Ranetrace.addBreadcrumb = addBreadcrumb;
+
+    const { captureError } = window.Ranetrace;
+
+    /**
+     * What each page needs, the first one and every one navigated to
+     */
+    function startPage() {
+        wrapConsole();
+
+        addBreadcrumb('navigation', 'Page loaded', {
+            url: window.location.href
+        });
+    }
+
+    startPage();
+
+    /**
+     * Go on in the page navigated to. The breadcrumbs and the errors already sent
+     * stay. So does what the page put on window.Ranetrace, a wrapper of its own
+     * around one of the two functions included: each is set only when missing.
+     */
+    window._ranetrace_navigated = function(newConfig) {
+        config = newConfig;
+
+        const api = window.Ranetrace = window.Ranetrace || {};
+        api.captureError = api.captureError || captureError;
+        api.addBreadcrumb = api.addBreadcrumb || addBreadcrumb;
+
+        startPage();
+    };
 
 })();
