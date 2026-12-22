@@ -1374,6 +1374,15 @@ test('a value that is assigned ends where the next column starts', function (): 
         ->toBe('update users set `password` = [REDACTED], `name` = Ann, `token` = [REDACTED] where `id` = 1');
 });
 
+test('a value without quotes that an update sets is redacted whole', function (string $set, string $expected): void {
+    expect(scrubber()->scrubString("(SQL: update users set {$set} where `id` = 1)"))->toBe("(SQL: update users set {$expected} where `id` = 1)");
+})->with([
+    'a blank' => ['`password` = S3 cr3t, `updated_at` = 2026-01-01 10:00:00', '`password` = [REDACTED], `updated_at` = 2026-01-01 10:00:00'],
+    'a comma' => ['"name" = Ann, "remember_token" = S3, cr3t', '"name" = Ann, "remember_token" = [REDACTED]'],
+    'a word of the statement' => ['`password` = and S3cr3t', '`password` = [REDACTED]'],
+    'a column without quotes' => ['password = S3 cr3t', 'password = [REDACTED]'],
+]);
+
 test('a word of the statement in a value without quotes is part of the value', function (string $word): void {
     $operators = ['=', '!=', '<>', '<', '>', '<=', '>=', '<=>', 'like', 'not like', 'ilike', 'rlike', 'regexp', '~', '~*', '!~', 'similar to'];
     $readable = [];

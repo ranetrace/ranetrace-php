@@ -80,7 +80,7 @@ final class SecretSqlRedactor
      * The words a condition, or a column that is one, can come right after in
      * a statement.
      */
-    private const array CONDITION_WORDS = ['where', 'and', 'or', 'xor', 'on', 'not', 'having', 'when', 'then', 'else', 'select', 'distinct', 'by', 'binary'];
+    private const array CONDITION_WORDS = ['where', 'set', 'and', 'or', 'xor', 'on', 'not', 'having', 'when', 'then', 'else', 'select', 'distinct', 'by', 'binary'];
 
     /**
      * What a condition compares by, in a statement that has one in front of
@@ -92,8 +92,8 @@ final class SecretSqlRedactor
     /** The type Postgres reads a value or a column as. */
     private const string CAST = '::\w++(?:\s++varying)?+(?:\(\d++\))?+';
 
-    /** What a statement has before the first condition in it. */
-    private const string CONDITION = '~(?<![\w$])(?:where|having|join|case)(?!\w)~i';
+    /** What a statement has before the first condition or assignment in it. */
+    private const string CONDITION = '~(?<![\w$])(?:where|having|join|case|update\s++\S++\s++set)(?!\w)~i';
 
     /**
      * A column, bare or in quotes, or a call, with what a condition compares
@@ -540,7 +540,8 @@ final class SecretSqlRedactor
     }
 
     /**
-     * What a condition compares a sensitive column with: a value, one joined to
+     * What a condition compares a sensitive column with, or an update sets it
+     * to: a value, one joined to
      * it (`'a' || 'b'`), the second one of a `between`, or the list behind a
      * tuple. In source a plain `=` or `!=` behind the bare name of a column is
      * left to {@see SecretTextRedactor}.
