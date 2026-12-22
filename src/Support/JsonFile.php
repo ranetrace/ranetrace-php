@@ -8,11 +8,10 @@ namespace Ranetrace\Php\Support;
  * The write half of the SDK's on-disk state: atomic JSON writes, the directory
  * they live in, and quiet deletes.
  *
- * Reading is deliberately not here. The buffer, the pause store and the worker
- * state each answer "file missing", "file empty" and "file is not the shape I
- * expect" differently: one discards and logs, one resolves to "not paused", one
- * returns an empty array. Folding those into a shared reader would force a
- * single policy on three call sites that need three, so each keeps its own.
+ * Reading is deliberately not here. The pause store and the worker state each
+ * answer "file missing", "file empty" and "file is not the shape I expect"
+ * differently: one resolves to "not paused", the other returns an empty array.
+ * The buffer is not JSON as a whole and is read by `Buffer\SpoolFile`.
  */
 final class JsonFile
 {

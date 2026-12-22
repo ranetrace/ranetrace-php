@@ -3,6 +3,7 @@
 declare(strict_types=1);
 
 use Ranetrace\Php\Buffer\FileBuffer;
+use Ranetrace\Php\Buffer\SpoolFile;
 use Ranetrace\Php\Support\InternalLogger;
 
 function fileBuffer(string $directory, array $overrides = []): FileBuffer
@@ -24,7 +25,7 @@ it('creates the buffer directory on demand', function (): void {
 
     expect(fileBuffer($directory)->addItem('errors', ['message' => 'boom']))->toBeTrue()
         ->and(is_dir($directory))->toBeTrue()
-        ->and(is_file($directory.'/errors.json'))->toBeTrue();
+        ->and(is_file($directory.'/errors.jsonl'))->toBeTrue();
 });
 
 it('wraps each payload in an id, data and timestamp envelope', function (): void {
@@ -91,7 +92,7 @@ it('removes the buffer file once it is fully drained', function (): void {
     $buffer->addItem('errors', ['message' => 'boom']);
     $buffer->take('errors', 10);
 
-    expect(is_file($directory.'/errors.json'))->toBeFalse();
+    expect(is_file($directory.'/errors.jsonl'))->toBeFalse();
 });
 
 it('reports the oldest buffered timestamp', function (): void {
@@ -108,7 +109,7 @@ it('treats an empty add as a success without touching disk', function (): void {
     $directory = tempDirectory();
 
     expect(fileBuffer($directory)->addItems('errors', []))->toBeTrue()
-        ->and(is_file($directory.'/errors.json'))->toBeFalse();
+        ->and(is_file($directory.'/errors.jsonl'))->toBeFalse();
 });
 
 it('rejects an unknown buffer type instead of writing an unvalidated path', function (): void {
@@ -118,7 +119,7 @@ it('rejects an unknown buffer type instead of writing an unvalidated path', func
     expect($buffer->addItem('../escape', ['message' => 'boom']))->toBeFalse()
         ->and($buffer->take('../escape', 10))->toBe([])
         ->and($buffer->count('../escape'))->toBe(0)
-        ->and(glob($directory.'/*.json'))->toBe([]);
+        ->and(glob($directory.'/*.json*'))->toBe([]);
 });
 
 it('drops the oldest items when the buffer overflows', function (): void {
@@ -173,7 +174,7 @@ it('keeps a spool that nothing has touched for a long time', function (int $idle
     $buffer->addItem('errors', ['message' => 'waiting']);
     $capturedAt = $buffer->oldestTimestamp('errors');
 
-    touch($directory.'/errors.json', time() - $idleSeconds);
+    touch($directory.'/errors.jsonl', time() - $idleSeconds);
     clearstatcache();
 
     expect($buffer->count('errors'))->toBe(1)
@@ -189,22 +190,11 @@ it('ignores a buffer ttl a host still passes', function (): void {
     $buffer = fileBuffer($directory, ['batch' => ['buffer_ttl' => 60]]);
     $buffer->addItem('errors', ['message' => 'waiting']);
 
-    touch($directory.'/errors.json', time() - 120);
+    touch($directory.'/errors.jsonl', time() - 120);
     clearstatcache();
 
     expect($buffer->count('errors'))->toBe(1);
 });
-
-/**
- * Write a spool file holding exactly these envelopes, as an earlier capture would
- * have left it.
- *
- * @param  list<array{id: string, data: array<string, mixed>, timestamp: int}>  $envelopes
- */
-function writeSpool(string $directory, string $type, array $envelopes): void
-{
-    file_put_contents($directory.'/'.$type.'.json', json_encode($envelopes));
-}
 
 it('keeps the capture time of an item that was taken and put back', function (): void {
     $directory = tempDirectory();
@@ -212,7 +202,7 @@ it('keeps the capture time of an item that was taken and put back', function ():
     writeSpool($directory, 'errors', [['id' => 'old', 'data' => ['message' => 'boom'], 'timestamp' => $capturedAt]]);
     $buffer = fileBuffer($directory);
 
-    $buffer->returnItems('errors', $buffer->take('errors', 10));
+    $buffer->settle('errors', $buffer->take('errors', 10));
 
     expect($buffer->oldestTimestamp('errors'))->toBe($capturedAt);
 });
@@ -223,7 +213,7 @@ it('puts returned items back at the head, unchanged and in the order given', fun
     $taken = $buffer->take('errors', 10);
 
     $buffer->addItem('errors', ['message' => 'captured meanwhile']);
-    $buffer->returnItems('errors', $taken);
+    $buffer->settle('errors', $taken);
 
     $drained = $buffer->take('errors', 10);
 
@@ -238,45 +228,13 @@ it('drops returned items first when putting them back overflows the buffer', fun
     $taken = $buffer->take('errors', 10);
 
     $buffer->addItems('errors', [['message' => 'three'], ['message' => 'four']]);
-    $buffer->returnItems('errors', $taken);
+    $buffer->settle('errors', $taken);
 
     expect(array_column($buffer->take('errors', 10), 'data'))->toBe([
         ['message' => 'two'],
         ['message' => 'three'],
         ['message' => 'four'],
     ])->and(internalLogContents($directory))->toContain('"type":"errors","dropped":1,"max":3');
-});
-
-it('treats returning nothing as a no-op without touching disk', function (): void {
-    $directory = tempDirectory();
-
-    fileBuffer($directory)->returnItems('errors', []);
-
-    expect(glob($directory.'/*'))->toBe([]);
-});
-
-it('logs the loss with type and count when returned items cannot get the lock', function (): void {
-    $directory = tempDirectory();
-    $buffer = fileBuffer($directory, ['batch' => ['lock_wait' => 0]]);
-    $buffer->addItem('errors', ['message' => 'already buffered']);
-    $before = file_get_contents($directory.'/errors.json');
-
-    $contender = fopen($directory.'/errors.lock', 'c');
-    flock($contender, LOCK_EX);
-
-    try {
-        $buffer->returnItems('errors', [
-            ['id' => 'a', 'data' => ['message' => 'lost'], 'timestamp' => time()],
-            ['id' => 'b', 'data' => ['message' => 'lost too'], 'timestamp' => time()],
-        ]);
-    } finally {
-        flock($contender, LOCK_UN);
-        fclose($contender);
-    }
-
-    expect(internalLogContents($directory))
-        ->toContain('ranetrace_internal.ERROR: Could not return items to the buffer, items lost {"type":"errors","count":2}')
-        ->and(file_get_contents($directory.'/errors.json'))->toBe($before);
 });
 
 /**
@@ -293,71 +251,379 @@ function fileBufferLoggingElsewhere(string $bufferPath, string $logDirectory): F
     );
 }
 
-it('logs the loss with type and count when returned items find no writable directory', function (): void {
-    $blocker = tempDirectory().'/a-file';
-    file_put_contents($blocker, '');
-    $logDirectory = tempDirectory();
-
-    fileBufferLoggingElsewhere($blocker.'/buffer', $logDirectory)->returnItems('errors', [
-        ['id' => 'a', 'data' => ['message' => 'lost'], 'timestamp' => time()],
-    ]);
-
-    expect(internalLogContents($logDirectory))
-        ->toContain('ranetrace_internal.ERROR: Could not return items to the buffer, items lost {"type":"errors","count":1}');
-});
-
-it('logs the loss and keeps the buffer as it was when the returned items cannot be written', function (): void {
-    $directory = tempDirectory();
-    $buffer = fileBuffer($directory);
-    $buffer->addItem('errors', ['message' => 'already buffered']);
-    $before = file_get_contents($directory.'/errors.json');
-
-    $buffer->returnItems('errors', [
-        ['id' => 'a', 'data' => ['ratio' => INF], 'timestamp' => time()],
-    ]);
-
-    expect(internalLogContents($directory))
-        ->toContain('ranetrace_internal.ERROR: Could not return items to the buffer, items lost {"type":"errors","count":1}')
-        ->and(file_get_contents($directory.'/errors.json'))->toBe($before);
-});
-
-it('discards an unreadable buffer file rather than choking on it', function (): void {
-    $directory = tempDirectory();
-    $buffer = fileBuffer($directory);
-    $buffer->addItem('errors', ['message' => 'boom']);
-
-    file_put_contents($directory.'/errors.json', 'not json');
-
-    expect($buffer->count('errors'))->toBe(0)
-        ->and(internalLogContents($directory))->toContain('Buffer file was unreadable');
-});
-
 it('leaves a buffer file it cannot read alone, and says so when an item is not added', function (): void {
     $directory = tempDirectory();
     $buffer = fileBuffer($directory);
     $buffer->addItems('errors', [['message' => 'one'], ['message' => 'two']]);
-    $taken = [['id' => 'a', 'data' => ['message' => 'taken before'], 'timestamp' => time()]];
 
-    chmod($directory.'/errors.json', 0000);
+    chmod($directory.'/errors.jsonl', 0000);
 
     try {
         expect($buffer->addItem('errors', ['message' => 'three']))->toBeFalse()
             ->and($buffer->take('errors', 10))->toBe([]);
-
-        $buffer->returnItems('errors', $taken);
     } finally {
-        chmod($directory.'/errors.json', 0600);
+        chmod($directory.'/errors.jsonl', 0600);
     }
 
     expect(array_column($buffer->take('errors', 10), 'data'))->toBe([['message' => 'one'], ['message' => 'two']])
         ->and(internalLogContents($directory))
-        ->toContain('ranetrace_internal.WARNING: Could not read the buffer file, items not added {"type":"errors","count":1}')
-        ->toContain('Could not return items to the buffer, items lost {"type":"errors","count":1}');
+        ->toContain('ranetrace_internal.WARNING: Could not read the buffer file, items not added {"type":"errors","count":1}');
 })->skip(runsAsRoot(...), 'root ignores file modes');
+
+it('keeps what it took until that is settled', function (): void {
+    $directory = tempDirectory();
+    $buffer = fileBuffer($directory);
+    $buffer->addItems('errors', [['message' => 'one'], ['message' => 'two']]);
+    $taken = $buffer->take('errors', 10);
+
+    // Gone without a word, as at the end of a process.
+    unset($buffer);
+
+    $next = fileBuffer($directory);
+
+    expect($next->count('errors'))->toBe(2)
+        ->and($next->take('errors', 10))->toBe($taken);
+
+    $next->settle('errors');
+
+    expect(fileBuffer($directory)->isEmpty('errors'))->toBeTrue()
+        ->and(glob($directory.'/errors.*'))->toBe([$directory.'/errors.lock']);
+});
+
+it('puts back only the items named, in the order they were taken', function (): void {
+    $directory = tempDirectory();
+    $buffer = fileBuffer($directory);
+    $buffer->addItems('errors', [['number' => 1], ['number' => 2], ['number' => 3], ['number' => 4]]);
+    $taken = $buffer->take('errors', 3);
+
+    $buffer->settle('errors', [$taken[2], $taken[0]]);
+
+    expect($buffer->count('errors'))->toBe(3)
+        ->and(array_column(array_column($buffer->take('errors', 10), 'data'), 'number'))->toBe([1, 3, 4]);
+});
+
+it('keeps the rest of a returned batch when only its head is taken again', function (): void {
+    $buffer = fileBuffer(tempDirectory());
+    $buffer->addItems('errors', [['number' => 1], ['number' => 2], ['number' => 3]]);
+    $buffer->settle('errors', $buffer->take('errors', 10));
+
+    expect(array_column(array_column($buffer->take('errors', 2), 'data'), 'number'))->toBe([1, 2]);
+
+    $buffer->settle('errors');
+
+    expect(array_column(array_column($buffer->take('errors', 10), 'data'), 'number'))->toBe([3]);
+});
+
+it('stops taking at the byte limit, but never takes nothing', function (): void {
+    $buffer = fileBuffer(tempDirectory());
+    $buffer->addItems('errors', [['message' => str_repeat('a', 5_000)], ['message' => str_repeat('b', 900)], ['message' => str_repeat('c', 900)]]);
+
+    expect($buffer->take('errors', 10, 2_500))->toHaveCount(1)
+        ->and($buffer->take('errors', 10, 2_500))->toHaveCount(2);
+});
+
+it('takes no more than the byte limit over a returned batch and what is behind it', function (): void {
+    $buffer = fileBuffer(tempDirectory());
+    $buffer->addItem('errors', ['message' => str_repeat('a', 1_500)]);
+    $buffer->settle('errors', $buffer->take('errors', 10));
+    $buffer->addItem('errors', ['message' => str_repeat('b', 1_500)]);
+
+    expect($buffer->take('errors', 10, 2_500))->toHaveCount(1)
+        ->and($buffer->count('errors'))->toBe(1);
+});
+
+it('puts a batch back when another process holds the lock', function (): void {
+    $directory = tempDirectory();
+    $buffer = fileBuffer($directory, ['batch' => ['lock_wait' => 0]]);
+    $buffer->addItem('errors', ['message' => 'boom']);
+    $taken = $buffer->take('errors', 10);
+
+    $contender = fopen($directory.'/errors.lock', 'c');
+    flock($contender, LOCK_EX);
+
+    try {
+        $buffer->settle('errors', $taken);
+    } finally {
+        flock($contender, LOCK_UN);
+        fclose($contender);
+    }
+
+    expect($buffer->take('errors', 10))->toBe($taken);
+});
+
+it('does not send a delivered batch again when its file cannot be deleted', function (): void {
+    $directory = tempDirectory();
+    $buffer = fileBuffer($directory);
+    $buffer->addItem('errors', ['message' => 'boom']);
+    $buffer->take('errors', 10);
+
+    chmod($directory, 0500);
+
+    try {
+        $buffer->settle('errors');
+    } finally {
+        chmod($directory, 0700);
+    }
+
+    expect(fileBuffer($directory)->take('errors', 10))->toBe([])
+        ->and(fileBuffer($directory)->isEmpty('errors'))->toBeTrue();
+})->skip(runsAsRoot(...), 'root ignores file modes');
+
+/**
+ * The state a process leaves when it is killed after it copied items to a batch
+ * and before it took them out of the queue.
+ */
+it('holds an item once when a take was cut short halfway', function (array $captured, array $expected): void {
+    $directory = tempDirectory();
+    $buffer = fileBuffer($directory, ['batch' => ['max_buffer_size' => 3]]);
+    $buffer->addItems('errors', [['number' => 1], ['number' => 2], ['number' => 3]]);
+    $queue = SpoolFile::open($directory.'/errors.jsonl');
+    $read = $queue->read(2);
+    $batch = SpoolFile::create($directory.'/errors.batch-0000000001.jsonl', cutFrom: $queue->position());
+    $batch->appendFrom($queue, $read['from'], $read['to'], 2);
+    $batch->close();
+
+    expect($buffer->count('errors'))->toBe(3)
+        ->and($buffer->addItems('errors', array_map(static fn (int $number): array => ['number' => $number], $captured)))->toBeTrue()
+        ->and(array_column(array_column($buffer->take('errors', 10), 'data'), 'number'))->toBe($expected);
+})->with([
+    'then a take' => [[], [1, 2, 3]],
+    'then a capture that drops the oldest item, and a take' => [[4], [2, 3, 4]],
+]);
+
+it('loses only the line that was cut short when an add was killed', function (string $tail, array $expected): void {
+    $directory = tempDirectory();
+    $buffer = fileBuffer($directory);
+    $buffer->addItem('errors', ['number' => 1]);
+    file_put_contents($directory.'/errors.jsonl', $tail, FILE_APPEND);
+
+    expect($buffer->count('errors'))->toBe(count($expected) - 1);
+
+    $buffer->addItem('errors', ['number' => 9]);
+
+    expect(array_column(array_column($buffer->take('errors', 10), 'data'), 'number'))->toBe($expected);
+})->with([
+    'halfway its line' => ['{"id":"b","data":{"number":2', [1, 9]],
+    'after its line' => ['{"id":"b","data":{"number":2},"timestamp":1}'."\n", [1, 2, 9]],
+    'halfway its second line' => ['{"id":"b","data":{"number":2},"timestamp":1}'."\n".'{"id":"c"', [1, 2, 9]],
+]);
+
+it('passes over a damaged line and hands out the ones around it', function (): void {
+    $directory = tempDirectory();
+    $buffer = fileBuffer($directory);
+    $buffer->addItems('errors', [['message' => 'one'], ['message' => 'two'], ['message' => 'three']]);
+    $file = $directory.'/errors.jsonl';
+    file_put_contents($file, str_replace('{"message":"two"}', '{"message:"two" }', (string) file_get_contents($file)));
+
+    expect(array_column($buffer->take('errors', 10), 'data'))->toBe([['message' => 'one'], ['message' => 'three']])
+        ->and(internalLogContents($directory))->toContain('Skipped buffered items that could not be read {"type":"errors","count":1}');
+
+    $buffer->settle('errors');
+
+    expect($buffer->isEmpty('errors'))->toBeTrue();
+});
+
+it('counts the lines again when the start of the file is damaged', function (): void {
+    $directory = tempDirectory();
+    $buffer = fileBuffer($directory);
+    $buffer->addItems('errors', [['message' => 'one'], ['message' => 'two']]);
+    $file = $directory.'/errors.jsonl';
+    file_put_contents($file, str_replace('"ranetrace_buffer"', '"ranetrace-buffer"', (string) file_get_contents($file)));
+
+    expect($buffer->count('errors'))->toBe(2)
+        ->and(array_column($buffer->take('errors', 10), 'data'))->toBe([['message' => 'one'], ['message' => 'two']]);
+});
+
+it('hands an item back as it was captured', function (): void {
+    $buffer = fileBuffer(tempDirectory());
+    $data = ['message' => "line one\nline two\r\n\u{2028}é \"quoted\" \\", 'empty' => [], 'float' => 1.5, 'null' => null, 'nested' => ['a' => [1, 2]]];
+    $buffer->addItem('errors', $data);
+
+    expect($buffer->take('errors', 10)[0]['data'])->toBe($data);
+});
+
+/**
+ * PHP encodes one level more than it decodes, and an item that is stored but
+ * cannot be read back would be lost at the send.
+ */
+it('refuses an item nested too deep to be read back', function (): void {
+    $nested = static function (int $levels): array {
+        $value = [];
+
+        for ($level = 1; $level < $levels; $level++) {
+            $value = [$value];
+        }
+
+        return $value;
+    };
+    $directory = tempDirectory();
+    $buffer = fileBuffer($directory);
+
+    expect($buffer->addItem('errors', $nested(510)))->toBeTrue()
+        ->and($buffer->addItem('errors', $nested(511)))->toBeFalse()
+        ->and(internalLogContents($directory))->toContain('Could not encode buffer contents')
+        ->and($buffer->take('errors', 10)[0]['data'])->toBe($nested(510));
+});
+
+it('does not count a batch that is being sent towards the maximum size', function (): void {
+    $directory = tempDirectory();
+    $sender = fileBuffer($directory, ['batch' => ['max_buffer_size' => 2]]);
+    $sender->addItems('errors', [['message' => 'one'], ['message' => 'two']]);
+    $sender->take('errors', 10);
+
+    $buffer = fileBuffer($directory, ['batch' => ['max_buffer_size' => 2]]);
+    $buffer->addItems('errors', [['message' => 'three'], ['message' => 'four']]);
+
+    expect(array_column($buffer->take('errors', 10), 'data'))->toBe([['message' => 'three'], ['message' => 'four']])
+        ->and(internalLogContents($directory))->not->toContain('overflow');
+});
+
+it('gives the disk back the room of what was removed', function (): void {
+    $directory = tempDirectory();
+    $buffer = fileBuffer($directory, ['batch' => ['max_buffer_size' => 20]]);
+
+    foreach (range(1, 100) as $number) {
+        $buffer->addItem('errors', ['number' => $number, 'message' => str_repeat('x', 100_000)]);
+    }
+
+    clearstatcache();
+
+    expect(filesize($directory.'/errors.jsonl'))->toBeLessThan(4_500_000)
+        ->and(array_column(array_column($buffer->take('errors', 100), 'data'), 'number'))->toBe(range(81, 100));
+});
+
+/**
+ * Write a buffer file as the releases before this format left it.
+ *
+ * @param  list<array{id: string, data: array<string, mixed>, timestamp: int}>  $envelopes
+ */
+function writeOldSpool(string $directory, string $type, array $envelopes): void
+{
+    file_put_contents($directory.'/'.$type.'.json', json_encode($envelopes));
+}
+
+it('sends what an older release left, before what was captured since', function (): void {
+    $directory = tempDirectory();
+    $old = [
+        ['id' => 'a', 'data' => ['message' => "tricky \"}],[{\" \\\\\" é \u{1F600} {"], 'timestamp' => 1_766_000_000],
+        ['id' => 'b', 'data' => ['message' => 'next', 'empty' => [], 'nested' => [['x' => '[']]], 'timestamp' => 1_766_000_001],
+    ];
+    writeOldSpool($directory, 'errors', $old);
+    $buffer = fileBuffer($directory);
+
+    expect($buffer->isEmpty('errors'))->toBeFalse()
+        ->and($buffer->count('errors'))->toBe(2)
+        ->and($buffer->oldestTimestamp('errors'))->toBe(1_766_000_000);
+
+    $buffer->addItem('errors', ['message' => 'new']);
+
+    expect($buffer->count('errors'))->toBe(3)
+        ->and($buffer->take('errors', 2))->toBe($old)
+        ->and(array_column($buffer->take('errors', 10), 'data'))->toBe([['message' => 'new']]);
+
+    $buffer->settle('errors');
+
+    expect($buffer->isEmpty('errors'))->toBeTrue()
+        ->and(glob($directory.'/errors.*'))->toBe([$directory.'/errors.lock']);
+});
+
+/**
+ * The file is read in pieces, and every item crosses the edge of one at
+ * another place in its text.
+ */
+it('reads an old file the same wherever a piece of it ends', function (): void {
+    $directory = tempDirectory();
+    $old = [];
+
+    foreach (range(1, 400) as $number) {
+        $old[] = ['id' => (string) $number, 'data' => ['message' => str_repeat('\\"{', $number % 7).str_repeat("}]\\\\\n", 1_000 + $number)], 'timestamp' => $number];
+    }
+
+    writeOldSpool($directory, 'errors', $old);
+
+    expect(fileBuffer($directory)->take('errors', 1000))->toBe($old);
+});
+
+it('starts again on an old file when the process that was rewriting it was killed', function (): void {
+    $directory = tempDirectory();
+    writeOldSpool($directory, 'errors', [['id' => 'a', 'data' => ['message' => 'one'], 'timestamp' => 1], ['id' => 'b', 'data' => ['message' => 'two'], 'timestamp' => 2]]);
+    rename($directory.'/errors.json', $directory.'/errors.backlog');
+    writeSpool($directory, 'errors', [['id' => 'a', 'data' => ['message' => 'one'], 'timestamp' => 1]]);
+    rename($directory.'/errors.jsonl', $directory.'/errors.backlog.tmp');
+
+    expect(fileBuffer($directory)->isEmpty('errors'))->toBeFalse()
+        ->and(array_column(fileBuffer($directory)->take('errors', 10), 'id'))->toBe(['a', 'b']);
+});
+
+it('takes over a second file from a process of the older release that still runs', function (): void {
+    $directory = tempDirectory();
+    $buffer = fileBuffer($directory);
+    writeOldSpool($directory, 'errors', [['id' => 'a', 'data' => ['message' => 'one'], 'timestamp' => 1], ['id' => 'b', 'data' => ['message' => 'two'], 'timestamp' => 2]]);
+
+    expect(array_column($buffer->take('errors', 1), 'id'))->toBe(['a']);
+
+    writeOldSpool($directory, 'errors', [['id' => 'c', 'data' => ['message' => 'three'], 'timestamp' => 3]]);
+
+    expect($buffer->count('errors'))->toBe(2)
+        ->and(array_column($buffer->take('errors', 10), 'id'))->toBe(['b'])
+        ->and(array_column($buffer->take('errors', 10), 'id'))->toBe(['c']);
+});
+
+it('keeps the whole items of an old file that was cut short', function (): void {
+    $directory = tempDirectory();
+    file_put_contents($directory.'/errors.json', '[{"id":"a","data":{"message":"one"},"timestamp":1},{"id":"b","data":{"mess');
+
+    expect(array_column(fileBuffer($directory)->take('errors', 10), 'id'))->toBe(['a']);
+});
+
+it('discards an old file that holds no item, and says so', function (): void {
+    $directory = tempDirectory();
+    file_put_contents($directory.'/errors.json', 'not json');
+    $buffer = fileBuffer($directory);
+
+    expect($buffer->count('errors'))->toBe(0)
+        ->and($buffer->take('errors', 10))->toBe([])
+        ->and($buffer->isEmpty('errors'))->toBeTrue()
+        ->and(internalLogContents($directory))->toContain('Buffer file was unreadable');
+});
+
+it('leaves an old file it cannot read alone', function (): void {
+    $directory = tempDirectory();
+    $buffer = fileBuffer($directory);
+    writeOldSpool($directory, 'errors', [['id' => 'a', 'data' => ['message' => 'one'], 'timestamp' => 1]]);
+    chmod($directory.'/errors.json', 0000);
+
+    try {
+        expect($buffer->take('errors', 10))->toBe([])
+            ->and($buffer->accessProblem())->toBe('the buffer file errors.json is not readable');
+    } finally {
+        chmod($directory.'/errors.json', 0600);
+    }
+
+    expect(array_column($buffer->take('errors', 10), 'id'))->toBe(['a']);
+})->skip(runsAsRoot(...), 'root ignores file modes');
+
+it('clears a batch that waits and an old file, and leaves a batch that is being sent', function (): void {
+    $directory = tempDirectory();
+    $sender = fileBuffer($directory);
+    $sender->addItem('errors', ['message' => 'being sent']);
+    $taken = $sender->take('errors', 10);
+    writeOldSpool($directory, 'errors', [['id' => 'a', 'data' => ['message' => 'old'], 'timestamp' => 1]]);
+    $buffer = fileBuffer($directory);
+    $buffer->addItem('errors', ['message' => 'waiting']);
+
+    $buffer->clear('errors');
+
+    expect($buffer->isEmpty('errors'))->toBeTrue();
+
+    $sender->settle('errors', $taken);
+
+    expect($buffer->take('errors', 10))->toBe($taken);
+});
 
 it('adds to an empty buffer file', function (): void {
     $directory = tempDirectory();
-    touch($directory.'/errors.json');
+    touch($directory.'/errors.jsonl');
     $buffer = fileBuffer($directory);
 
     expect($buffer->isEmpty('errors'))->toBeTrue()
@@ -575,5 +841,5 @@ it('reports a spool file this process cannot use', function (string $type, array
     }
 })->with([
     'a lock file it cannot open for writing' => ['errors', ['message' => 'boom'], 'errors.lock', 0444, 'the lock file errors.lock is not writable'],
-    'a buffer file it cannot read' => ['events', ['event_name' => 'signup'], 'events.json', 0200, 'the buffer file events.json is not readable'],
+    'a buffer file it cannot read' => ['events', ['event_name' => 'signup'], 'events.jsonl', 0200, 'the buffer file events.jsonl is not readable'],
 ])->skip(runsAsRoot(...), 'root ignores file modes');

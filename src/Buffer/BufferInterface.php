@@ -31,31 +31,37 @@ interface BufferInterface
     public function addItems(string $type, array $items): bool;
 
     /**
-     * Atomically remove and return up to $limit envelopes from the head.
+     * Take up to $limit envelopes from the head, and no more than $maxBytes of
+     * JSON, but always one when there is one.
      *
      * Envelope shape: ['id' => string, 'data' => array, 'timestamp' => int].
-     * Items leave the buffer before any send is attempted; what was not
-     * delivered goes back through returnItems(), which is what makes delivery
+     * Nobody else is given what was taken, and it is not counted as waiting.
+     * It stays the buffer's all the same until settle() says what became of
+     * it: a buffer that outlives the process puts it back at the head when the
+     * process ends without saying so, which is what makes delivery
      * at-least-once.
      *
-     * @return array<int, array{id: string, data: array<string, mixed>, timestamp: int}>
+     * @return list<array{id: string, data: array<string, mixed>, timestamp: int}>
      */
-    public function take(string $type, int $limit): array;
+    public function take(string $type, int $limit, ?int $maxBytes = null): array;
 
     /**
-     * Put envelopes taken with take() back at the head of the buffer, in the
-     * order given and unchanged (same id, data and timestamp), so a batch that
-     * was not delivered keeps its ids and capture times and is sent before
-     * anything captured since. A buffer over its maximum size keeps its newest
-     * items, so the returned ones are dropped first.
+     * Say what became of everything this object took of a type since the last
+     * call. The envelopes in $undelivered go back to the head, unchanged (same
+     * id, data and timestamp) and in the order they were taken, so they are
+     * sent before anything captured since. The others are done with: delivered,
+     * or not worth sending again.
      *
-     * The caller has nowhere else to keep the items, so a failure to put them
-     * back is logged here as their loss, which is why nothing is returned.
+     * A buffer over its maximum size keeps its newest items, so the ones that
+     * come back are dropped first.
      *
-     * @param  array<int, array{id: string, data: array<string, mixed>, timestamp: int}>  $envelopes
+     * @param  array<int, array{id: string, data: array<string, mixed>, timestamp: int}>  $undelivered
      */
-    public function returnItems(string $type, array $envelopes): void;
+    public function settle(string $type, array $undelivered = []): void;
 
+    /**
+     * How many items wait. What a live process has taken does not.
+     */
     public function count(string $type): int;
 
     /**

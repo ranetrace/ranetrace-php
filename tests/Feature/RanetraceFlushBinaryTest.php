@@ -2,6 +2,8 @@
 
 declare(strict_types=1);
 
+use Ranetrace\Php\Buffer\SpoolFile;
+
 /**
  * The two drain paths that only exist outside a test process: the cron binary
  * and the shutdown handler. Both are exercised in a real subprocess, because a
@@ -66,7 +68,7 @@ it('drains only the type it is given', function (): void {
     expect($result['status'])->toBe(0)
         ->and($result['stderr'])->toBe('')
         ->and(internalLogContents($directory))->not->toContain('Network error during batch send')
-        ->and(json_decode((string) file_get_contents($directory.'/errors.json'), true))->toHaveCount(1);
+        ->and(SpoolFile::inspect($directory.'/errors.jsonl')?->count())->toBe(1);
 });
 
 it('rejects an unknown type', function (): void {
@@ -93,17 +95,17 @@ it('prints usage on help', function (): void {
 it('exits 1 and names the directory when the buffer belongs to another user', function (): void {
     $directory = tempDirectory();
     spoolItem($directory);
-    $before = (string) file_get_contents($directory.'/errors.json');
+    $before = (string) file_get_contents($directory.'/errors.jsonl');
 
-    chmod($directory.'/errors.json', 0444);
+    chmod($directory.'/errors.jsonl', 0444);
     chmod($directory, 0550);
 
     try {
         $result = runPhp(['bin/ranetrace-flush'], flushEnvironment($directory));
-        $after = (string) file_get_contents($directory.'/errors.json');
+        $after = (string) file_get_contents($directory.'/errors.jsonl');
     } finally {
         chmod($directory, 0700);
-        chmod($directory.'/errors.json', 0600);
+        chmod($directory.'/errors.jsonl', 0600);
     }
 
     expect($result['status'])->toBe(1)
@@ -131,14 +133,14 @@ it('exits 1 and names the directory when the buffer cannot be created', function
 it('exits 1 when only a lock file belongs to another user', function (): void {
     $directory = tempDirectory();
     spoolItem($directory);
-    $before = (string) file_get_contents($directory.'/errors.json');
+    $before = (string) file_get_contents($directory.'/errors.jsonl');
 
     $result = withForeignLockFile($directory, fn (): array => runPhp(['bin/ranetrace-flush'], flushEnvironment($directory)));
 
     expect($result['status'])->toBe(1)
         ->and($result['stderr'])->toContain("[{$directory}]")
         ->and($result['stderr'])->toContain('errors.lock')
-        ->and((string) file_get_contents($directory.'/errors.json'))->toBe($before);
+        ->and((string) file_get_contents($directory.'/errors.jsonl'))->toBe($before);
 })->skip(runsAsRoot(...), 'root ignores file modes');
 
 it('drains on shutdown by default', function (): void {
@@ -205,8 +207,8 @@ it('leaves the buffer alone on shutdown when the flush is disabled', function ()
  */
 it('leaves a spool larger than the memory limit unread when it is going to send nothing', function (array $command, array $environment, int $status): void {
     $directory = tempDirectory();
-    $spool = (string) json_encode([['id' => 'a', 'data' => ['message' => str_repeat('x', 40_000_000)], 'timestamp' => time()]]);
-    file_put_contents($directory.'/errors.json', $spool);
+    writeSpool($directory, 'errors', [['id' => 'a', 'data' => ['message' => str_repeat('x', 40_000_000)], 'timestamp' => time()]]);
+    $size = filesize($directory.'/errors.jsonl');
     file_put_contents($directory.'/pauses.json', (string) json_encode([
         'global' => null,
         'features' => ['errors' => ['paused_until' => new DateTimeImmutable('+10 minutes')->format('c'), 'reason' => 'network']],
@@ -216,7 +218,7 @@ it('leaves a spool larger than the memory limit unread when it is going to send 
 
     expect($result['stdout'])->toBe('')
         ->and($result['status'])->toBe($status)
-        ->and(filesize($directory.'/errors.json'))->toBe(mb_strlen($spool, '8bit'));
+        ->and(filesize($directory.'/errors.jsonl'))->toBe($size);
 })->with([
     'a shutdown flush while the feature is paused' => [shutdownFlushCommand(), [], 0],
     'a shutdown flush without a key' => [shutdownFlushCommand(), ['RANETRACE_KEY' => ''], 0],
@@ -246,14 +248,14 @@ function keylessFlushEnvironment(string $directory, array $overrides = []): arra
 it('exits 1 with one line and leaves the spool and the pauses alone when items wait and no key is set', function (string $key): void {
     $directory = tempDirectory();
     spoolItem($directory);
-    $before = (string) file_get_contents($directory.'/errors.json');
+    $before = (string) file_get_contents($directory.'/errors.jsonl');
 
     $result = runPhp(['bin/ranetrace-flush'], keylessFlushEnvironment($directory, ['RANETRACE_KEY' => $key]));
 
     expect($result['status'])->toBe(1)
         ->and($result['stderr'])->toBe(flushMissingKeyLine())
         ->and($result['stdout'])->toBe('')
-        ->and((string) file_get_contents($directory.'/errors.json'))->toBe($before)
+        ->and((string) file_get_contents($directory.'/errors.jsonl'))->toBe($before)
         ->and(is_file($directory.'/pauses.json'))->toBeFalse()
         ->and(internalLogContents($directory))
         ->toContain('Skipping run, no API key is configured')
@@ -288,7 +290,7 @@ it('says the key is missing when the site is switched off but items wait', funct
 
     expect($result['status'])->toBe(1)
         ->and($result['stderr'])->toBe(flushMissingKeyLine())
-        ->and(json_decode((string) file_get_contents($directory.'/errors.json'), true))->toHaveCount(1);
+        ->and(SpoolFile::inspect($directory.'/errors.jsonl')?->count())->toBe(1);
 });
 
 it('says the key is missing when the site is switched off and items of another type than the one named wait', function (): void {
@@ -319,13 +321,13 @@ it('sends at once on a keyed flush after a keyless one', function (): void {
 it('leaves the spool and the pauses alone on a shutdown flush without a key', function (): void {
     $directory = tempDirectory();
     spoolItem($directory);
-    $before = (string) file_get_contents($directory.'/errors.json');
+    $before = (string) file_get_contents($directory.'/errors.jsonl');
 
     $result = runPhp(shutdownFlushCommand(), keylessFlushEnvironment($directory));
 
     expect($result['status'])->toBe(0)
         ->and($result['stderr'])->toBe('')
-        ->and((string) file_get_contents($directory.'/errors.json'))->toBe($before)
+        ->and((string) file_get_contents($directory.'/errors.jsonl'))->toBe($before)
         ->and(is_file($directory.'/pauses.json'))->toBeFalse();
 });
 
@@ -452,7 +454,7 @@ it('sends no heartbeat while everything is paused', function (): void {
 it('keeps the exit code, the spool and the pauses when the heartbeat is answered with a 500', function (): void {
     $directory = tempDirectory();
     spoolItem($directory);
-    $before = (string) file_get_contents($directory.'/errors.json');
+    $before = (string) file_get_contents($directory.'/errors.jsonl');
 
     // Only events are drained, so the spooled error is still there to compare.
     $run = againstFakeApi(
@@ -467,7 +469,7 @@ it('keeps the exit code, the spool and the pauses when the heartbeat is answered
 
     expect(array_column($run['requests'], 'path'))->toBe(['/v1/heartbeat'])
         ->and($run['result'])->toBe(['status' => 0, 'stdout' => '', 'stderr' => ''])
-        ->and((string) file_get_contents($directory.'/errors.json'))->toBe($before)
+        ->and((string) file_get_contents($directory.'/errors.jsonl'))->toBe($before)
         ->and(is_file($directory.'/pauses.json'))->toBeFalse()
         ->and(mb_substr_count($log, "\n"))->toBe(1)
         ->and($log)->toContain('Heartbeat was not accepted {"status":500,"message":"Heartbeat refused"}');

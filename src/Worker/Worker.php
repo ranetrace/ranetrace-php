@@ -61,9 +61,9 @@ final class Worker
 
     /**
      * Soft byte budget for one request. The API hard-limits bodies to 5MB; we
-     * trim to 4.5MB and re-buffer the tail, leaving headroom for the JSON
-     * envelope so an oversize 413 (whole-batch discard plus a 15-minute pause)
-     * cannot happen by accident.
+     * take no more than 4.5MB out of the buffer, so an oversize 413 (whole-batch
+     * discard plus a 15-minute pause) cannot happen by accident. It bounds the
+     * memory of a run as well: what does not fit is not read.
      */
     private const int MAX_BATCH_BYTES = 4_500_000;
 
@@ -255,47 +255,19 @@ final class Worker
     }
 
     /**
-     * Split a batch at the byte budget, returning [kept, deferred, dropped].
+     * The items whose data can be sent.
      *
-     * Always keeps at least one item: a single over-budget item cannot be split,
-     * and the per-field caps already bound individual payloads, so sending it and
-     * letting the server judge beats spooling it forever.
-     *
-     * An item whose data cannot be JSON-encoded is dropped instead, and only
-     * counted. It is over every budget rather than zero bytes, and kept in the
-     * batch it would fail the encode of the whole request, re-buffered it would
-     * do the same on every later run. The capture paths already make such an
-     * item impossible; this keeps one that got past them from holding up the
-     * items around it.
+     * One that cannot be JSON-encoded would fail the encode of the whole
+     * request, and do the same on every later run. The capture paths already
+     * make such an item impossible; this keeps one that got past them from
+     * holding up the items around it.
      *
      * @param  array<int, array{id: string, data: array<string, mixed>, timestamp: int}>  $items
-     * @return array{0: list<array{id: string, data: array<string, mixed>, timestamp: int}>, 1: list<array{id: string, data: array<string, mixed>, timestamp: int}>, 2: int}
+     * @return list<array{id: string, data: array<string, mixed>, timestamp: int}>
      */
-    private static function trimToByteBudget(array $items): array
+    private static function sendable(array $items): array
     {
-        $kept = [];
-        $dropped = 0;
-        $bytes = 0;
-
-        foreach (array_values($items) as $index => $item) {
-            $encoded = json_encode($item['data']);
-
-            if ($encoded === false) {
-                $dropped++;
-
-                continue;
-            }
-
-            $bytes += mb_strlen($encoded, '8bit');
-
-            if ($kept !== [] && $bytes > self::MAX_BATCH_BYTES) {
-                return [$kept, array_values(array_slice($items, $index)), $dropped];
-            }
-
-            $kept[] = $item;
-        }
-
-        return [$kept, [], $dropped];
+        return array_values(array_filter($items, static fn (array $item): bool => json_encode($item['data']) !== false));
     }
 
     /**
@@ -353,13 +325,14 @@ final class Worker
             return;
         }
 
-        $items = $this->buffer->take($type, self::MAX_ITEMS_PER_RUN);
+        $taken = $this->buffer->take($type, self::MAX_ITEMS_PER_RUN, self::MAX_BATCH_BYTES);
 
-        if ($items === []) {
+        if ($taken === []) {
             return;
         }
 
-        [$items, $deferred, $dropped] = self::trimToByteBudget($items);
+        $items = self::sendable($taken);
+        $dropped = count($taken) - count($items);
 
         if ($dropped > 0) {
             $this->log->error('Dropped items that could not be encoded as JSON', [
@@ -368,21 +341,21 @@ final class Worker
             ]);
         }
 
-        if ($deferred !== []) {
-            $this->buffer->returnItems($type, $deferred);
-
-            $this->log->info('Deferred items to keep the batch under the size limit', [
-                'type' => $type,
-                'sent' => count($items),
-                'deferred' => count($deferred),
-            ]);
-        }
-
         if ($items === []) {
+            $this->buffer->settle($type);
+
             return;
         }
 
-        $this->handle($type, $items, $this->send($type, array_column($items, 'data')));
+        try {
+            $result = $this->send($type, array_column($items, 'data'));
+        } catch (Throwable $failure) {
+            $this->buffer->settle($type, $items);
+
+            throw $failure;
+        }
+
+        $this->handle($type, $items, $result);
     }
 
     /**
@@ -396,6 +369,9 @@ final class Worker
      * to and the next run is the retry. {@see BatchOutcome::$transient} is
      * therefore read by the Laravel job and deliberately ignored here.
      *
+     * The batch is settled before anything else is written: a process killed
+     * between the answer and that moment sends the batch again.
+     *
      * @param  array<int, array{id: string, data: array<string, mixed>, timestamp: int}>  $items
      * @param  ApiResult  $result
      */
@@ -403,18 +379,12 @@ final class Worker
     {
         $outcome = $this->policy->decide($result);
 
+        $this->buffer->settle($type, $outcome->rebuffer ? $items : $outcome->unprocessedItems($items));
+
         $this->logOutcome($type, $items, $result, $outcome);
 
         if ($outcome->stampLastBatch) {
             $this->stamp($type, time());
-        }
-
-        if ($outcome->rebuffer) {
-            $this->reBuffer($type, $items);
-        }
-
-        if ($outcome->counters?->hasUnprocessed() === true) {
-            $this->buffer->returnItems($type, $outcome->unprocessedItems($items));
         }
 
         $seconds = $outcome->pauseSeconds ?? ResponsePolicy::PAUSE_SECONDS;
@@ -509,18 +479,6 @@ final class Worker
                 'unprocessed' => $counters->unprocessed,
             ]);
         }
-    }
-
-    /**
-     * Return the whole batch to the head of the buffer, envelopes unchanged.
-     * Anything deferred by trimToByteBudget() is already there, and lands
-     * behind the batch, where it was before.
-     *
-     * @param  array<int, array{id: string, data: array<string, mixed>, timestamp: int}>  $items
-     */
-    private function reBuffer(string $type, array $items): void
-    {
-        $this->buffer->returnItems($type, $items);
     }
 
     private function timeout(string $dotKey): int

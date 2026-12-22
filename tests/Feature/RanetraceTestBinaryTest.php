@@ -44,7 +44,7 @@ it('exits 1 and names the base url it could not reach, leaving the spool and the
         ->toEndWith("\nNothing was accepted.\n")
         ->and(is_file($directory.'/pauses.json'))->toBeFalse()
         // The shutdown flush is off: the spooled item was neither sent nor moved.
-        ->and((string) file_get_contents($directory.'/errors.json'))->toBe($spooled);
+        ->and((string) file_get_contents($directory.'/errors.jsonl'))->toBe($spooled);
 });
 
 it('prints usage on help', function (string $flag): void {

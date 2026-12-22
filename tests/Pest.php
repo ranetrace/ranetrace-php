@@ -2,6 +2,7 @@
 
 declare(strict_types=1);
 
+use Ranetrace\Php\Buffer\SpoolFile;
 use Ranetrace\Php\Config;
 use Ranetrace\Php\JavaScript\CaptureScript;
 use Ranetrace\Php\Tests\TestCase;
@@ -72,17 +73,28 @@ function withForeignLockFile(string $directory, callable $run): mixed
 
 /**
  * Spool one item of $type into the buffer in $directory, captured $age seconds
- * ago, and return the JSON written to its file.
+ * ago, and return what its file then holds.
  */
 function spoolItem(string $directory, string $type = 'errors', string $message = 'spooled', int $age = 0): string
 {
-    $spooled = (string) json_encode([
+    writeSpool($directory, $type, [
         ['id' => 'aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee', 'data' => ['message' => $message], 'timestamp' => time() - $age],
     ]);
 
-    file_put_contents($directory.'/'.$type.'.json', $spooled);
+    return (string) file_get_contents($directory.'/'.$type.'.jsonl');
+}
 
-    return $spooled;
+/**
+ * Write a spool file holding exactly these envelopes, as earlier captures would
+ * have left it.
+ *
+ * @param  list<array{id: string, data: array<string, mixed>, timestamp: int}>  $envelopes
+ */
+function writeSpool(string $directory, string $type, array $envelopes): void
+{
+    $file = SpoolFile::create($directory.'/'.$type.'.jsonl');
+    $file?->append(implode('', array_map(static fn (array $envelope): string => json_encode($envelope)."\n", $envelopes)), count($envelopes));
+    $file?->close();
 }
 
 /**

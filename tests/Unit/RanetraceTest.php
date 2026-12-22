@@ -55,7 +55,7 @@ it('points the buffer and the pause store at the same directory', function (): v
     $ranetrace->buffer()->addItem('errors', ['message' => 'boom']);
     $ranetrace->pauses()->pauseFeature('events', 900, '429');
 
-    expect(is_file($directory.'/errors.json'))->toBeTrue()
+    expect(is_file($directory.'/errors.jsonl'))->toBeTrue()
         ->and(is_file($directory.'/pauses.json'))->toBeTrue();
 });
 

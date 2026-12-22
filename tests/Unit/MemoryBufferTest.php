@@ -20,7 +20,7 @@ it('returns items to the head with their ids and capture times', function (): vo
     $buffer->addItems('events', [['event_name' => 'one'], ['event_name' => 'two']]);
     $first = $buffer->take('events', 1);
 
-    $buffer->returnItems('events', $first);
+    $buffer->settle('events', $first);
     $all = $buffer->take('events', 2);
 
     expect($all[0])->toBe($first[0])

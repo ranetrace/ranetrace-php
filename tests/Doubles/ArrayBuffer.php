@@ -47,21 +47,34 @@ class ArrayBuffer implements BufferInterface
         return true;
     }
 
-    public function take(string $type, int $limit): array
+    public function take(string $type, int $limit, ?int $maxBytes = null): array
     {
-        $taken = array_slice($this->items[$type] ?? [], 0, $limit);
-        $this->items[$type] = array_slice($this->items[$type] ?? [], $limit);
+        $taken = [];
+        $bytes = 0;
+
+        foreach (array_slice($this->items[$type] ?? [], 0, $limit) as $envelope) {
+            $size = mb_strlen((string) json_encode($envelope), '8bit');
+
+            if ($bytes > 0 && $maxBytes !== null && $bytes + $size > $maxBytes) {
+                break;
+            }
+
+            $taken[] = $envelope;
+            $bytes += $size;
+        }
+
+        $this->items[$type] = array_slice($this->items[$type] ?? [], count($taken));
 
         return $taken;
     }
 
-    public function returnItems(string $type, array $envelopes): void
+    public function settle(string $type, array $undelivered = []): void
     {
         if ($this->rejectWrites) {
             return;
         }
 
-        $this->items[$type] = [...array_values($envelopes), ...$this->items[$type] ?? []];
+        $this->items[$type] = [...array_values($undelivered), ...$this->items[$type] ?? []];
     }
 
     public function count(string $type): int

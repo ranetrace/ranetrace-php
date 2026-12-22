@@ -1,0 +1,546 @@
+<?php
+
+declare(strict_types=1);
+
+namespace Ranetrace\Php\Buffer;
+
+use Ranetrace\Php\Support\JsonFile;
+use Ranetrace\Php\Support\Quietly;
+
+/**
+ * One file of envelopes: a header line of fixed width, then one line of JSON
+ * per envelope, oldest first. {@see FileBuffer} says which files there are and
+ * who may touch them when; this class only knows how one is read and written.
+ *
+ * The header says where the first waiting line starts (`head`), where the last
+ * one ends (`end`) and how many there are (`count`). Items leave by moving
+ * `head`, so neither an append nor a removal touches the other lines, and a
+ * count never reads them.
+ *
+ * An append writes its lines first and the header after. What lies past `end`
+ * is therefore an append that was cut short: its complete lines are counted in
+ * when the file is next opened, and the line that was cut is dropped. A header
+ * that cannot be read is rebuilt by counting every line, which at worst sends
+ * an item again. JSON escapes a newline, so a newline always ends an item.
+ *
+ * @internal
+ *
+ * @phpstan-type Envelope array{id: string, data: array<string, mixed>, timestamp: int}
+ */
+final class SpoolFile
+{
+    /**
+     * Within the first page of the file, so that a killed process leaves the
+     * old header or the new one, never half of each.
+     */
+    private const int HEADER_BYTES = 256;
+
+    private const int VERSION = 1;
+
+    /**
+     * The least number of bytes of removed items worth copying a file for.
+     */
+    private const int COMPACT_FROM_BYTES = 1_048_576;
+
+    private const int CHUNK_BYTES = 65_536;
+
+    /**
+     * Unlike any other file's, so that a position names one file only.
+     */
+    private string $generation = '';
+
+    private int $head = self::HEADER_BYTES;
+
+    private int $end = self::HEADER_BYTES;
+
+    private int $count = 0;
+
+    private ?string $cutFrom = null;
+
+    /**
+     * @param  resource  $handle
+     */
+    private function __construct(
+        private string $path,
+        private readonly mixed $handle,
+        private readonly bool $writable = true,
+    ) {}
+
+    /**
+     * An existing file, to change. Null when it is not there or this process
+     * may not read and write it.
+     */
+    public static function open(string $path): ?self
+    {
+        return self::load($path, 'r+b');
+    }
+
+    public static function openOrCreate(string $path): ?self
+    {
+        return self::load($path, 'c+b');
+    }
+
+    /**
+     * An existing file, to look at. Nothing is repaired on disk.
+     */
+    public static function inspect(string $path): ?self
+    {
+        return self::load($path, 'rb', writable: false);
+    }
+
+    /**
+     * A new, empty file. One that is there already is replaced.
+     *
+     * @param  ?string  $cutFrom  The {@see position()} its items are about to be removed from.
+     */
+    public static function create(string $path, ?string $cutFrom = null): ?self
+    {
+        $handle = Quietly::call(static fn (): mixed => fopen($path, 'w+b'));
+
+        if (! is_resource($handle)) {
+            return null;
+        }
+
+        $file = new self($path, $handle);
+        $file->generation = bin2hex(random_bytes(8));
+        $file->cutFrom = $cutFrom;
+
+        return $file->writeHeader() ? $file : null;
+    }
+
+    /**
+     * Whether a file that is there holds more than a header, by its size alone.
+     */
+    public static function holdsLines(string $path): bool
+    {
+        clearstatcache(true, $path);
+
+        return is_file($path) && Quietly::call(static fn (): int|false => filesize($path)) > self::HEADER_BYTES;
+    }
+
+    /**
+     * Whether the file is one of these, and not in the format before it.
+     */
+    public static function recognises(string $path): bool
+    {
+        $start = Quietly::call(static fn (): string|false => file_get_contents($path, length: self::HEADER_BYTES));
+
+        return is_string($start) && self::decodeHeader($start) !== null;
+    }
+
+    public function count(): int
+    {
+        return $this->count;
+    }
+
+    /**
+     * Where the first waiting item is, as a name no other place in any file has.
+     */
+    public function position(): string
+    {
+        return $this->generation.':'.$this->head;
+    }
+
+    public function cutFrom(): ?string
+    {
+        return $this->cutFrom;
+    }
+
+    /**
+     * Lock the file itself, without waiting. The lock lasts until `close()` or
+     * the end of the process, however the process ends. False when another
+     * process holds it, or when the path no longer leads to this file: its
+     * holder may have deleted or replaced it after it was opened here.
+     */
+    public function lock(): bool
+    {
+        if (Quietly::call(fn (): bool => flock($this->handle, LOCK_EX | LOCK_NB)) !== true) {
+            return false;
+        }
+
+        clearstatcache(true, $this->path);
+
+        $there = Quietly::call(fn (): array|false => stat($this->path));
+        $here = fstat($this->handle);
+
+        // Without inode numbers, a path that is still there has to do.
+        return is_array($there) && is_array($here) && ($here['ino'] === 0 || $here['ino'] === $there['ino']);
+    }
+
+    public function close(): void
+    {
+        Quietly::call(fn (): bool => fclose($this->handle));
+    }
+
+    /**
+     * Add complete lines. False when they did not all reach the disk, and then
+     * none of them is kept.
+     */
+    public function append(string $lines, int $count): bool
+    {
+        fseek($this->handle, $this->end);
+
+        $length = mb_strlen($lines, '8bit');
+
+        return $this->accept(Quietly::call(fn (): int|false => fwrite($this->handle, $lines)), $length, $count);
+    }
+
+    /**
+     * Add the lines another file holds between two offsets, without loading
+     * them. The same answer as `append()`.
+     */
+    public function appendFrom(self $source, int $from, int $to, int $count): bool
+    {
+        fseek($this->handle, $this->end);
+
+        $copied = Quietly::call(fn (): int|false => stream_copy_to_stream($source->handle, $this->handle, $to - $from, $from));
+
+        return $this->accept($copied, $to - $from, $count);
+    }
+
+    /**
+     * The first waiting items: at most $limit of them and no more than
+     * $maxBytes of JSON. Nothing is removed.
+     *
+     * A line that holds no envelope is passed over and only counted. `to` is
+     * where reading stopped and `lines` how many lines that was; `complete`
+     * says whether it was the last of the file, and `failed` whether the file
+     * gave up before that.
+     *
+     * @param  bool  $evenOversize  Whether the first item is read whatever its size.
+     * @return array{envelopes: list<Envelope>, bytes: int, from: int, to: int, lines: int, unreadable: int, complete: bool, failed: bool}
+     */
+    public function read(int $limit, ?int $maxBytes = null, bool $evenOversize = true): array
+    {
+        $envelopes = [];
+        $to = $this->head;
+        $bytes = 0;
+        $lines = 0;
+        $unreadable = 0;
+        $failed = false;
+
+        fseek($this->handle, $this->head);
+
+        while (count($envelopes) < $limit && $to < $this->end) {
+            $line = fgets($this->handle);
+
+            if (! is_string($line)) {
+                $failed = true;
+
+                break;
+            }
+
+            $length = mb_strlen($line, '8bit');
+
+            if ($maxBytes !== null && $bytes + $length > $maxBytes && ($envelopes !== [] || ! $evenOversize)) {
+                break;
+            }
+
+            $to += $length;
+            $lines++;
+
+            $envelope = self::decodeEnvelope($line);
+
+            if ($envelope === null) {
+                $unreadable++;
+
+                continue;
+            }
+
+            $bytes += $length;
+            $envelopes[] = $envelope;
+        }
+
+        return [
+            'envelopes' => $envelopes,
+            'bytes' => $bytes,
+            'from' => $this->head,
+            'to' => $to,
+            'lines' => $lines,
+            'unreadable' => $unreadable,
+            'complete' => $to >= $this->end,
+            'failed' => $failed,
+        ];
+    }
+
+    /**
+     * Remove the first $lines waiting items, which end at $to. False when that
+     * could not be written, and then they still wait.
+     */
+    public function removeUpTo(int $to, int $lines): bool
+    {
+        [$head, $count] = [$this->head, $this->count];
+
+        $this->head = $to;
+        $this->count = max(0, $count - $lines);
+
+        if ($this->writeHeader()) {
+            return true;
+        }
+
+        [$this->head, $this->count] = [$head, $count];
+
+        return false;
+    }
+
+    /**
+     * Remove up to $number of the oldest items, and return how many that were.
+     */
+    public function dropOldest(int $number): int
+    {
+        $to = $this->head;
+        $dropped = 0;
+
+        fseek($this->handle, $this->head);
+
+        while ($dropped < $number && $to < $this->end) {
+            $piece = fgets($this->handle, self::CHUNK_BYTES);
+
+            if (! is_string($piece)) {
+                break;
+            }
+
+            $to += mb_strlen($piece, '8bit');
+            $dropped += str_ends_with($piece, "\n") ? 1 : 0;
+        }
+
+        return $this->removeUpTo($to, $dropped) ? $dropped : 0;
+    }
+
+    /**
+     * Replace the file by one with only the items $keep answers true for. The
+     * new file is not locked, so it waits for the next run from the moment it
+     * is there. False when it could not be written: this file is then as it was.
+     *
+     * @param  callable(Envelope): bool  $keep
+     */
+    public function rewriteKeeping(callable $keep): bool
+    {
+        $lines = '';
+        $count = 0;
+
+        fseek($this->handle, $this->head);
+
+        for ($at = $this->head; $at < $this->end; $at += mb_strlen($line, '8bit')) {
+            $line = fgets($this->handle);
+
+            if (! is_string($line)) {
+                return false;
+            }
+
+            $envelope = self::decodeEnvelope($line);
+
+            if ($envelope !== null && $keep($envelope)) {
+                $lines .= $line;
+                $count++;
+            }
+        }
+
+        $copy = self::create($this->path.'.tmp');
+
+        if ($copy !== null && $copy->append($lines, $count) && $copy->moveTo($this->path)) {
+            return true;
+        }
+
+        JsonFile::delete($this->path.'.tmp');
+
+        return false;
+    }
+
+    /**
+     * Give the disk back the room of removed items, once that is at least as
+     * much as what still waits: every byte is then copied once at most for each
+     * byte that was removed. This object describes the old file afterwards.
+     */
+    public function compact(): void
+    {
+        $removed = $this->head - self::HEADER_BYTES;
+
+        if ($removed < self::COMPACT_FROM_BYTES || $removed < $this->end - $this->head) {
+            return;
+        }
+
+        $copy = self::create($this->path.'.tmp');
+
+        if ($copy === null || ! $copy->appendFrom($this, $this->head, $this->end, $this->count) || ! $copy->moveTo($this->path)) {
+            JsonFile::delete($this->path.'.tmp');
+        }
+    }
+
+    /**
+     * Give the file another path, over whatever is there. A lock on it stays.
+     */
+    public function moveTo(string $path): bool
+    {
+        if (Quietly::call(fn (): bool => rename($this->path, $path)) !== true) {
+            return false;
+        }
+
+        $this->path = $path;
+
+        return true;
+    }
+
+    public function path(): string
+    {
+        return $this->path;
+    }
+
+    /**
+     * Delete the file, or empty it when it cannot be deleted.
+     */
+    public function delete(): bool
+    {
+        JsonFile::delete($this->path.'.tmp');
+
+        return JsonFile::delete($this->path)
+            || Quietly::call(fn (): bool => ftruncate($this->handle, 0)) === true;
+    }
+
+    private static function load(string $path, string $mode, bool $writable = true): ?self
+    {
+        $handle = Quietly::call(static fn (): mixed => fopen($path, $mode));
+
+        if (! is_resource($handle)) {
+            return null;
+        }
+
+        $file = new self($path, $handle, $writable);
+        $file->readHeader();
+
+        return $file;
+    }
+
+    /**
+     * @return array{generation: string, head: int, end: int, count: int, cut_from: ?string}|null
+     */
+    private static function decodeHeader(string $start): ?array
+    {
+        $header = mb_strlen($start, '8bit') === self::HEADER_BYTES ? json_decode($start, true) : null;
+
+        if (! is_array($header)
+            || ($header['ranetrace_buffer'] ?? null) !== self::VERSION
+            || ! is_string($header['generation'] ?? null)
+            || ! is_int($header['head'] ?? null)
+            || ! is_int($header['end'] ?? null)
+            || ! is_int($header['count'] ?? null)
+            || $header['head'] < self::HEADER_BYTES
+            || $header['end'] < $header['head']) {
+            return null;
+        }
+
+        return [
+            'generation' => $header['generation'],
+            'head' => $header['head'],
+            'end' => $header['end'],
+            'count' => $header['count'],
+            'cut_from' => is_string($header['cut_from'] ?? null) ? $header['cut_from'] : null,
+        ];
+    }
+
+    /**
+     * @return Envelope|null
+     */
+    private static function decodeEnvelope(string $line): ?array
+    {
+        $envelope = json_decode($line, true);
+
+        if (! is_array($envelope)
+            || ! is_string($envelope['id'] ?? null)
+            || ! is_array($envelope['data'] ?? null)
+            || ! is_int($envelope['timestamp'] ?? null)) {
+            return null;
+        }
+
+        /** @var Envelope $envelope */
+        return $envelope;
+    }
+
+    /**
+     * Read the header, and bring it in line with a file it does not match.
+     */
+    private function readHeader(): void
+    {
+        $size = fstat($this->handle)['size'] ?? 0;
+        $header = self::decodeHeader((string) Quietly::call(fn (): string|false => stream_get_contents($this->handle, self::HEADER_BYTES, 0)));
+
+        $this->generation = $header['generation'] ?? bin2hex(random_bytes(8));
+        $this->head = $header['head'] ?? self::HEADER_BYTES;
+        $this->end = $header['end'] ?? self::HEADER_BYTES;
+        $this->count = $header['count'] ?? 0;
+        $this->cutFrom = $header['cut_from'] ?? null;
+
+        if ($header !== null && $size === $this->end) {
+            return;
+        }
+
+        if ($size < $this->end) {
+            // The file lost its tail, so its count is of lines that are gone.
+            $this->head = max(self::HEADER_BYTES, min($this->head, $size));
+            $this->end = $this->head;
+            $this->count = 0;
+        }
+
+        $this->countLinesPastTheEnd();
+
+        if ($this->writable) {
+            Quietly::call(fn (): bool => ftruncate($this->handle, $this->end));
+
+            $this->writeHeader();
+        }
+    }
+
+    private function countLinesPastTheEnd(): void
+    {
+        fseek($this->handle, $this->end);
+
+        $at = $this->end;
+
+        while (is_string($piece = fgets($this->handle, self::CHUNK_BYTES))) {
+            $at += mb_strlen($piece, '8bit');
+
+            if (str_ends_with($piece, "\n")) {
+                $this->end = $at;
+                $this->count++;
+            }
+        }
+    }
+
+    /**
+     * Take lines just written past the end into the file, or cut them off when
+     * they are not all there.
+     */
+    private function accept(mixed $written, int $length, int $count): bool
+    {
+        if ($written !== $length) {
+            Quietly::call(fn (): bool => ftruncate($this->handle, $this->end));
+
+            return false;
+        }
+
+        $this->end += $length;
+        $this->count += $count;
+
+        // The lines are on disk, so a header that could not be written is put
+        // right by whoever opens the file next.
+        $this->writeHeader();
+
+        return true;
+    }
+
+    private function writeHeader(): bool
+    {
+        $header = mb_str_pad((string) json_encode([
+            'ranetrace_buffer' => self::VERSION,
+            'generation' => $this->generation,
+            'head' => $this->head,
+            'end' => $this->end,
+            'count' => $this->count,
+            'cut_from' => $this->cutFrom,
+        ]), self::HEADER_BYTES - 1, encoding: '8bit')."\n";
+
+        fseek($this->handle, 0);
+
+        return Quietly::call(fn (): int|false => fwrite($this->handle, $header)) === self::HEADER_BYTES;
+    }
+}

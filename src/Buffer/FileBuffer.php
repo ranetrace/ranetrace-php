@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Ranetrace\Php\Buffer;
 
+use Generator;
 use Ranetrace\Php\Config;
 use Ranetrace\Php\Support\FileLock;
 use Ranetrace\Php\Support\InternalLogger;
@@ -12,7 +13,8 @@ use Ranetrace\Php\Support\Quietly;
 use Ranetrace\Php\Support\Uuid;
 
 /**
- * The default spool: one JSON file per buffer type, guarded by `flock`.
+ * The default spool: files in one directory that every PHP process of the
+ * application on this machine shares, guarded by `flock`.
  *
  * Ported from `ranetrace/ranetrace-laravel` (`src/Services/RanetraceBatchBuffer.php`),
  * which spooled into the host application's cache store. That is exactly the
@@ -22,20 +24,54 @@ use Ranetrace\Php\Support\Uuid;
  * process could ever drain. A file on disk is the smallest thing every PHP
  * process on a machine can agree on.
  *
- * Three invariants carry the correctness:
+ * The files of a type, here for `errors`, in the order they are sent:
  *
- * 1. Every read-modify-write happens under an exclusive `flock` on a sidecar
- *    `.lock` file, taken through `Support\FileLock`, which records why the lock
- *    is on a sidecar rather than on the data file.
- * 2. Writes are temp-file-plus-rename through `Support\JsonFile`, so a
- *    concurrent reader sees either the whole old buffer or the whole new one,
- *    never a half-written file.
- * 3. `take()` removes items before anything is sent. Delivery is therefore
- *    at-least-once: a failed send puts its envelopes back through
- *    `returnItems()`, and the worst case is a duplicate rather than a silent
- *    loss.
+ * - `errors.batch-{number}.jsonl`: a batch that was taken. While it is being
+ *   sent, its sender holds a lock on the file itself. A batch nobody holds is
+ *   one that was not delivered, or one whose sender died, and it goes out
+ *   again before anything else.
+ * - `errors.backlog`: what an older release left in `errors.json`, one JSON
+ *   array that has to be decoded whole. It is moved here and rewritten once.
+ * - `errors.jsonl`: the queue. Captures are added at the end.
+ * - `errors.lock`: the lock on all of this. `errors.overflow` marks an overflow
+ *   that was already logged.
  *
- * No HTTP ever happens inside the lock; critical sections are sub-millisecond.
+ * All but the last two are a {@see SpoolFile}, which can add a line, count its
+ * lines and remove lines from its start without reading the others. So a
+ * capture costs the same however much waits, and a run holds one batch in
+ * memory and never the backlog. The invariants that carry the correctness:
+ *
+ * 1. Everything that adds, takes, drops or looks happens under an exclusive
+ *    `flock` on the sidecar `.lock` file, taken through `Support\FileLock`. No
+ *    HTTP ever happens under it, and neither does the rewrite of a backlog,
+ *    which can take seconds: captures made in that time have to get in.
+ * 2. `take()` moves items to a batch file, it does not remove them. The batch
+ *    is deleted in `settle()`, when the API has answered. Whether a sender is
+ *    slow or dead is read from its lock, which the system releases when the
+ *    process ends for whatever reason, and never from the age of the file. So a
+ *    slow send is not sent twice, and a killed one is sent by the next run. A
+ *    batch file is only deleted or replaced by the process that holds its lock.
+ * 3. An item is in one file at a time, wherever a process is killed. A queue
+ *    that fits in one batch becomes the batch by a rename. Otherwise the items
+ *    are copied to the batch, and the one write that moves the start of the
+ *    queue is what takes them out of it. The batch says where in the queue it
+ *    was cut from, so when the queue still starts there that write never
+ *    came: the copy is thrown away and the queue has the items.
+ *
+ * What is left is a process killed between the API's answer and `settle()`:
+ * that batch is sent again. The worst case is a duplicate rather than a silent
+ * loss.
+ *
+ * The buffer is not on a schedule of its own: nothing here expires. Each
+ * envelope carries its own capture time, which the API stores and accepts
+ * however old it is, so a backlog that waited for a stopped worker is still
+ * worth delivering, and dropping it would also hide the stalled drain
+ * `oldestTimestamp()` exists to reveal. `batch.max_buffer_size` is the only
+ * bound, over everything that waits. A batch that is being sent does not count,
+ * because it is about to be gone, and dropping others to make room for it would
+ * lose them for nothing.
+ *
+ * @phpstan-import-type Envelope from SpoolFile
  */
 final class FileBuffer implements BufferInterface
 {
@@ -47,6 +83,20 @@ final class FileBuffer implements BufferInterface
      * @var list<string>
      */
     private const array TYPES = ['errors', 'events', 'logs', 'javascript_errors'];
+
+    /**
+     * The JSON nesting an item may have. PHP decodes one level less than it
+     * encodes, and an item that cannot be read back would be lost at the send.
+     */
+    private const int MAX_DEPTH = 511;
+
+    /**
+     * The batches this object took and has not settled, per type, with the ids
+     * it handed out. `whole` is false when the file holds items it did not.
+     *
+     * @var array<string, list<array{file: SpoolFile, ids: array<string, true>, whole: bool}>>
+     */
+    private array $taken = [];
 
     public function __construct(
         private readonly Config $config,
@@ -68,7 +118,9 @@ final class FileBuffer implements BufferInterface
             return true;
         }
 
-        if (! $this->ensureDirectory()) {
+        $lines = $this->encode($type, $items);
+
+        if ($lines === null || ! $this->ensureDirectory()) {
             return false;
         }
 
@@ -88,9 +140,11 @@ final class FileBuffer implements BufferInterface
         }
 
         try {
-            $buffer = $this->read($type);
+            // A queue this process cannot open is left alone: another process
+            // can still deliver what is in it.
+            $queue = SpoolFile::openOrCreate($this->queueFile($type));
 
-            if ($buffer === null) {
+            if ($queue === null) {
                 $this->log->warning('Could not read the buffer file, items not added', [
                     'type' => $type,
                     'count' => count($items),
@@ -99,59 +153,26 @@ final class FileBuffer implements BufferInterface
                 return false;
             }
 
-            foreach ($items as $data) {
-                $buffer[] = [
-                    'id' => Uuid::v4(),
-                    'data' => $data,
-                    'timestamp' => time(),
-                ];
+            if (! $queue->append($lines, count($items))) {
+                $this->log->warning('Could not write to the buffer file, items not added', [
+                    'type' => $type,
+                    'count' => count($items),
+                ]);
+
+                return false;
             }
 
-            return $this->writeWithinMaxSize($type, $buffer);
+            $queue->close();
+
+            $this->keepWithinMaxSize($type);
         } finally {
             $lock->release($handle);
         }
+
+        return true;
     }
 
-    /**
-     * Takes the lock with the same `batch.lock_wait` as capture, where the
-     * Laravel SDK waits longer: its cache lock can outlive a holder that died,
-     * while `flock` is released by the OS when its holder dies. A miss here is
-     * contention or an unwritable path, and waiting longer cures neither.
-     */
-    public function returnItems(string $type, array $envelopes): void
-    {
-        if (! $this->isKnownType($type) || $envelopes === []) {
-            return;
-        }
-
-        if (! $this->ensureDirectory()) {
-            $this->logReturnLost($type, $envelopes);
-
-            return;
-        }
-
-        $lock = $this->lock($type);
-        $handle = $lock->acquire();
-
-        if ($handle === null) {
-            $this->logReturnLost($type, $envelopes);
-
-            return;
-        }
-
-        try {
-            $buffer = $this->read($type);
-
-            if ($buffer === null || ! $this->writeWithinMaxSize($type, [...array_values($envelopes), ...$buffer])) {
-                $this->logReturnLost($type, $envelopes);
-            }
-        } finally {
-            $lock->release($handle);
-        }
-    }
-
-    public function take(string $type, int $limit): array
+    public function take(string $type, int $limit, ?int $maxBytes = null): array
     {
         if (! $this->isKnownType($type) || $limit < 1) {
             return [];
@@ -160,6 +181,8 @@ final class FileBuffer implements BufferInterface
         if (! $this->ensureDirectory()) {
             return [];
         }
+
+        $this->takeOverOldFile($type);
 
         $lock = $this->lock($type);
         $handle = $lock->acquire();
@@ -173,32 +196,86 @@ final class FileBuffer implements BufferInterface
         }
 
         try {
-            $buffer = $this->read($type) ?? [];
+            $files = $this->waitingFiles($type);
+            $waiting = self::countIn($files);
+            $taken = [];
+            $bytes = 0;
 
-            if ($buffer === []) {
-                return [];
+            // A leftover batch seldom fills a request, so what is behind it
+            // comes along, as a batch of its own.
+            foreach ($files as $file) {
+                $read = $file->read($limit - count($taken), $maxBytes === null ? null : $maxBytes - $bytes, evenOversize: $taken === []);
+
+                if (! $this->moveOut($type, $file, $read)) {
+                    break;
+                }
+
+                $taken = [...$taken, ...$read['envelopes']];
+                $bytes += $read['bytes'];
+
+                if (! $read['complete'] || count($taken) >= $limit) {
+                    break;
+                }
             }
 
-            $taken = array_slice($buffer, 0, $limit);
-            $remaining = array_slice($buffer, $limit);
-
-            if (count($remaining) < $this->maxBufferSize()) {
+            if ($taken !== [] && $waiting - count($taken) < $this->maxBufferSize()) {
                 // The drain ended the overflow cycle, so the next overflow is
                 // worth logging again.
                 $this->clearOverflowFlag($type);
             }
 
-            if (! $this->write($type, $remaining)) {
-                // The remainder could not be persisted, so the file still holds
-                // everything. Handing the caller items that are also still on
-                // disk would duplicate them on the next run; returning nothing
-                // loses nothing.
-                $this->log->error('Could not persist buffer after take, items left in place', ['type' => $type]);
+            return $taken;
+        } finally {
+            $lock->release($handle);
+        }
+    }
 
-                return [];
+    /**
+     * This needs no lock on the type, because it only touches files this
+     * process holds. The lock is taken to keep to the maximum size, and when it
+     * cannot be had, the next capture does that.
+     */
+    public function settle(string $type, array $undelivered = []): void
+    {
+        $batches = $this->taken[$type] ?? [];
+        unset($this->taken[$type]);
+
+        if ($batches === []) {
+            return;
+        }
+
+        $back = array_fill_keys(array_column($undelivered, 'id'), true);
+
+        foreach ($batches as ['file' => $file, 'ids' => $ids, 'whole' => $whole]) {
+            $returned = count(array_intersect_key($ids, $back));
+
+            if ($returned === 0 && $whole) {
+                if (! $file->delete()) {
+                    $this->log->error('Could not remove a delivered batch, it is sent again', ['type' => $type, 'count' => count($ids)]);
+                }
+            } elseif ($returned < count($ids) && ! $file->rewriteKeeping(
+                static fn (array $envelope): bool => isset($back[$envelope['id']]) || ! isset($ids[$envelope['id']]),
+            )) {
+                $this->log->error('Could not take the delivered items out of a batch, all of it is sent again', ['type' => $type, 'count' => count($ids)]);
             }
 
-            return $taken;
+            // From here on the next run may take what is left of it.
+            $file->close();
+        }
+
+        if ($undelivered === []) {
+            return;
+        }
+
+        $lock = $this->lock($type);
+        $handle = $lock->acquire();
+
+        if ($handle === null) {
+            return;
+        }
+
+        try {
+            $this->keepWithinMaxSize($type);
         } finally {
             $lock->release($handle);
         }
@@ -210,13 +287,20 @@ final class FileBuffer implements BufferInterface
             return 0;
         }
 
-        return count($this->read($type) ?? []);
+        return $this->look($type, function () use ($type): int {
+            $count = self::countIn($this->waitingFiles($type, onlyLook: true));
+
+            foreach ($this->oldItems($type) as $item) {
+                $count++;
+            }
+
+            return $count;
+        });
     }
 
     /**
-     * Answered from the file's size alone, because a full spool can take more
-     * memory to decode than a request may use. A drained buffer has no file, so
-     * a file with contents holds items, or something `take()` will discard.
+     * Answered from the size of the files alone, unless a batch is all there
+     * is: that one waits only when nobody is sending it.
      */
     public function isEmpty(string $type): bool
     {
@@ -224,11 +308,12 @@ final class FileBuffer implements BufferInterface
             return true;
         }
 
-        $file = $this->file($type);
+        if (SpoolFile::holdsLines($this->queueFile($type)) || self::hasContents($this->backlogFile($type)) || $this->oldFile($type) !== null) {
+            return false;
+        }
 
-        clearstatcache(true, $file);
-
-        return ! is_file($file) || Quietly::call(static fn (): int|false => filesize($file)) === 0;
+        return $this->batchFiles($type) === []
+            || $this->look($type, fn (): bool => $this->waitingFiles($type, onlyLook: true) === []);
     }
 
     public function types(): array
@@ -238,27 +323,37 @@ final class FileBuffer implements BufferInterface
 
     /**
      * Unix timestamp of the oldest spooled item, or null when the buffer is
-     * empty. Captures append, drains take from the head and put-backs return
-     * to the head, so the head is the oldest. Lets diagnostics tell a buffer
-     * that is simply waiting for its next drain apart from one that is
-     * genuinely stalled.
-     *
-     * The worker takes no run lock, so two overlapping runs (cron plus a
-     * shutdown flush) can each take a slice. A slice returned by one of them is
-     * then not always older than everything still buffered, and this reads the
-     * head regardless.
+     * empty. Every file has its oldest item first, so only those are read. Lets
+     * diagnostics tell a buffer that is simply waiting for its next drain apart
+     * from one that is genuinely stalled.
      */
     public function oldestTimestamp(string $type): ?int
     {
-        $buffer = $this->isKnownType($type) ? $this->read($type) : null;
+        if (! $this->isKnownType($type)) {
+            return null;
+        }
 
-        return $buffer[0]['timestamp'] ?? null;
+        return $this->look($type, function () use ($type): ?int {
+            $timestamps = array_map(
+                static fn (SpoolFile $file): ?int => $file->read(1)['envelopes'][0]['timestamp'] ?? null,
+                $this->waitingFiles($type, onlyLook: true),
+            );
+
+            foreach ($this->oldItems($type) as $item) {
+                $timestamps[] = json_decode($item, true)['timestamp'] ?? null;
+
+                break;
+            }
+
+            $timestamps = array_filter($timestamps, is_int(...));
+
+            return $timestamps === [] ? null : min($timestamps);
+        });
     }
 
     /**
-     * Discard everything spooled for a type, for operators who need to abandon
-     * a poisoned backlog. It takes the lock, because a capture that read the
-     * backlog before the delete would write it back after.
+     * Discard everything that waits for a type, for operators who need to
+     * abandon a poisoned backlog. A batch that is being sent is its sender's.
      */
     public function clear(string $type): void
     {
@@ -276,7 +371,12 @@ final class FileBuffer implements BufferInterface
         }
 
         try {
-            JsonFile::delete($this->file($type));
+            foreach ($this->waitingFiles($type) as $file) {
+                $file->delete();
+            }
+
+            JsonFile::delete($this->backlogFile($type));
+            JsonFile::delete($this->oldFilePath($type));
             $this->clearOverflowFlag($type);
         } finally {
             $lock->release($handle);
@@ -318,10 +418,14 @@ final class FileBuffer implements BufferInterface
                 return 'the lock file '.basename($lockFile).' is not writable';
             }
 
-            $file = $this->file($type);
+            foreach ([...$this->batchFiles($type), $this->backlogFile($type), $this->oldFilePath($type), $this->queueFile($type)] as $file) {
+                if (file_exists($file) && ! is_readable($file)) {
+                    return 'the buffer file '.basename($file).' is not readable';
+                }
 
-            if (file_exists($file) && ! is_readable($file)) {
-                return 'the buffer file '.basename($file).' is not readable';
+                if (file_exists($file) && ! is_writable($file)) {
+                    return 'the buffer file '.basename($file).' is not writable';
+                }
             }
         }
 
@@ -348,125 +452,342 @@ final class FileBuffer implements BufferInterface
         return is_dir($directory) && is_writable($directory) && is_executable($directory);
     }
 
-    private static function isEnvelope(mixed $candidate): bool
+    /**
+     * Whether a file is there and is not empty.
+     */
+    private static function hasContents(string $path): bool
     {
-        return is_array($candidate)
-            && is_string($candidate['id'] ?? null)
-            && is_array($candidate['data'] ?? null)
-            && is_int($candidate['timestamp'] ?? null);
+        clearstatcache(true, $path);
+
+        return is_file($path) && Quietly::call(static fn (): int|false => filesize($path)) > 0;
     }
 
     /**
-     * Read the spool for a type, however long it has sat untouched.
-     *
-     * Nothing here expires. Each envelope carries its own capture time, which
-     * the API stores and accepts however old it is, so a backlog that waited
-     * for a stopped worker is still worth delivering, and dropping it would
-     * also hide the stalled drain `oldestTimestamp()` exists to reveal.
-     * `batch.max_buffer_size` is the only bound.
-     *
-     * Null means that the file is there and this process cannot read it. That
-     * is not an empty buffer: a write would replace items another process can
-     * still deliver, because the rename needs no access to the file itself.
-     *
-     * @return array<int, array{id: string, data: array<string, mixed>, timestamp: int}>|null
+     * @param  list<SpoolFile>  $files
      */
-    private function read(string $type): ?array
+    private static function countIn(array $files): int
     {
-        $file = $this->file($type);
-
-        clearstatcache(true, $file);
-
-        if (! is_file($file)) {
-            return [];
-        }
-
-        $contents = Quietly::call(static fn (): mixed => file_get_contents($file));
-
-        if (! is_string($contents)) {
-            return null;
-        }
-
-        if ($contents === '') {
-            return [];
-        }
-
-        $decoded = json_decode($contents, true);
-
-        if (! is_array($decoded)) {
-            $this->log->error('Buffer file was unreadable and has been discarded', ['type' => $type]);
-
-            JsonFile::delete($file);
-
-            return [];
-        }
-
-        /** @var array<int, array{id: string, data: array<string, mixed>, timestamp: int}> $envelopes */
-        $envelopes = array_values(array_filter($decoded, self::isEnvelope(...)));
-
-        return $envelopes;
+        return array_sum(array_map(static fn (SpoolFile $file): int => $file->count(), $files));
     }
 
     /**
-     * Persist a buffer atomically through `JsonFile`. An empty buffer is spelled
-     * as no file at all rather than as `[]`.
+     * The payloads as the lines they are stored in, or null when one of them
+     * cannot be: it carries something JSON cannot express, which no amount of
+     * retrying fixes.
      *
-     * The encode happens here rather than inside `JsonFile::write()` because an
-     * unencodable buffer is the one failure worth naming in the diagnostics log:
-     * it means a captured payload carries something JSON cannot express, which
-     * no amount of retrying fixes.
-     *
-     * @param  array<int, array{id: string, data: array<string, mixed>, timestamp: int}>  $envelopes
+     * @param  array<int, array<string, mixed>>  $items
      */
-    private function write(string $type, array $envelopes): bool
+    private function encode(string $type, array $items): ?string
     {
-        $file = $this->file($type);
+        $lines = '';
 
-        if ($envelopes === []) {
-            return JsonFile::delete($file);
+        foreach ($items as $data) {
+            $line = json_encode(['id' => Uuid::v4(), 'data' => $data, 'timestamp' => time()], depth: self::MAX_DEPTH);
+
+            if (! is_string($line)) {
+                $this->log->error('Could not encode buffer contents', ['type' => $type]);
+
+                return null;
+            }
+
+            $lines .= $line."\n";
         }
 
-        $encoded = json_encode($envelopes);
+        return $lines;
+    }
 
-        if (! is_string($encoded)) {
-            $this->log->error('Could not encode buffer contents', ['type' => $type]);
+    /**
+     * Run $look under the type's lock, for an answer that no other process is
+     * changing meanwhile. A lock file that is not there is not created, because
+     * looking has to leave the directory as it is: the process that asks may
+     * belong to another user than the buffer. A lock that cannot be had is no
+     * reason to give no answer.
+     *
+     * @template TAnswer
+     *
+     * @param  callable(): TAnswer  $look
+     * @return TAnswer
+     */
+    private function look(string $type, callable $look): mixed
+    {
+        $lock = $this->lock($type);
+        $handle = is_file($this->lockFile($type)) ? $lock->acquire() : null;
+
+        try {
+            return $look();
+        } finally {
+            if ($handle !== null) {
+                $lock->release($handle);
+            }
+        }
+    }
+
+    /**
+     * The files that hold waiting items, oldest first. Must be called under the
+     * type's lock. The batches in it are locked by this process until they are
+     * closed or let go; the ones another process is sending are left out.
+     *
+     * A batch that was cut from the place where the queue still starts was
+     * never taken out of the queue. It is deleted here, before anything moves
+     * that start.
+     *
+     * @param  bool  $onlyLook  Whether to leave every file as it is.
+     * @return list<SpoolFile>
+     */
+    private function waitingFiles(string $type, bool $onlyLook = false): array
+    {
+        $open = $onlyLook ? SpoolFile::inspect(...) : SpoolFile::open(...);
+        $queues = [];
+
+        if (is_file($this->backlogFile($type)) && SpoolFile::recognises($this->backlogFile($type))) {
+            $queues[] = $open($this->backlogFile($type));
+        }
+
+        if (is_file($this->queueFile($type))) {
+            $queues[] = $open($this->queueFile($type));
+        }
+
+        $queues = array_values(array_filter($queues));
+        $starts = array_map(static fn (SpoolFile $file): string => $file->position(), $queues);
+
+        $own = array_map(static fn (array $batch): string => $batch['file']->path(), $this->taken[$type] ?? []);
+        $batches = [];
+
+        foreach (array_diff($this->batchFiles($type), $own) as $path) {
+            $batch = $open($path);
+
+            if ($batch === null || ! $batch->lock()) {
+                continue;
+            }
+
+            if (in_array($batch->cutFrom(), $starts, true)) {
+                if (! $onlyLook) {
+                    $batch->delete();
+                }
+
+                continue;
+            }
+
+            $batches[] = $batch;
+        }
+
+        return [...$batches, ...$queues];
+    }
+
+    /**
+     * Move what was read of a waiting file into a batch this process holds.
+     * Must be called under the type's lock.
+     *
+     * @param  array{envelopes: list<Envelope>, bytes: int, from: int, to: int, lines: int, unreadable: int, complete: bool, failed: bool}  $read
+     * @return bool False when the items are still where they were, and may not be handed out.
+     */
+    private function moveOut(string $type, SpoolFile $file, array $read): bool
+    {
+        if ($read['failed']) {
+            $this->log->error('Could not read the buffer file, items left in place', ['type' => $type]);
 
             return false;
         }
 
-        return JsonFile::writeEncoded($file, $encoded);
-    }
-
-    /**
-     * Persist a buffer, keeping only its newest `batch.max_buffer_size` items.
-     * Under sustained overflow the recent past describes the incident better
-     * than the start of the backlog. Must be called under the type's lock.
-     *
-     * @param  array<int, array{id: string, data: array<string, mixed>, timestamp: int}>  $buffer
-     */
-    private function writeWithinMaxSize(string $type, array $buffer): bool
-    {
-        $maxSize = $this->maxBufferSize();
-
-        if (count($buffer) > $maxSize) {
-            $dropped = count($buffer) - $maxSize;
-            $buffer = array_slice($buffer, -$maxSize);
-
-            $this->logOverflowOnce($type, $dropped, $maxSize);
+        if ($read['unreadable'] > 0) {
+            $this->log->error('Skipped buffered items that could not be read', ['type' => $type, 'count' => $read['unreadable']]);
         }
 
-        return $this->write($type, $buffer);
+        if ($read['envelopes'] === []) {
+            return $read['complete'] && $file->delete();
+        }
+
+        $batch = $file;
+        $path = $this->batchFile($type, $file->path());
+
+        if ($path !== $file->path()) {
+            $batch = $read['complete']
+                ? ($file->lock() && $file->moveTo($path) ? $file : null)
+                : $this->copyToBatch($file, $path, $read['from'], $read['to'], $read['lines']);
+        }
+
+        if ($batch === null) {
+            // The items could not be taken out of the queue. Handing the caller
+            // items that are also still in it would send them twice; returning
+            // nothing loses nothing.
+            $this->log->error('Could not persist buffer after take, items left in place', ['type' => $type]);
+
+            return false;
+        }
+
+        $this->taken[$type][] = [
+            'file' => $batch,
+            'ids' => array_fill_keys(array_column($read['envelopes'], 'id'), true),
+            'whole' => $read['complete'] || $batch !== $file,
+        ];
+
+        return true;
+    }
+
+    private function copyToBatch(SpoolFile $queue, string $path, int $from, int $to, int $lines): ?SpoolFile
+    {
+        $batch = SpoolFile::create($path, cutFrom: $queue->position());
+
+        if ($batch === null) {
+            return null;
+        }
+
+        if (! $batch->lock() || ! $batch->appendFrom($queue, $from, $to, $lines) || ! $queue->removeUpTo($to, $lines)) {
+            $batch->delete();
+
+            return null;
+        }
+
+        $queue->compact();
+
+        return $batch;
     }
 
     /**
-     * @param  array<int, array{id: string, data: array<string, mixed>, timestamp: int}>  $envelopes
+     * Drop the oldest of what waits beyond `batch.max_buffer_size`. Under
+     * sustained overflow the recent past describes the incident better than the
+     * start of the backlog. Must be called under the type's lock.
      */
-    private function logReturnLost(string $type, array $envelopes): void
+    private function keepWithinMaxSize(string $type): void
     {
-        $this->log->error('Could not return items to the buffer, items lost', [
-            'type' => $type,
-            'count' => count($envelopes),
-        ]);
+        $files = $this->waitingFiles($type);
+        $maxSize = $this->maxBufferSize();
+        $excess = self::countIn($files) - $maxSize;
+
+        if ($excess <= 0) {
+            return;
+        }
+
+        $this->logOverflowOnce($type, $excess, $maxSize);
+
+        foreach ($files as $file) {
+            if ($excess >= $file->count()) {
+                $excess -= $file->count();
+                $file->delete();
+
+                continue;
+            }
+
+            if ($excess > 0) {
+                $file->dropOldest($excess);
+                $file->compact();
+            }
+
+            return;
+        }
+    }
+
+    /**
+     * Move the file an older release left, and rewrite it in the format of
+     * this one. The move is under the lock that release took too, so one of its
+     * processes that still runs is not halfway a change to the file. The
+     * rewrite is not: whoever does it holds a lock on the file itself, and the
+     * others pass it by until it is done. A rewrite that is cut short leaves
+     * the moved file as it was, for the next flush.
+     */
+    private function takeOverOldFile(string $type): void
+    {
+        $backlog = $this->backlogFile($type);
+        $old = $this->oldFile($type);
+
+        if ($old !== null && ! is_file($backlog)) {
+            $lock = $this->lock($type);
+            $handle = $lock->acquire();
+
+            if ($handle === null) {
+                return;
+            }
+
+            if (! is_file($backlog)) {
+                Quietly::call(static fn (): bool => rename($old, $backlog));
+            }
+
+            $lock->release($handle);
+        }
+
+        clearstatcache(true, $backlog);
+
+        if (is_file($backlog) && ! SpoolFile::recognises($backlog)) {
+            $this->rewriteBacklog($type, $backlog);
+        }
+    }
+
+    private function rewriteBacklog(string $type, string $path): void
+    {
+        $handle = Quietly::call(static fn (): mixed => fopen($path, 'rb'));
+
+        if (! is_resource($handle)) {
+            return;
+        }
+
+        try {
+            // The second look is for a process that finished the rewrite
+            // between this one opening the file and locking it.
+            if (Quietly::call(static fn (): bool => flock($handle, LOCK_EX | LOCK_NB)) !== true || SpoolFile::recognises($path)) {
+                return;
+            }
+
+            $free = Quietly::call(fn (): float|false => disk_free_space($this->directory()));
+            $size = fstat($handle)['size'] ?? 0;
+
+            if (is_float($free) && $free < $size) {
+                $this->log->error('Not enough disk space to rewrite the buffer file of an older release, its items wait', ['type' => $type, 'bytes' => $size]);
+
+                return;
+            }
+
+            $rewritten = SpoolFile::create($path.'.tmp');
+
+            foreach ($rewritten === null ? [] : OldSpoolFile::items($handle) as $item) {
+                if (! $rewritten->append($item."\n", 1)) {
+                    $rewritten = null;
+
+                    break;
+                }
+            }
+
+            if ($rewritten !== null && $rewritten->count() === 0) {
+                $this->log->error('Buffer file was unreadable and has been discarded', ['type' => $type]);
+
+                $rewritten->delete();
+                JsonFile::delete($path);
+
+                return;
+            }
+
+            if ($rewritten === null || ! $rewritten->moveTo($path)) {
+                $this->log->error('Could not rewrite the buffer file of an older release, its items wait', ['type' => $type]);
+
+                JsonFile::delete($path.'.tmp');
+            }
+        } finally {
+            Quietly::call(static fn (): bool => fclose($handle));
+        }
+    }
+
+    /**
+     * What waits in the format of an older release, as JSON.
+     *
+     * @return Generator<int, string>
+     */
+    private function oldItems(string $type): Generator
+    {
+        $backlog = $this->backlogFile($type);
+        $paths = [$this->oldFile($type)];
+
+        if (is_file($backlog) && ! SpoolFile::recognises($backlog)) {
+            array_unshift($paths, $backlog);
+        }
+
+        foreach (array_filter($paths) as $path) {
+            $handle = Quietly::call(static fn (): mixed => fopen($path, 'rb'));
+
+            if (is_resource($handle)) {
+                yield from OldSpoolFile::items($handle);
+
+                fclose($handle);
+            }
+        }
     }
 
     /**
@@ -536,9 +857,66 @@ final class FileBuffer implements BufferInterface
         return false;
     }
 
-    private function file(string $type): string
+    private function queueFile(string $type): string
+    {
+        return $this->directory().'/'.$type.'.jsonl';
+    }
+
+    private function backlogFile(string $type): string
+    {
+        return $this->directory().'/'.$type.'.backlog';
+    }
+
+    /**
+     * Where the releases before this format keep the buffer.
+     */
+    private function oldFilePath(string $type): string
     {
         return $this->directory().'/'.$type.'.json';
+    }
+
+    /**
+     * The file an older release left, or null when there is none this process
+     * can read. One of its processes that still runs can leave another.
+     */
+    private function oldFile(string $type): ?string
+    {
+        $file = $this->oldFilePath($type);
+
+        return self::hasContents($file) && is_readable($file) ? $file : null;
+    }
+
+    /**
+     * Every batch file of a type, oldest first. Listed rather than matched with
+     * `glob()`, which would read a bracket in the buffer path as a pattern.
+     *
+     * @return list<string>
+     */
+    private function batchFiles(string $type): array
+    {
+        $names = Quietly::call(fn (): array|false => scandir($this->directory()));
+
+        return array_map(
+            fn (string $name): string => $this->directory().'/'.$name,
+            array_values(preg_grep('/\A'.$type.'\.batch-\d{10}\.jsonl\z/', is_array($names) ? $names : []) ?: []),
+        );
+    }
+
+    /**
+     * The path of the batch the items of a file are taken into: its own when it
+     * is one, otherwise one behind every batch there is.
+     */
+    private function batchFile(string $type, string $path): string
+    {
+        $batches = $this->batchFiles($type);
+
+        if (in_array($path, $batches, true)) {
+            return $path;
+        }
+
+        $last = $batches === [] ? 0 : (int) mb_substr($batches[count($batches) - 1], -16, 10, '8bit');
+
+        return sprintf('%s/%s.batch-%010d.jsonl', $this->directory(), $type, $last + 1);
     }
 
     private function lockFile(string $type): string

@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Ranetrace\Php\Buffer;
 
+use Ranetrace\Php\Support\PayloadSizer;
 use Ranetrace\Php\Support\Uuid;
 
 /**
@@ -51,26 +52,33 @@ final class MemoryBuffer implements BufferInterface
         return true;
     }
 
-    public function take(string $type, int $limit): array
+    public function take(string $type, int $limit, ?int $maxBytes = null): array
     {
-        if ($limit < 1) {
-            return [];
+        $taken = [];
+        $bytes = 0;
+
+        foreach ($this->items[$type] ?? [] as $envelope) {
+            $bytes += PayloadSizer::encodedBytes($envelope) ?? 0;
+
+            if (count($taken) >= $limit || ($taken !== [] && $maxBytes !== null && $bytes > $maxBytes)) {
+                break;
+            }
+
+            $taken[] = $envelope;
         }
 
-        $buffer = $this->items[$type] ?? [];
+        $this->items[$type] = array_slice($this->items[$type] ?? [], count($taken));
 
-        $this->items[$type] = array_slice($buffer, $limit);
-
-        return array_slice($buffer, 0, $limit);
+        return $taken;
     }
 
-    public function returnItems(string $type, array $envelopes): void
+    public function settle(string $type, array $undelivered = []): void
     {
-        if (! in_array($type, self::TYPES, true) || $envelopes === []) {
+        if ($undelivered === []) {
             return;
         }
 
-        $this->items[$type] = [...array_values($envelopes), ...$this->items[$type] ?? []];
+        $this->items[$type] = [...array_values($undelivered), ...$this->items[$type] ?? []];
     }
 
     public function count(string $type): int
