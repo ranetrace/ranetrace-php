@@ -16,6 +16,8 @@ declare(strict_types=1);
  *
  * The test items go beside the spool, never into it, and no answer sets a
  * pause, so a failed test leaves nothing behind for the next run to trip over.
+ * The buffer directory is not created either: the first capture does that, as
+ * the user it has to belong to.
  *
  * Exit codes: 0 when the API accepted at least one test item. 1 when it
  * accepted none, or the command could not run.
@@ -77,7 +79,7 @@ use Ranetrace\Php\Ranetrace;
     try {
         // The shutdown flush is turned off: this command must not drain the
         // real spool on its way out, it only reports on it.
-        $report = new Ranetrace(['flush_on_shutdown' => false])->sendTest();
+        $report = new Ranetrace(['flush_on_shutdown' => false, 'create_buffer_path' => false])->sendTest();
     } catch (Throwable $failure) {
         fwrite(STDERR, 'ranetrace-test: '.$failure->getMessage()."\n");
 

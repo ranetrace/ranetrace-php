@@ -31,6 +31,10 @@ declare(strict_types=1);
  * from a flush at the end of a web request, and what the API answers to it
  * changes neither the output nor the exit code.
  *
+ * It never creates the buffer directory, which has to belong to the user that
+ * captures. Until the first capture there is nothing to drain and no place to
+ * keep the time of the last heartbeat, so every run sends one.
+ *
  * Exit codes: 0 drained, or found nothing to drain. 1 could not run, has no
  * key (unless the master switch is off and nothing waits), or this process
  * cannot use the buffer (`FileBuffer::accessProblem()`). In those last two
@@ -102,7 +106,7 @@ use Ranetrace\Php\Ranetrace;
         // nothing else has to be passed. The shutdown flush is turned off
         // explicitly: this process exists to flush once, and a second drain on
         // exit would only compete with the next cron run for the buffer lock.
-        $ranetrace = new Ranetrace(['flush_on_shutdown' => false]);
+        $ranetrace = new Ranetrace(['flush_on_shutdown' => false, 'create_buffer_path' => false]);
 
         if ($type !== null && ! in_array($type, $ranetrace->buffer()->types(), true)) {
             fwrite(STDERR, sprintf(

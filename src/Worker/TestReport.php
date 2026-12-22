@@ -43,6 +43,7 @@ final readonly class TestReport
         public bool $masterSwitchOn,
         public array $types,
         public string $bufferPath,
+        public bool $bufferExists,
         public ?string $accessProblem,
         public array $waiting,
         public ?int $oldestWaitSeconds,
@@ -182,6 +183,10 @@ final readonly class TestReport
         if ($this->accessProblem !== null) {
             $lines[] = self::continuation("This user cannot use it: {$this->accessProblem}. Run the cron flush as the user your web server runs as.");
         } else {
+            if (! $this->bufferExists) {
+                $lines[] = self::continuation('It does not exist yet: the first capture creates it. Run this command and the cron flush as the user your web server runs as.');
+            }
+
             $lines[] = self::row('Waiting', $this->waitingSummary());
 
             if ($this->oldestWaitSeconds !== null && $this->oldestWaitSeconds >= self::STALE_SECONDS) {

@@ -47,6 +47,20 @@ it('exits 1 and names the base url it could not reach, leaving the spool and the
         ->and((string) file_get_contents($directory.'/errors.jsonl'))->toBe($spooled);
 });
 
+it('says that the buffer directory does not exist yet, and does not create it', function (): void {
+    $directory = tempDirectory().'/not-created-yet';
+
+    $result = runPhp(['bin/ranetrace-test'], testBinaryEnvironment($directory));
+
+    expect($result['stderr'])->toBe('')
+        ->and($result['stdout'])->toContain(
+            "  Buffer   {$directory}\n"
+            ."           It does not exist yet: the first capture creates it. Run this command and the cron flush as the user your web server runs as.\n"
+            ."  Waiting  nothing\n",
+        )
+        ->and(file_exists($directory))->toBeFalse();
+});
+
 it('prints usage on help', function (string $flag): void {
     $result = runPhp(['bin/ranetrace-test', $flag], testBinaryEnvironment(tempDirectory()));
 

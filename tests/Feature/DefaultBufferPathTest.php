@@ -105,3 +105,25 @@ it('leaves the old folder alone when it cannot be sure of it', function (string 
     'a buffer path was configured' => ['', ['buffer_path' => 'configured']],
     'another process is using it' => ["\$other = fopen(sys_get_temp_dir().'/ranetrace-buffer/errors.lock', 'c');\nflock(\$other, LOCK_EX);", ['batch' => ['lock_wait' => 0]]],
 ]);
+
+/**
+ * The commands never create the folder, so they cannot move anything into it.
+ */
+it('leaves what waits in the old folder to the application when a command runs first', function (): void {
+    $temp = tempDirectory();
+    $old = oldDefaultFolder($temp);
+    $before = (string) file_get_contents($old.'/errors.json');
+    $environment = ['TMPDIR' => $temp, 'RANETRACE_KEY' => 'test-api-key-12345', 'RANETRACE_BASE_URL' => 'http://127.0.0.1:1/v1'];
+
+    $flush = runPhp(['bin/ranetrace-flush'], $environment);
+
+    expect($flush)->toBe(['status' => 0, 'stdout' => '', 'stderr' => ''])
+        ->and(runPhp(['bin/ranetrace-test'], $environment)['stdout'])->toContain("  Waiting  1 error\n")
+        ->and(glob($temp.'/ranetrace-buffer*'))->toBe([$old])
+        ->and(file_get_contents($old.'/errors.json'))->toBe($before);
+
+    // The end of any web request does, a capture or not.
+    runWithTempDirectory($temp, '', ['flush_on_shutdown' => true]);
+
+    expect(is_file($old.'/errors.json'))->toBeFalse();
+});

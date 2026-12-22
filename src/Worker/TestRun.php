@@ -86,6 +86,7 @@ final class TestRun
             masterSwitchOn: $masterSwitchOn,
             types: $types,
             bufferPath: $this->config->bufferPath(),
+            bufferExists: is_dir($this->config->bufferPath()),
             accessProblem: $problem,
             waiting: $waiting,
             oldestWaitSeconds: $oldest === null ? null : max(0, time() - $oldest),

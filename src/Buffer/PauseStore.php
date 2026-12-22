@@ -6,6 +6,7 @@ namespace Ranetrace\Php\Buffer;
 
 use DateTimeImmutable;
 use Ranetrace\Php\Config;
+use Ranetrace\Php\Support\BufferDirectory;
 use Ranetrace\Php\Support\FileLock;
 use Ranetrace\Php\Support\JsonFile;
 use Ranetrace\Php\Support\Quietly;
@@ -224,7 +225,7 @@ final class PauseStore
      */
     private function mutate(callable $mutation): void
     {
-        if (! JsonFile::ensureDirectory($this->directory())) {
+        if (! BufferDirectory::ensure($this->config)) {
             return;
         }
 

@@ -363,6 +363,32 @@ it('sends one heartbeat from the cron flush with an empty buffer, and none on a 
         ->and(is_file($directory.'/pauses.json'))->toBeFalse();
 });
 
+/**
+ * Whoever creates the buffer directory owns it. A flush that did so as another
+ * user than the web server's would leave one no capture can be stored in.
+ */
+it('leaves a buffer directory that does not exist yet to the first capture, and still sends its heartbeat', function (): void {
+    $directory = tempDirectory().'/not-created-yet';
+
+    $run = againstFakeApi(static fn (array $api): array => [
+        runPhp(['bin/ranetrace-flush'], [...flushEnvironment($directory), ...$api, 'RANETRACE_INTERNAL_STDERR_FALLBACK' => 'true']),
+        runPhp(['bin/ranetrace-flush'], [...flushEnvironment($directory), ...$api, 'RANETRACE_INTERNAL_STDERR_FALLBACK' => 'true']),
+    ]);
+
+    expect(array_column($run['requests'], 'path'))->toBe(['/v1/heartbeat', '/v1/heartbeat'])
+        ->and($run['result'])->each->toBe(['status' => 0, 'stdout' => '', 'stderr' => ''])
+        ->and(file_exists($directory))->toBeFalse();
+});
+
+it('says that the key is missing without creating the buffer directory', function (): void {
+    $directory = tempDirectory().'/not-created-yet';
+
+    $result = runPhp(['bin/ranetrace-flush'], [...flushEnvironment($directory), 'RANETRACE_KEY' => '']);
+
+    expect($result)->toBe(['status' => 1, 'stdout' => '', 'stderr' => flushMissingKeyLine()])
+        ->and(file_exists($directory))->toBeFalse();
+});
+
 it('sends the heartbeat after the drain', function (): void {
     $directory = tempDirectory();
     spoolItem($directory);

@@ -131,11 +131,14 @@ final class InternalLogger implements Diagnostics
 
     /**
      * Whether this logger writes anything at all, so a caller names the log
-     * file only when a record can be in it.
+     * file only when a record can be in it. It is silent in a command that runs
+     * before the first capture: the directory is not there yet, and cron would
+     * mail what goes to stderr instead.
      */
     public function isEnabled(): bool
     {
-        return $this->config->get('internal_logging.enabled', true) === true;
+        return $this->config->get('internal_logging.enabled', true) === true
+            && ! BufferDirectory::isToStayMissing($this->config);
     }
 
     /**

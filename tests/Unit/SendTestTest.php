@@ -518,6 +518,7 @@ it('names the internal log when a type\'s test item could not be captured', func
         masterSwitchOn: true,
         types: ['errors' => TestResult::notCaptured($log)],
         bufferPath: '/var/spool/ranetrace',
+        bufferExists: true,
         accessProblem: null,
         waiting: [],
         oldestWaitSeconds: null,

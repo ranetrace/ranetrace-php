@@ -14,6 +14,7 @@ use Ranetrace\Php\Http\EndpointTable;
 use Ranetrace\Php\Http\Heartbeat;
 use Ranetrace\Php\Http\PauseScope;
 use Ranetrace\Php\Http\ResponsePolicy;
+use Ranetrace\Php\Support\BufferDirectory;
 use Ranetrace\Php\Support\InternalLogger;
 use Ranetrace\Php\Support\JsonFile;
 use Ranetrace\Php\Support\Quietly;
@@ -194,7 +195,10 @@ final class Worker
      * nothing: no pause, no retry, and the next attempt is one interval later
      * whatever came back. A heartbeat that could not be stamped is not sent,
      * since nothing would then hold the next run back from sending another.
-     * Like {@see run()}, this never throws.
+     * The one exception is a command that runs before the first capture. There
+     * is no directory for the stamp yet, and an application that has nothing to
+     * report is not one that stopped, so it sends one per run until then. Like
+     * {@see run()}, this never throws.
      */
     public function heartbeat(): void
     {
@@ -213,7 +217,7 @@ final class Worker
                 return;
             }
 
-            if (! $this->stamp(self::HEARTBEAT_STATE_KEY, $now)) {
+            if (! $this->stamp(self::HEARTBEAT_STATE_KEY, $now) && ! BufferDirectory::isToStayMissing($this->config)) {
                 $this->log->warning('Heartbeat not sent, its time could not be written to the state file');
 
                 return;
@@ -545,16 +549,15 @@ final class Worker
     }
 
     /**
-     * The state file's path, creating the buffer directory when it is missing.
+     * The state file's path, creating the buffer directory when it is missing
+     * and this process may.
      * A failed creation is not reported: the write that follows fails on its
      * own, and a missing stamp is a diagnostics gap rather than lost telemetry.
      */
     private function stateFile(): string
     {
-        $directory = $this->config->bufferPath();
+        BufferDirectory::ensure($this->config);
 
-        JsonFile::ensureDirectory($directory);
-
-        return $directory.'/state.json';
+        return $this->config->bufferPath().'/state.json';
     }
 }

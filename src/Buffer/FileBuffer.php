@@ -6,6 +6,7 @@ namespace Ranetrace\Php\Buffer;
 
 use Generator;
 use Ranetrace\Php\Config;
+use Ranetrace\Php\Support\BufferDirectory;
 use Ranetrace\Php\Support\FileLock;
 use Ranetrace\Php\Support\InternalLogger;
 use Ranetrace\Php\Support\JsonFile;
@@ -865,13 +866,11 @@ final class FileBuffer implements BufferInterface
 
     private function ensureDirectory(): bool
     {
-        $directory = $this->directory();
-
-        if (JsonFile::ensureDirectory($directory)) {
+        if (BufferDirectory::ensure($this->config)) {
             return true;
         }
 
-        $this->log->error('Buffer directory is not writable', ['path' => $directory]);
+        $this->log->error('Buffer directory is not writable', ['path' => $this->directory()]);
 
         return false;
     }

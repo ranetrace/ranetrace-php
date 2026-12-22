@@ -189,3 +189,18 @@ test('it creates the buffer directory with the mode the buffer itself uses', fun
         umask($previous);
     }
 });
+
+test('it writes nothing, not even to stderr, in a process that may not create the buffer directory', function (): void {
+    $directory = tempDirectory().'/not-created-yet';
+    $logger = loggerIn($directory, ['create_buffer_path' => false]);
+
+    $logger->error('nobody reads this');
+
+    expect(file_exists($directory))->toBeFalse()
+        ->and($logger->isEnabled())->toBeFalse();
+
+    mkdir($directory);
+    $logger->error('this lands');
+
+    expect(logContents($directory))->toContain('this lands');
+});

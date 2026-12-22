@@ -218,6 +218,18 @@ final class Config
     }
 
     /**
+     * Whether this process may create the buffer directory. The commands of
+     * this package pass `create_buffer_path` as false: see
+     * {@see Support\BufferDirectory}.
+     *
+     * @internal
+     */
+    public function mayCreateBufferPath(): bool
+    {
+        return $this->get('create_buffer_path', true) !== false;
+    }
+
+    /**
      * Seconds to keep retrying a contended spool lock. Anything unusable, and
      * anything at or below zero, means a single non-blocking attempt: waiting is
      * an optimisation, and a host that asks for no wait must not get one.
