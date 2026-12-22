@@ -381,12 +381,8 @@ final class Config
     {
         $value = self::rawEnv($name);
 
-        if ($value === null || $value === false) {
-            return null;
-        }
-
         if (is_bool($value)) {
-            return 'true';
+            return $value ? 'true' : 'false';
         }
 
         if (! is_scalar($value)) {

@@ -162,6 +162,26 @@ test('it reads the string spellings an environment file can hold', function (): 
 });
 
 /**
+ * A host that fills these arrays itself can put a real boolean in them.
+ */
+test('a boolean in $_ENV or $_SERVER is read as the word for it', function (): void {
+    foreach (['RANETRACE_ENABLED', 'RANETRACE_ERRORS_ENABLED', 'RANETRACE_LOGGING_ENABLED'] as $name) {
+        withEnv($name, null);
+    }
+
+    $_ENV['RANETRACE_ENABLED'] = false;
+    $_SERVER['RANETRACE_ERRORS_ENABLED'] = false;
+    $_ENV['RANETRACE_LOGGING_ENABLED'] = true;
+
+    $config = new Config;
+
+    expect($config->get('enabled'))->toBeFalse()
+        ->and($config->get('errors.enabled'))->toBeFalse()
+        ->and($config->get('logging.enabled'))->toBeTrue()
+        ->and($config->unreadSwitches())->toBe([]);
+});
+
+/**
  * An environment file with Windows line endings leaves a carriage return at
  * the end of every value, and `true` with one after it is not `true`.
  */
