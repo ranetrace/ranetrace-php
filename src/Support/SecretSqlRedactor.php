@@ -9,8 +9,9 @@ use UnexpectedValueException;
 /**
  * Redacts the values an SQL statement keeps away from the name of their
  * column: the `values` of an insert, where the names are in a list of their
- * own, and the list of an `in`. {@see SecretTextRedactor} reads the `=` of an
- * update or a where itself.
+ * own, and the list of an `in`. So does the detail Postgres adds to a failed
+ * constraint, `Key (user_id, token)=(5, abc) already exists.`
+ * {@see SecretTextRedactor} reads the `=` of an update or a where itself.
  *
  * The message of a failed query holds its bindings as they are, without quotes
  * (Laravel's `QueryException`), so a value can hold a comma, a bracket or a
@@ -52,6 +53,22 @@ final class SecretSqlRedactor
      */
     private const string TEXT_AFTER = 'in\s++\S+?:\d|#\d++\s|\[?stack ?trace\b';
 
+    /**
+     * The columns of a Postgres detail in group 1, up to the first `(` of
+     * their values. Nothing is asked of the words before it, which are in the
+     * language of the server. A column can be an expression with calls and
+     * casts in it. The brackets in one are read to a bounded depth, so that a
+     * run of `(` is not read to its end from every one of them.
+     */
+    private const string KEY_DETAIL = '~\(('.self::KEY_DETAIL_COLUMNS.')\) ?+= ?+\(~';
+
+    private const string KEY_DETAIL_COLUMNS = '(?:[^()]++|\('.self::NESTED_BRACKETS.'\))++';
+
+    private const string NESTED_BRACKETS = '(?:[^()]++|\((?:[^()]++|\((?:[^()]++|\([^()]*+\))*+\))*+\))*+';
+
+    /** The `)` that ends the values of a Postgres detail, which can hold one themselves. */
+    private const string KEY_DETAIL_END = '~\)(?= (?:already exists|is (?:not present|still referenced|duplicated)\b|conflicts with )|\.(?:[\s"\'\\\\]|$))~D';
+
     public function __construct(
         private readonly SensitiveNames $names,
     ) {}
@@ -63,7 +80,71 @@ final class SecretSqlRedactor
      */
     public function redact(string $text, bool $readsCode): string
     {
-        return $this->redactConditions($this->redactInserts($text, $readsCode), $readsCode);
+        return $this->redactConditions($this->redactInserts($this->redactKeyDetails($text, $readsCode), $readsCode), $readsCode);
+    }
+
+    /**
+     * The values of a Postgres detail. Postgres puts `, ` between two of them,
+     * so they are matched to the columns when that gives as many of one as of
+     * the other. Values without an end that is known are redacted up to the
+     * end of the line. In source they are left, since there
+     * `list($id, $token) = (...)` looks the same.
+     *
+     * @throws UnexpectedValueException when PCRE gives up
+     */
+    private function redactKeyDetails(string $text, bool $readsCode): string
+    {
+        if (! str_contains($text, ')=(') && ! str_contains($text, ') = (')) {
+            return $text;
+        }
+
+        $redacted = '';
+        $offset = 0;
+        $end = -1;
+
+        while (($matches = $this->match(self::KEY_DETAIL, $text, $offset)) !== null) {
+            $start = $matches[0][1] + mb_strlen($matches[0][0], '8bit');
+            $redacted .= mb_substr($text, $offset, $start - $offset, '8bit');
+            $offset = $start;
+            $columns = $this->keyDetailColumns($matches[1][0]);
+
+            if (! array_any($columns, $this->names->matches(...))) {
+                continue;
+            }
+
+            if ($end !== null && $end < $start) {
+                $end = $this->match(self::KEY_DETAIL_END, $text, $start)[0][1] ?? null;
+            }
+
+            if ($end === null && $readsCode) {
+                break;
+            }
+
+            $offset = $end ?? $start + strcspn($text, "\r\n", $start);
+            $values = explode(', ', mb_substr($text, $start, $offset - $start, '8bit'));
+
+            $redacted .= $end !== null && count($values) === count($columns)
+                ? implode(', ', array_map(fn (string $value, string $column): string => $this->redactValue($value, $column, $readsCode), $values, $columns))
+                : SecretScrubber::REDACTION;
+        }
+
+        return $redacted.mb_substr($text, $offset, null, '8bit');
+    }
+
+    /**
+     * The columns of a Postgres detail, split at the commas outside brackets.
+     *
+     * @return list<string>
+     *
+     * @throws UnexpectedValueException when PCRE gives up
+     */
+    private function keyDetailColumns(string $columns): array
+    {
+        if (preg_match_all('~(?:[^(),]++|\('.self::NESTED_BRACKETS.'\))++~', $columns, $matches) === false) {
+            throw new UnexpectedValueException(preg_last_error_msg());
+        }
+
+        return array_map(static fn (string $column): string => mb_trim($column, ' "\\', '8bit'), $matches[0]);
     }
 
     /**

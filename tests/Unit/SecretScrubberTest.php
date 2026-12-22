@@ -977,6 +977,52 @@ test('scrubSource redacts the values of a sql statement and keeps its placeholde
     'an in list' => ["->whereRaw(\"token in ('S3cr3t')\")", '->whereRaw("token in ([REDACTED])")'],
 ]);
 
+test('the values a postgres constraint names in its detail are redacted under a sensitive column', function (string $text, string $expected): void {
+    expect(scrubber()->scrubString($text))->toBe($expected);
+})->with([
+    'one column' => ['DETAIL:  Key (token)=(S3cr3t) already exists.', 'DETAIL:  Key (token)=([REDACTED]) already exists.'],
+    'several columns' => ['DETAIL:  Key (user_id, token)=(5, S3cr3t) already exists.', 'DETAIL:  Key (user_id, token)=(5, [REDACTED]) already exists.'],
+    'a bracket and a comma without a space in the value' => ['Key (token, id)=(S3),cr3t, 5) already exists.', 'Key (token, id)=([REDACTED], 5) already exists.'],
+    'more values than columns' => ['Key (user_id, token)=(5, S3, cr3t) already exists.', 'Key (user_id, token)=([REDACTED]) already exists.'],
+    'an expression as the column' => [
+        'Key (lower((api_token)::text), COALESCE(team, 0))=(S3cr3t, 7) already exists.',
+        'Key (lower((api_token)::text), COALESCE(team, 0))=([REDACTED], 7) already exists.',
+    ],
+    'a quoted column inside json' => ['{"error":"Key (\\"apiToken\\")=(S3cr3t) already exists."}', '{"error":"Key (\\"apiToken\\")=([REDACTED]) already exists."}'],
+    'a foreign key' => ['Key (client_secret)=(S3cr3t) is not present in table "clients".', 'Key (client_secret)=([REDACTED]) is not present in table "clients".'],
+    'two rows that exclude each other' => [
+        'Key (token, during)=(S3cr3t, ["2026-01-01","2026-01-02")) conflicts with existing key (token, during)=(0th3r, ["2026-01-01","2026-01-02")).',
+        'Key (token, during)=([REDACTED], ["2026-01-01","2026-01-02")) conflicts with existing key (token, during)=([REDACTED], ["2026-01-01","2026-01-02")).',
+    ],
+    'a partition key' => ['Partition key of the failing row contains (token) = (S3cr3t).', 'Partition key of the failing row contains (token) = ([REDACTED]).'],
+    'a server that speaks another language' => [
+        "Schlüssel »(token)=(S3) cr3t)« existiert bereits. (Connection: pgsql)\nDie nächste Zeile.",
+        "Schlüssel »(token)=([REDACTED]\nDie nächste Zeile.",
+    ],
+    'the statement after it' => [
+        'DETAIL:  Key (token)=(S3cr3t) already exists. (Connection: pgsql, SQL: insert into "logins" ("id", "token") values (1, S3cr3t))',
+        'DETAIL:  Key (token)=([REDACTED]) already exists. (Connection: pgsql, SQL: insert into "logins" ("id", "token") values (1, [REDACTED]))',
+    ],
+    'a token count' => ['Key (prompt_tokens, token)=(4096, 123456) already exists.', 'Key (prompt_tokens, token)=(4096, [REDACTED]) already exists.'],
+]);
+
+test('a postgres detail without a sensitive column and brackets around a sensitive word stay readable', function (string $text): void {
+    expect(scrubber()->scrubString($text))->toBe($text)
+        ->and(scrubSourceLine($text))->toBe($text);
+})->with([
+    'other columns' => ['DETAIL:  Key (user_id, email)=(5, a@b.test) already exists.'],
+    'an empty value' => ['DETAIL:  Key (token)=() already exists.'],
+    'prose' => ['The key (token) is required (see the docs), and the secret (password) already exists.'],
+    'a comparison' => ['if (isset($token) === (bool) $strict && ($password) == ($other)) {'],
+]);
+
+test('scrubSource redacts a postgres detail in a literal and keeps code that looks like one', function (string $line, string $expected): void {
+    expect(scrubSourceLine($line))->toBe($expected);
+})->with([
+    'a literal' => ["\$e = 'Key (token)=(S3cr3t) already exists.';", "\$e = 'Key (token)=([REDACTED]) already exists.';"],
+    'an unpacked array' => ['list($id, $token) = (fn (): array => $this->pair())();', 'list($id, $token) = (fn (): array => $this->pair())();'],
+]);
+
 test('scrubSource reads a backtick-quoted column that ends a line as a key', function (): void {
     expect(scrubber()->scrubSource(['set `password` =', "    'S3cr3t'"]))->toBe(['set `password` =', "    '[REDACTED]'"]);
 });
@@ -2328,6 +2374,18 @@ test('scrubString stays linear on long runs of word characters', function (Closu
         fn (int $scale): array => [
             '`token` in ('.str_repeat(')', 12_500 * $scale).'x',
             '`token` in ('.str_repeat(')', 12_500 * $scale).'x',
+        ],
+    ],
+    'postgres details that never end' => [
+        fn (int $scale): array => [
+            str_repeat("Key (token)=(x\n", 1_000 * $scale),
+            str_repeat("Key (token)=([REDACTED]\n", 1_000 * $scale),
+        ],
+    ],
+    'brackets that are not a postgres column list' => [
+        fn (int $scale): array => [
+            str_repeat('(', 12_500 * $scale).str_repeat('()', 6_250 * $scale).')=(x',
+            str_repeat('(', 12_500 * $scale).str_repeat('()', 6_250 * $scale).')=(x',
         ],
     ],
     'fragment leading the run' => [
