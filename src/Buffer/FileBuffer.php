@@ -291,15 +291,7 @@ final class FileBuffer implements BufferInterface
             return 0;
         }
 
-        return $this->look($type, function () use ($type): int {
-            $count = self::countIn($this->waitingFiles($type, onlyLook: true));
-
-            foreach ($this->oldItems($type) as $item) {
-                $count++;
-            }
-
-            return $count;
-        });
+        return $this->look($type, fn (): int => self::countIn($this->waitingFiles($type, onlyLook: true)) + iterator_count($this->oldItems($type)));
     }
 
     /**
