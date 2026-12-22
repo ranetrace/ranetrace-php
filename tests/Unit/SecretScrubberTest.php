@@ -1369,6 +1369,34 @@ test('a value stays only when all of it holds no secret', function (string $valu
     'nothing' => ['', ''],
 ]);
 
+test('a value that is assigned ends where the next column starts', function (): void {
+    expect(scrubber()->scrubString('update users set `password` = S3cr3t, `name` = Ann, `token` = [REDACTED] where `id` = 1'))
+        ->toBe('update users set `password` = [REDACTED], `name` = Ann, `token` = [REDACTED] where `id` = 1');
+});
+
+test('a word of the statement in a value without quotes is part of the value', function (string $word): void {
+    $operators = ['=', '!=', '<>', '<', '>', '<=', '>=', '<=>', 'like', 'not like', 'ilike', 'rlike', 'regexp', '~', '~*', '!~', 'similar to'];
+    $readable = [];
+
+    foreach (['token', '`token`', 'lower(token)'] as $column) {
+        foreach ($operators as $operator) {
+            foreach (['-', '!', '.', '/', '=', '7', ' '] as $glue) {
+                foreach (["{$word}{$glue}S3cr3t", "S3cr3t{$glue}{$word}{$glue}S3cr3t", "S3cr3t{$glue}{$word}"] as $value) {
+                    foreach (['', ' and id = 1', ' limit 1'] as $rest) {
+                        $scrubbed = scrubber()->scrubString("select 1 from t where {$column} {$operator} {$value}{$rest}");
+
+                        if (str_contains($scrubbed, 'S3cr3t') || ! str_ends_with($scrubbed, $rest)) {
+                            $readable[] = "{$column} {$operator} {$value}{$rest}: {$scrubbed}";
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    expect($readable)->toBe([]);
+})->with(['and', 'or', 'xor', '&&', 'order', 'order by', 'group by', 'having', 'limit', 'offset', 'union', 'for', 'returning', 'on', 'fetch', 'where', 'when', 'then', 'else', 'end', 'as', 'asc', 'desc', 'escape', 'collate', 'join', 'inner join', 'in', 'is', 'not', 'null', 'like', 'between', 'select']);
+
 test('both values of a between are redacted, in a message and in source', function (string $values, string $expected): void {
     $statement = "select 1 where token between {$values} and id = 1";
 
