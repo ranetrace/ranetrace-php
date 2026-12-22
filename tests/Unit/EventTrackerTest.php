@@ -363,6 +363,8 @@ test('event name validation accepts and rejects the documented shapes', function
     ['_sale', false],
     ['sale-now', false],
     ['sale now', false],
+    ["sale\n", false],
+    ["ab\n", false],
 ]);
 
 test('an invalid name does not throw while events are disabled, because the gate runs first', function (): void {

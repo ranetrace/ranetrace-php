@@ -124,7 +124,7 @@ final class EventTracker
             return false;
         }
 
-        return preg_match('/^[a-z][a-z0-9_]*$/', $eventName) === 1;
+        return preg_match('/^[a-z][a-z0-9_]*$/D', $eventName) === 1;
     }
 
     /**

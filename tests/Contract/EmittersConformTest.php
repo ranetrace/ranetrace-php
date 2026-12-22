@@ -168,6 +168,12 @@ test('the event name check takes exactly the names the contract takes', function
     'nothing' => [''],
 ]);
 
+test('the contract takes no event name that ends in a newline', function (): void {
+    $item = [...WireContract::item('events')['examples']['minimal'], 'event_name' => "sale\n"];
+
+    expect(DescriptorValidator::violationsOf('events', $item))->toHaveCount(1);
+});
+
 /**
  * The SDK cuts an event to the events endpoint's two size checks, so its
  * numbers must be the endpoint's: a limit above the endpoint's lets a refused
