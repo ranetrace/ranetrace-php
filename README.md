@@ -62,7 +62,7 @@ To send who was signed in when something went wrong, pass a `user_resolver` to `
 
 The buffer is also sent when a PHP process ends, so a quiet site without cron still delivers once it has visitors; the cron job keeps a busy one flowing and sends the heartbeat that tells Ranetrace your application still reports. The command reads the environment only, so a key your application loads from a `.env` file does not reach it. Run `vendor/bin/ranetrace-flush` once by hand as that user: it prints nothing when all is well, and prints the reason and exits `1` when the key is missing or it cannot use the buffer.
 
-5. Check it:
+5. Check it, as that same user, because a first run creates the buffer directory and a directory another user owns shuts your web server out:
 
 ```bash
 vendor/bin/ranetrace-test

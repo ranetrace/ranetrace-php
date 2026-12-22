@@ -137,6 +137,8 @@ A spool that nothing drains is kept until it is delivered, up to `batch.max_buff
 vendor/bin/ranetrace-test
 ```
 
+Run it as the user the web server runs as. On a fresh install it creates the buffer directory, and one that another user owns keeps the web server from buffering anything.
+
 It captures one test error (`Test exception from Ranetrace`) and one test event (`test_event`), sends each straight to the API, and prints what the API answered per type, then the buffer path, what is waiting in it and any pauses. Exit code `0` when the API accepted at least one of the two, `1` otherwise. The test never writes to the buffer and never sets a pause; a 200 lifts a pause it disproves, such as the pause on everything a 401 left. Like the flush, the binary reads the environment only, so it does not see a key the application loads from a `.env` file or sets in its bootstrap: there, run `echo Ranetrace::instance()->sendTest()->render();` from the application's own console. The API stores an identical error once per 5 minutes, so a second run within 5 minutes reports the error as accepted, not stored.
 
 ## JavaScript relay
