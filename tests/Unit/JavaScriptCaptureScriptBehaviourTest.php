@@ -193,17 +193,17 @@ test('a misconfigured ignored errors list neither silences nor breaks the script
 });
 
 /**
- * The whole path at a sample rate of 0.5: the script sends the errors whose
- * draw is at most the rate, and the relay buffers every one of those. With a
- * second draw in the relay about a quarter would arrive, not half.
+ * The whole path at a sample rate of 0.5: the script sends about half of the
+ * different errors, and the relay buffers every one of those. With a second
+ * draw in the relay about a quarter would arrive, not half.
  */
-test('at a sample rate of 0.5 half the errors reach the buffer', function (): void {
+test('at a sample rate of 0.5 about half the errors reach the buffer', function (): void {
     $events = array_map(
         static fn (int $number): array => ['target' => 'window', 'message' => "Uncaught Error: failure {$number}"],
-        range(1, 40),
+        range(1, 200),
     );
 
-    $reports = reportsPostedFor($events, ['sampleRate' => 0.5], [0.2, 0.8]);
+    $reports = reportsPostedFor($events, ['sampleRate' => 0.5], [0.2]);
 
     $sdk = capturingSdk(FakeHttpClient::respondingWith(200), [
         'javascript_errors' => ['enabled' => true, 'sample_rate' => 0.5],
@@ -213,10 +213,55 @@ test('at a sample rate of 0.5 half the errors reach the buffer', function (): vo
         $sdk->relay()->handleRequest([], $report);
     }
 
-    expect($reports)->toHaveCount(20)
-        ->and(array_column($reports, 'message'))->toContain('Uncaught Error: failure 1')
-        ->not->toContain('Uncaught Error: failure 2')
-        ->and($sdk->buffer()->count('javascript_errors'))->toBe(20);
+    expect(count($reports))->toBeGreaterThan(70)->toBeLessThan(130)
+        ->and($sdk->buffer()->count('javascript_errors'))->toBe(count($reports));
+});
+
+/** What `Math.random()` returns in a page: of every seven draws one is under 0.1. */
+const PAGE_DRAWS = [0.42, 0.93, 0.71, 0.05, 0.88, 0.37, 0.64];
+
+/**
+ * The messages the page sends when it runs into $errors different errors,
+ * each $times times in a row, $rounds times over.
+ *
+ * @param  list<float>  $draws
+ * @return list<string>
+ */
+function sampledMessages(int $errors, int $times = 1, int $rounds = 1, float $sampleRate = 0.1, array $draws = PAGE_DRAWS): array
+{
+    $events = [];
+
+    for ($round = 0; $round < $rounds; $round++) {
+        for ($error = 1; $error <= $errors; $error++) {
+            array_push($events, ...array_fill(0, $times, ['target' => 'window', 'message' => "Uncaught Error: failure {$error}"]));
+        }
+    }
+
+    return array_column(reportsPostedFor($events, ['sampleRate' => $sampleRate], $draws), 'message');
+}
+
+test('an error that repeats is drawn for once, so its repeats do not get it sent', function (): void {
+    $messages = sampledMessages(errors: 40, times: 50);
+
+    expect(array_unique($messages))->toBe($messages)
+        ->and(count($messages))->toBeLessThan(12);
+});
+
+test('an error that lost its draw stays quiet after more errors than the page remembers', function (): void {
+    $once = sampledMessages(errors: 200);
+    $again = sampledMessages(errors: 200, rounds: 4);
+
+    expect(count($once))->toBeGreaterThan(5)->toBeLessThan(40)
+        ->and(array_values(array_unique($again)))->toBe($once);
+});
+
+test('another page draws for other errors', function (): void {
+    expect(sampledMessages(errors: 200))
+        ->not->toBe(sampledMessages(errors: 200, draws: [0.77]));
+});
+
+test('at a sample rate of zero no error is sent, whatever the page draws', function (): void {
+    expect(sampledMessages(errors: 20, sampleRate: 0.0, draws: [0.0]))->toBe([]);
 });
 
 /**

@@ -62,6 +62,9 @@
     const sentErrors = new Set();
     const ERROR_CACHE_SIZE = 50;
 
+    // What this page draws with for the sample rate, see drawFor()
+    const pageSeed = Math.random() * 4294967296;
+
     // Browsers cap fetch(keepalive: true) bodies at ~64KB total, in bytes. We
     // stay under it with headroom; if a payload still exceeds the cap after
     // trimming, we fall back to keepalive:false (loses page-unload survivability
@@ -299,6 +302,28 @@
      * Send error to Ranetrace. Called from the page's own code as well as from a
      * listener, so whatever goes wrong here stays here.
      */
+    /**
+     * The draw of an error against the sample rate, from 0 up to 1.
+     *
+     * It is computed from the error and the page's seed rather than drawn and
+     * remembered. The same error then always has the same draw on a page, also
+     * once the deduplication has forgotten it, and a page that stays open for
+     * days has nothing to remember. FNV-1a, with a last mix that spreads keys
+     * that differ in one character.
+     */
+    function drawFor(errorKey) {
+        let hash = pageSeed;
+
+        for (let index = 0; index < errorKey.length; index++) {
+            hash = Math.imul(hash ^ errorKey.charCodeAt(index), 16777619);
+        }
+
+        hash = Math.imul(hash ^ (hash >>> 16), 2246822507);
+        hash = Math.imul(hash ^ (hash >>> 13), 3266489909);
+
+        return ((hash ^ (hash >>> 16)) >>> 0) / 4294967296;
+    }
+
     function sendError(errorData) {
         attempt(() => reportError(errorData));
     }
@@ -306,11 +331,6 @@
     function reportError(errorData) {
         // A navigation can bring a config that switches the script off
         if (!config.enabled) {
-            return;
-        }
-
-        // Apply sample rate
-        if (config.sampleRate < 1.0 && Math.random() > config.sampleRate) {
             return;
         }
 
@@ -328,6 +348,12 @@
         );
 
         if (wasRecentlySent(errorKey)) {
+            return;
+        }
+
+        // Apply sample rate, after the deduplication: a draw for every repeat
+        // would send nearly every error that repeats
+        if (config.sampleRate < 1.0 && drawFor(errorKey) >= config.sampleRate) {
             return;
         }
 
