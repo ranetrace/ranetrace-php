@@ -375,3 +375,30 @@ it('passes over a line larger than the memory limit', function (Closure $write):
         file_put_contents($directory.'/errors.json', '{"'.str_repeat("\0", 60_000_000), FILE_APPEND);
     }],
 ]);
+
+/**
+ * Sending is what makes room again, so it may not need any itself.
+ */
+it('sends from a queue of more than one batch while the disk is full', function (): void {
+    $directory = tempDirectory();
+    writeSpool($directory, 'errors', array_map(static fn (int $number): array => [
+        'id' => 'item-'.$number,
+        'data' => ['message' => str_repeat('x', 1_000), 'number' => $number],
+        'timestamp' => 1,
+    ], range(1, 120)));
+    $script = crashScript($directory, <<<'PHP'
+        $buffer = $ranetrace->buffer();
+        $sent = [];
+
+        while (($taken = $buffer->take('errors', 50)) !== []) {
+            array_push($sent, ...array_column(array_column($taken, 'data'), 'number'));
+            $buffer->settle('errors');
+        }
+
+        echo json_encode([$sent === range(1, 120), $buffer->isEmpty('errors')]);
+        PHP);
+
+    $run = runPhp(['-r', sprintf('passthru("trap \'\' XFSZ; ulimit -f 40; exec ".escapeshellarg(PHP_BINARY)." %s 2>&1");', $script)]);
+
+    expect($run['stdout'])->toBe('[true,true]');
+});

@@ -703,9 +703,11 @@ final class FileBuffer implements BufferInterface
         if (! $this->isBatchFile($type, $file->path())) {
             $path = $this->freeBatchFile($type);
 
-            $batch = $read['complete']
-                ? ($file->becomeBatch($path) ? $file : null)
-                : $this->copyToBatch($file, $path, $read['to'], $read['lines']);
+            $batch = $read['complete'] ? null : $this->copyToBatch($file, $path, $read['to'], $read['lines']);
+
+            // A full disk has no room for a copy. The whole queue is then the
+            // batch, and what was not read of it waits until that is settled.
+            $batch ??= $file->becomeBatch($path) ? $file : null;
         }
 
         if ($batch === null) {
