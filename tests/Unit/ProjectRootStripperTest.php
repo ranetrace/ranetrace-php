@@ -82,6 +82,39 @@ test('a windows root is found under either separator, single or doubled', functi
     'doubled in a string literal' => ["require 'C:\\\\inetpub\\\\app\\\\src\\\\Foo.php';", "require 'src\\\\Foo.php';"],
 ]);
 
+/**
+ * A deployment whose root is configured as the symlink `current`. The host
+ * builds its own paths from that spelling, while PHP names the files it loads
+ * by the release behind it, so a text can hold either.
+ */
+test('a root configured as a symlink is found by that spelling and by its real path', function (string $text, string $expected): void {
+    $site = (string) realpath(tempDirectory());
+    mkdir($site.'/releases/123', 0775, true);
+    symlink($site.'/releases/123', $site.'/current');
+
+    $stripped = stripper($site.'/current')->strip(str_replace('{site}', $site, $text));
+
+    expect($stripped)->toBe(str_replace('{site}', $site, $expected));
+})->with([
+    'a file named by the symlink' => ['Could not read {site}/current/storage/x', 'Could not read storage/x'],
+    'a file named by its real path' => ['Could not read {site}/releases/123/storage/x', 'Could not read storage/x'],
+    'both in one text' => ['copy({site}/current/a.txt, {site}/releases/123/b.txt) failed', 'copy(a.txt, b.txt) failed'],
+    'the symlink on its own' => ['Could not write to {site}/current.', 'Could not write to [project root].'],
+    'the real path on its own' => ['Could not write to {site}/releases/123.', 'Could not write to [project root].'],
+    'names that only start like either' => ['{site}/current-old/x and {site}/releases/1234/x', '{site}/current-old/x and {site}/releases/1234/x'],
+    'either further into another path' => ['/backup{site}/current/x and /backup{site}/releases/123/x', '/backup{site}/current/x and /backup{site}/releases/123/x'],
+]);
+
+test('the longer spelling is taken off whole when the real path is the start of it', function (): void {
+    $root = (string) realpath(tempDirectory());
+    mkdir($root.'/public');
+
+    $stripper = stripper($root.'/public/..');
+
+    expect($stripper->strip("require({$root}/public/../config.php)"))->toBe('require(config.php)')
+        ->and($stripper->strip("require({$root}/public/index.php)"))->toBe('require(public/index.php)');
+});
+
 test('a root that is empty, relative or the filesystem root strips nothing', function (string $root): void {
     expect(stripper($root)->strip('The app in /var/www/app/app/Foo.php'))->toBe('The app in /var/www/app/app/Foo.php');
 })->with([

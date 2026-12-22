@@ -77,6 +77,11 @@ final class Config
     private array $values;
 
     /**
+     * The project root as the host spelled it, null when it configured none.
+     */
+    private ?string $configuredProjectRoot = null;
+
+    /**
      * @param  array<string, mixed>  $config  Nested config array; anything absent falls back to env, then to the default.
      *
      * @throws InvalidArgumentException When `key` is not a string or `user_resolver` is not callable.
@@ -87,7 +92,7 @@ final class Config
 
         foreach (self::schema() as $dotKey => $definition) {
             if (self::hasDot($this->values, $dotKey)) {
-                self::setDot($this->values, $dotKey, self::coerce(
+                self::setDot($this->values, $dotKey, $this->coerce(
                     self::getDot($this->values, $dotKey),
                     $definition['type'],
                     $dotKey,
@@ -105,7 +110,7 @@ final class Config
             self::setDot(
                 $this->values,
                 $dotKey,
-                $raw === null ? $definition['default'] : self::coerce($raw, $definition['type'], $dotKey),
+                $raw === null ? $definition['default'] : $this->coerce($raw, $definition['type'], $dotKey),
             );
         }
     }
@@ -161,6 +166,23 @@ final class Config
         $base = $this->get('base_url');
 
         return is_string($base) && $base !== '' ? mb_rtrim($base, '/', encoding: 'UTF-8') : self::DEFAULT_BASE_URL;
+    }
+
+    /**
+     * Every spelling of the project root that can stand in a text: the root the
+     * SDK works with, and the one the host configured when that resolved to
+     * another path. A host builds paths of its own from the latter.
+     *
+     * @internal
+     *
+     * @return list<string>
+     */
+    public function projectRootSpellings(): array
+    {
+        return array_values(array_unique(array_filter(
+            [$this->get('project_root'), $this->configuredProjectRoot],
+            is_string(...),
+        )));
     }
 
     /**
@@ -343,73 +365,6 @@ final class Config
     }
 
     /**
-     * Normalise a value to its declared type. Environment values always arrive
-     * as strings, so this is where `'false'` stops being truthy. The key is
-     * trimmed, because a real key never has edge whitespace: a key of nothing
-     * but whitespace then reads as missing everywhere, instead of switching
-     * capture on and going out as a Bearer token the API refuses.
-     *
-     * An `as-configured` value is handed on untouched, because its reader holds
-     * the rule for it and the Laravel SDK hands that reader the value raw: see
-     * {@see JavaScript\IgnoredErrors::patterns()}.
-     *
-     * @throws InvalidArgumentException
-     */
-    private static function coerce(mixed $value, string $type, string $dotKey): mixed
-    {
-        if ($type === 'as-configured') {
-            return $value;
-        }
-
-        if ($type === 'key') {
-            if ($value === null) {
-                return '';
-            }
-
-            if (! is_string($value)) {
-                throw new InvalidArgumentException(sprintf(
-                    'Ranetrace config key [%s] must be a string, %s given.',
-                    $dotKey,
-                    get_debug_type($value),
-                ));
-            }
-
-            return mb_trim($value, encoding: 'UTF-8');
-        }
-
-        if ($type === 'callable') {
-            if ($value === null || is_callable($value)) {
-                return $value;
-            }
-
-            throw new InvalidArgumentException(sprintf(
-                'Ranetrace config key [%s] must be callable or null, %s given.',
-                $dotKey,
-                get_debug_type($value),
-            ));
-        }
-
-        if (is_string($value)) {
-            $literal = self::stringLiteral($value);
-
-            if ($literal !== $value) {
-                $value = $literal;
-            }
-        }
-
-        return match ($type) {
-            'bool' => self::toBool($value),
-            'int' => is_numeric($value) ? (int) $value : $value,
-            'float' => is_numeric($value) ? (float) $value : $value,
-            'string' => is_scalar($value) ? (string) $value : $value,
-            'project-root' => is_scalar($value) ? self::resolvedRoot((string) $value) : $value,
-            'nullable-string' => $value === null || $value === '' ? null : (is_scalar($value) ? (string) $value : $value),
-            'array' => self::toArray($value),
-            default => $value,
-        };
-    }
-
-    /**
      * Interpret the string spellings an environment file can hold. Anything
      * unrecognised is returned untouched.
      */
@@ -422,26 +377,6 @@ final class Config
             'empty', '(empty)' => '',
             default => $value,
         };
-    }
-
-    /**
-     * A configured project root by its real path. PHP names the files it loads
-     * by theirs, so a root spelled through a symlink or with `..` in it would be
-     * the start of none of them, and their absolute paths would leave the host.
-     *
-     * Kept as given when it does not resolve, and when it is relative, since
-     * the working directory says nothing about the project. `realpath()` warns
-     * under `open_basedir`, so it runs quietly.
-     */
-    private static function resolvedRoot(string $root): string
-    {
-        if (preg_match('#^(?:[/\\\\]|[A-Za-z]:[/\\\\])#', $root) !== 1) {
-            return $root;
-        }
-
-        $resolved = Quietly::call(static fn (): string|false => realpath($root));
-
-        return is_string($resolved) ? $resolved : $root;
     }
 
     private static function toBool(mixed $value): mixed
@@ -535,5 +470,95 @@ final class Config
         }
 
         $cursor[$segments[count($segments) - 1]] = $value;
+    }
+
+    /**
+     * Normalise a value to its declared type. Environment values always arrive
+     * as strings, so this is where `'false'` stops being truthy. The key is
+     * trimmed, because a real key never has edge whitespace: a key of nothing
+     * but whitespace then reads as missing everywhere, instead of switching
+     * capture on and going out as a Bearer token the API refuses.
+     *
+     * An `as-configured` value is handed on untouched, because its reader holds
+     * the rule for it and the Laravel SDK hands that reader the value raw: see
+     * {@see JavaScript\IgnoredErrors::patterns()}.
+     *
+     * @throws InvalidArgumentException
+     */
+    private function coerce(mixed $value, string $type, string $dotKey): mixed
+    {
+        if ($type === 'as-configured') {
+            return $value;
+        }
+
+        if ($type === 'key') {
+            if ($value === null) {
+                return '';
+            }
+
+            if (! is_string($value)) {
+                throw new InvalidArgumentException(sprintf(
+                    'Ranetrace config key [%s] must be a string, %s given.',
+                    $dotKey,
+                    get_debug_type($value),
+                ));
+            }
+
+            return mb_trim($value, encoding: 'UTF-8');
+        }
+
+        if ($type === 'callable') {
+            if ($value === null || is_callable($value)) {
+                return $value;
+            }
+
+            throw new InvalidArgumentException(sprintf(
+                'Ranetrace config key [%s] must be callable or null, %s given.',
+                $dotKey,
+                get_debug_type($value),
+            ));
+        }
+
+        if (is_string($value)) {
+            $literal = self::stringLiteral($value);
+
+            if ($literal !== $value) {
+                $value = $literal;
+            }
+        }
+
+        return match ($type) {
+            'bool' => self::toBool($value),
+            'int' => is_numeric($value) ? (int) $value : $value,
+            'float' => is_numeric($value) ? (float) $value : $value,
+            'string' => is_scalar($value) ? (string) $value : $value,
+            'project-root' => is_scalar($value) ? $this->resolveProjectRoot((string) $value) : $value,
+            'nullable-string' => $value === null || $value === '' ? null : (is_scalar($value) ? (string) $value : $value),
+            'array' => self::toArray($value),
+            default => $value,
+        };
+    }
+
+    /**
+     * A configured project root by its real path. PHP names the files it loads
+     * by theirs, so a root spelled through a symlink or with `..` in it would be
+     * the start of none of them, and their absolute paths would leave the host.
+     * The spelling is kept for {@see projectRootSpellings()}.
+     *
+     * Kept as given when it does not resolve, and when it is relative, since
+     * the working directory says nothing about the project. `realpath()` warns
+     * under `open_basedir`, so it runs quietly.
+     */
+    private function resolveProjectRoot(string $root): string
+    {
+        $this->configuredProjectRoot = $root;
+
+        if (preg_match('#^(?:[/\\\\]|[A-Za-z]:[/\\\\])#', $root) !== 1) {
+            return $root;
+        }
+
+        $resolved = Quietly::call(static fn (): string|false => realpath($root));
+
+        return is_string($resolved) ? $resolved : $root;
     }
 }

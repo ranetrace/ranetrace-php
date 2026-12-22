@@ -15,7 +15,9 @@ use Throwable;
  * (`file`, a frame's `file`) is made relative where it is built; this is for
  * the text around a path.
  *
- * The root is `project_root`, matched byte for byte, and only where a path
+ * The root is `project_root`, under its real path and under the spelling the
+ * host configured when that is another one, such as the symlink a deployment
+ * is served through. It is matched byte for byte, and only where a path
  * starts: after the start of the text or a character that cannot be part of a
  * path. So a root of `/app` leaves `/var/app/x.php` and `/application/x.php`
  * alone. Each separator of the root matches `/` or `\`, single or doubled and
@@ -36,10 +38,11 @@ use Throwable;
  * into an exception.
  *
  * Three things it cannot tell. A deployment that serves the project through a
- * symlink can name a second path for the same directory. The known place this
+ * symlink can name a second path for the same directory, and one that is not
+ * how `project_root` is configured is unknown here. The known place this
  * happens is the console script path, which is the path as it was typed:
  * `Errors\PayloadBuilder` resolves that one before the strip, and any other
- * text naming the symlinked path is sent as written. A URL path that happens
+ * text naming such a path is sent as written. A URL path that happens
  * to start with the root (`GET /app/users` on a host whose root is `/app`)
  * reads as a file under it. And with `zend.exception_ignore_args` off, a frame
  * line of `getTraceAsString()` holds the call's string arguments cut to 15
@@ -59,7 +62,7 @@ final class ProjectRootStripper
     private const string SEPARATOR = '(?:\\\\?/|\\\\\\\\?)';
 
     /**
-     * The pattern for this root, false when the root strips nothing, null
+     * The pattern for the root, false when the root strips nothing, null
      * until it is built.
      */
     private string|false|null $pattern = null;
@@ -148,6 +151,16 @@ final class ProjectRootStripper
         return ($match['under'] ?? '') !== '' ? '' : self::ROOT_MARKER;
     }
 
+    private static function spellingPattern(string $root): string
+    {
+        $segments = array_map(
+            static fn (string $segment): string => preg_quote($segment, '#'),
+            preg_split('#[/\\\\]#', $root) ?: [$root],
+        );
+
+        return implode(self::SEPARATOR, $segments);
+    }
+
     /**
      * Stop stripping for the life of this instance and hand the text back.
      */
@@ -164,20 +177,24 @@ final class ProjectRootStripper
 
     private function buildPattern(): string|false
     {
-        $root = $this->config->get('project_root');
-        $root = is_scalar($root) ? self::withoutTrailingSeparators((string) $root) : '';
-
         // Nothing left, or a bare drive letter, is the filesystem root. A
         // relative root (`app`) would be found in every text that holds the
         // word, so only an absolute one is looked for.
-        if ($root === '' || preg_match('#^(?:[/\\\\]|[A-Za-z]:[/\\\\]).#', $root) !== 1) {
+        $roots = array_values(array_filter(
+            array_unique(array_map(self::withoutTrailingSeparators(...), $this->config->projectRootSpellings())),
+            static fn (string $root): bool => preg_match('#^(?:[/\\\\]|[A-Za-z]:[/\\\\]).#', $root) === 1,
+        ));
+
+        if ($roots === []) {
             return false;
         }
 
-        $segments = array_map(
-            static fn (string $segment): string => preg_quote($segment, '#'),
-            preg_split('#[/\\\\]#', $root) ?: [$root],
-        );
+        // PCRE takes the first alternative that matches, so a spelling that
+        // starts with another one has to come before it.
+        usort($roots, static fn (string $a, string $b): int => mb_strlen($b, '8bit') <=> mb_strlen($a, '8bit'));
+
+        $spellings = array_map(self::spellingPattern(...), $roots);
+        $root = count($spellings) === 1 ? $spellings[0] : '(?:'.implode('|', $spellings).')';
 
         // Before the root: not the tail of a longer name or path. A `/` there
         // is only the one that ends a URL scheme (`file:///var/www/app`).
@@ -188,6 +205,6 @@ final class ProjectRootStripper
         $after = '(?:(?<under>'.self::SEPARATOR.')(?=[^\s"\'`)\]},;:<>|\\\\/])'
             .'|'.self::SEPARATOR.'?(?![\w\-~]|\.\w))';
 
-        return '#'.$before.implode(self::SEPARATOR, $segments).$after.'#';
+        return '#'.$before.$root.$after.'#';
     }
 }
