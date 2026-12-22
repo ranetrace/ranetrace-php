@@ -93,7 +93,7 @@ Event names must be snake_case, 3 to 50 characters, starting with a letter: `/^[
 | `RANETRACE_JAVASCRIPT_ERRORS_TIMEOUT` | `javascript_errors.timeout` | `10` |
 | (config only) | `javascript_errors.ignored_errors` | 15 built-in noise patterns |
 | `RANETRACE_BATCH_MAX_BUFFER_SIZE` | `batch.max_buffer_size` | `5000` |
-| `RANETRACE_BATCH_LOCK_WAIT` | `batch.lock_wait` | `1` |
+| `RANETRACE_BATCH_LOCK_WAIT` | `batch.lock_wait` | `1`, in seconds, and `0.5` is half of one |
 | `RANETRACE_SCRUBBING_EXTRA_KEYS` | `scrubbing.extra_keys` | `[]` (csv in env, added to built-ins) |
 | `RANETRACE_INTERNAL_LOGGING_ENABLED` | `internal_logging.enabled` | `true` |
 | `RANETRACE_INTERNAL_LOGGING_LEVEL` | `internal_logging.level` | `debug` |

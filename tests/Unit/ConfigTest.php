@@ -174,6 +174,13 @@ test('list-valued keys accept a comma separated environment variable', function 
         ->and($config->get('javascript_errors.allowed_origins'))->toBe(['https://a.test', 'https://b.test']);
 });
 
+test('a lock wait of part of a second is kept', function (): void {
+    withEnv('RANETRACE_BATCH_LOCK_WAIT', '1.5');
+
+    expect((new Config)->lockWait())->toBe(1.5)
+        ->and((new Config(['batch' => ['lock_wait' => 0.5]]))->lockWait())->toBe(0.5);
+});
+
 test('the config array wins over the environment', function (): void {
     withEnv('RANETRACE_KEY', 'env-key');
     withEnv('RANETRACE_ERRORS_TIMEOUT', '25');

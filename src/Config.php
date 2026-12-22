@@ -247,7 +247,7 @@ final class Config
             'javascript_errors.allowed_origins' => ['env' => 'RANETRACE_JAVASCRIPT_ERRORS_ALLOWED_ORIGINS', 'default' => [], 'type' => 'array'],
 
             'batch.max_buffer_size' => ['env' => 'RANETRACE_BATCH_MAX_BUFFER_SIZE', 'default' => 5000, 'type' => 'int'],
-            'batch.lock_wait' => ['env' => 'RANETRACE_BATCH_LOCK_WAIT', 'default' => 1, 'type' => 'int'],
+            'batch.lock_wait' => ['env' => 'RANETRACE_BATCH_LOCK_WAIT', 'default' => 1, 'type' => 'float'],
 
             'scrubbing.extra_keys' => ['env' => 'RANETRACE_SCRUBBING_EXTRA_KEYS', 'default' => [], 'type' => 'array'],
 
