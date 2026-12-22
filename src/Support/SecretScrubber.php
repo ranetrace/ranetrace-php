@@ -495,7 +495,7 @@ final class SecretScrubber implements Scrubber
 
         return $query === null
             ? $url
-            : $beforeQuery.'?'.$this->scrubQuery($query, $this->sensitiveFragments());
+            : $beforeQuery.'?'.$this->scrubQuery($query);
     }
 
     /**
@@ -506,13 +506,13 @@ final class SecretScrubber implements Scrubber
     private function scrubFragment(string $fragment): string
     {
         if ($this->isQueryShaped($fragment)) {
-            return $this->scrubQuery($fragment, $this->sensitiveFragments());
+            return $this->scrubQuery($fragment);
         }
 
         [$route, $query] = array_pad(explode('?', $fragment, 2), 2, '');
 
         return $this->isQueryShaped($query)
-            ? $route.'?'.$this->scrubQuery($query, $this->sensitiveFragments())
+            ? $route.'?'.$this->scrubQuery($query)
             : $fragment;
     }
 
@@ -530,11 +530,12 @@ final class SecretScrubber implements Scrubber
 
     /**
      * Redact the values of sensitive keys in a raw query string, leaving every
-     * other pair byte-for-byte intact.
-     *
-     * @param  array<int, string>  $fragments
+     * other pair byte-for-byte intact. A pair is read by
+     * {@see SecretTextRedactor::redactQueryPair()}, and becomes the placeholder
+     * when that fails, for the reason {@see scrubString()} fails closed. A
+     * sensitive key without a value gets one, the placeholder.
      */
-    private function scrubQuery(string $query, array $fragments): string
+    private function scrubQuery(string $query): string
     {
         $pairs = explode('&', $query);
 
@@ -543,13 +544,18 @@ final class SecretScrubber implements Scrubber
                 continue;
             }
 
-            $equals = mb_strpos($pair, '=', encoding: 'UTF-8');
-            $rawKey = $equals === false ? $pair : mb_substr($pair, 0, $equals, encoding: 'UTF-8');
+            try {
+                $pairs[$index] = $this->textRedactor()->redactQueryPair($pair);
+            } catch (Throwable $failure) {
+                $this->reportFailure('Secret scrubbing of a query pair failed, so the whole pair was redacted.', $failure, [
+                    'length' => mb_strlen($pair, encoding: 'UTF-8'),
+                ]);
 
-            $value = $equals === false ? '' : mb_substr($pair, $equals + 1, encoding: 'UTF-8');
+                $pairs[$index] = self::REDACTION;
+            }
 
-            if ($this->isSensitive(urldecode($rawKey), $fragments) && ! $this->names()->isWrittenTokenCount(urldecode($rawKey), $value)) {
-                $pairs[$index] = $rawKey.'='.self::REDACTION;
+            if ($pairs[$index] === $pair && ! str_contains($pair, '=') && $this->names()->matches(urldecode($pair))) {
+                $pairs[$index] = $pair.'='.self::REDACTION;
             }
         }
 
@@ -664,8 +670,9 @@ final class SecretScrubber implements Scrubber
     }
 
     /**
-     * Apply {@see scrubUrl()} to a string value that looks like a URL, and
-     * return any other value untouched. A relative reference counts: a signed
+     * Apply {@see scrubUrl()} to a string value that looks like a URL and
+     * {@see scrubPairs()} to one that starts as a pair, and return any other
+     * value untouched. A relative reference counts: a signed
      * download link recorded as `/exports/42/download?signature=…` carries its
      * secret in exactly the same place an absolute one does.
      *
@@ -685,6 +692,10 @@ final class SecretScrubber implements Scrubber
      */
     private function scrubUrlValue(string $value, array|callable|null $sensitiveValues): string
     {
+        if (preg_match('#^['.self::URL_KEY_CHARS.']+(?==)#', $value, $key) === 1) {
+            return $this->scrubPairs($value, $key[0]);
+        }
+
         if (! $this->isScrubbableUrl($value)) {
             return $value;
         }
@@ -693,6 +704,21 @@ final class SecretScrubber implements Scrubber
         $scrubbed = $this->scrubUrl($value) ?? $value;
 
         return $this->scrubUrlPath($scrubbed, $resolved) ?? $scrubbed;
+    }
+
+    /**
+     * A string value that starts with `$key=`, which is how a pair ends up
+     * inside another (`?utm_campaign=password=x`). When all of it is a query
+     * string, it is scrubbed as one. Otherwise everything after the key is its
+     * value.
+     */
+    private function scrubPairs(string $value, string $key): string
+    {
+        if ($this->isQueryShaped($value)) {
+            return $this->scrubQuery($value);
+        }
+
+        return $this->names()->matches(urldecode($key)) ? $key.'='.self::REDACTION : $value;
     }
 
     /**

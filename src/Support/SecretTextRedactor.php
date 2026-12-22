@@ -51,6 +51,8 @@ use UnexpectedValueException;
  * - A value in escaped quotes, as JSON inside a JSON string has them
  *   (`\"password\":\"x\"`), is redacted up to the quote that is escaped the
  *   same way, see {@see escapedBodyEnd()}.
+ * - The value of a query pair whose key or whose own pair is
+ *   percent-encoded is redacted by {@see redactEncodedPairs()}.
  * - Under an `Authorization` key, whatever stands before that name, a scheme
  *   and its credential are redacted together, see
  *   {@see redactAuthorizationValue()}.
@@ -562,7 +564,7 @@ final class SecretTextRedactor
         $text = $this->redactPasswordHashes($this->redactPrivateKeys($text));
         $text = $this->sql->redact($text, readsCode: false);
 
-        return $this->redactValuesInLine($this->scrubText($text, readsCode: false)[0]);
+        return $this->redactValuesInLine($this->redactEncodedPairs($this->scrubText($text, readsCode: false)[0]));
     }
 
     /**
@@ -622,10 +624,38 @@ final class SecretTextRedactor
                 $carried = $open ?? $this->valueCarriedOver($line);
             }
 
-            return array_map($this->redactValuesInLine(...), $scrubbed);
+            return array_map(fn (string $line): string => $this->redactValuesInLine($this->redactEncodedPairs($line)), $scrubbed);
         } finally {
             $this->readsCredentialSubclass = false;
         }
+    }
+
+    /**
+     * One pair of a query string, `key=value` as it is written there, with its
+     * value redacted when the key is sensitive once its percent-encoding is
+     * undone (`user%5Bpassword%5D`), or when the value holds a sensitive pair
+     * itself, as {@see redactQueryValue()} says. A pair without a `=` is read
+     * as a value.
+     *
+     * @throws UnexpectedValueException when PCRE gives up
+     */
+    public function redactQueryPair(string $pair): string
+    {
+        $keyLength = strcspn($pair, '=');
+        $key = mb_substr($pair, 0, $keyLength, '8bit');
+
+        if ($key === $pair) {
+            return $this->redactQueryValue($pair);
+        }
+
+        $value = mb_substr($pair, $keyLength + 1, null, '8bit');
+        $decodedKey = $this->decodedQueryPart($key);
+
+        if (! $this->names->matches($decodedKey)) {
+            return $key.'='.$this->redactQueryValue($value);
+        }
+
+        return $this->names->isWrittenTokenCount($decodedKey, $value) ? $pair : $key.'='.SecretScrubber::REDACTION;
     }
 
     /**
@@ -640,6 +670,68 @@ final class SecretTextRedactor
     public function redactSecretValues(string $text): string
     {
         return $this->redactValuesInLine($this->redactPrivateKeys($text));
+    }
+
+    /**
+     * The value of a query pair, redacted from the first secret in it on when
+     * it is a pair with a sensitive key (`utm_campaign=password=x`). When only
+     * its decoded form holds a sensitive pair or JSON key, as that of an
+     * encoded URL does (`next=%2Freset%3Ftoken%3Dabc`), the whole value goes.
+     *
+     * @throws UnexpectedValueException when PCRE gives up
+     */
+    private function redactQueryValue(string $value): string
+    {
+        foreach ([$value, $this->decodedQueryPart($value)] as $index => $readable) {
+            if (($index === 1 && $readable === $value) || strpbrk($readable, '="') === false) {
+                continue;
+            }
+
+            $redacted = $this->scrubText($readable, readsCode: false)[0];
+
+            if ($redacted !== $readable) {
+                return $index === 1 ? SecretScrubber::REDACTION : mb_strstr($redacted, SecretScrubber::REDACTION, true, '8bit').SecretScrubber::REDACTION;
+            }
+        }
+
+        return $value;
+    }
+
+    /**
+     * Part of a query string with its percent-encoding undone, up to three
+     * times over, since a URL inside a URL is encoded once more per level.
+     */
+    private function decodedQueryPart(string $part): string
+    {
+        for ($level = 0; $level < 3 && str_contains($part, '%'); $level++) {
+            $part = urldecode($part);
+        }
+
+        return urldecode($part);
+    }
+
+    /**
+     * $text with the query pairs that hold a percent-encoded character
+     * redacted by {@see redactQueryPair()}: the key pass reads a key and a
+     * separator as they are written, so it misses `user%5Bpassword%5D=x` and
+     * `%3Ftoken%3Dabc`. A part is read once, since a match can start only
+     * where one does, and one without an escape is not a match.
+     *
+     * @throws UnexpectedValueException when PCRE gives up
+     */
+    private function redactEncodedPairs(string $text): string
+    {
+        $redacted = preg_replace_callback(
+            '~(?<![^\s"\'`<>\\\\&?#])[^\s"\'`<>\\\\&?#%]*+%[0-9A-Fa-f]{2}[^\s"\'`<>\\\\&?#]*+~',
+            fn (array $matches): string => $this->redactQueryPair($matches[0]),
+            $text,
+        );
+
+        if ($redacted === null) {
+            throw new UnexpectedValueException(preg_last_error_msg());
+        }
+
+        return $redacted;
     }
 
     /**

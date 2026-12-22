@@ -212,6 +212,40 @@ test('scrubSource redacts a value in json that is written in a string literal', 
     expect(scrubSourceLine('$body = "{\\"password\\":\\"S3 cr3t\\",\\"id\\":7}";'))->toBe('$body = "{\\"password\\":\\"[REDACTED]\\",\\"id\\":7}";');
 });
 
+test('a query pair is redacted when its key is percent-encoded or its value is a pair itself', function (string $url, string $expected): void {
+    expect(scrubber()->scrubUrl($url))->toBe($expected)
+        ->and(scrubber()->scrubString("GET {$url} failed"))->toBe("GET {$expected} failed");
+})->with([
+    'encoded brackets' => ['https://a.test/x?user%5Bpassword%5D=S3cr3t&page=2', 'https://a.test/x?user%5Bpassword%5D=[REDACTED]&page=2'],
+    'an encoded letter' => ['https://a.test/x?page=2&pass%77ord=S3cr3t', 'https://a.test/x?page=2&pass%77ord=[REDACTED]'],
+    'encoded twice' => ['https://a.test/x?user%255Bpassword%255D=S3cr3t', 'https://a.test/x?user%255Bpassword%255D=[REDACTED]'],
+    'an encoded url in a value' => [
+        'https://a.test/login?next=https%3A%2F%2Fa.test%2Fr%3Ftoken%3DS3cr3t%26a%3D1&page=2',
+        'https://a.test/login?next=[REDACTED]&page=2',
+    ],
+    'encoded json in a value' => ['https://a.test/x?q=%7B%22token%22%3A%22S3cr3t%22%7D&page=2', 'https://a.test/x?q=[REDACTED]&page=2'],
+    'an encoded value without a secret' => ['https://a.test/x?next=%2Forders%3Fpage%3D2&q=token%20expired', 'https://a.test/x?next=%2Forders%3Fpage%3D2&q=token%20expired'],
+    'a count' => ['https://a.test/x?limits%5Bmax_tokens%5D=[REDACTED]&max_tokens=4096', 'https://a.test/x?limits%5Bmax_tokens%5D=[REDACTED]&max_tokens=4096'],
+    'a pair as the value' => ['https://a.test/x?utm_campaign=password=S3cr3t&page=2', 'https://a.test/x?utm_campaign=password=[REDACTED]&page=2'],
+]);
+
+test('a pair as the value of a query pair is redacted up to the end of that value', function (): void {
+    expect(scrubber()->scrubUrl('https://a.test/x?utm_campaign=password=S3,cr;3t&page=2'))
+        ->toBe('https://a.test/x?utm_campaign=password=[REDACTED]&page=2')
+        ->and(scrubber()->scrubUrl('https://a.test/x?token%3DS3cr3t'))->toBe('https://a.test/x?[REDACTED]');
+});
+
+test('scrubDeep redacts a string value that is a pair with a sensitive key', function (string $value, string $expected): void {
+    // What `?utm_campaign=password=x` leaves under `utm_campaign`.
+    expect(scrubber()->scrubDeep(['utm_campaign' => $value]))->toBe(['utm_campaign' => $expected]);
+})->with([
+    'one pair' => ['password=S3cr3t', 'password=[REDACTED]'],
+    'with a slash in it' => ['password=S3/cr3t', 'password=[REDACTED]'],
+    'with a space in it' => ['password=S3 cr3t', 'password=[REDACTED]'],
+    'among others' => ['a=1&token=S3cr3t&max_tokens=4096', 'a=1&token=[REDACTED]&max_tokens=4096'],
+    'another pair' => ['source=mail', 'source=mail'],
+]);
+
 test('it keeps a token count in text and in source', function (string $text): void {
     expect(scrubber()->scrubString($text))->toBe($text)
         ->and(scrubber()->scrubSource([$text]))->toBe([$text]);
@@ -2189,6 +2223,18 @@ test('scrubString stays linear on long runs of word characters', function (Closu
         fn (int $scale): array => [
             str_repeat('token'.str_repeat('\\', 100), 125 * $scale),
             str_repeat('token'.str_repeat('\\', 100), 125 * $scale),
+        ],
+    ],
+    'encoded pairs' => [
+        fn (int $scale): array => [
+            str_repeat('a%5Btoken%5D=S3cr3t&', 625 * $scale),
+            str_repeat('a%5Btoken%5D=[REDACTED]&', 625 * $scale),
+        ],
+    ],
+    'a run of escapes' => [
+        fn (int $scale): array => [
+            'x='.str_repeat('%25', 4_000 * $scale),
+            'x='.str_repeat('%25', 4_000 * $scale),
         ],
     ],
     'an insert of many rows' => [
