@@ -182,6 +182,23 @@ test('a boolean in $_ENV or $_SERVER is read as the word for it', function (): v
 });
 
 /**
+ * `getenv()` answers false for a variable that is not set, and a host can copy
+ * that into these arrays.
+ */
+test('a boolean false for a setting that is no switch means not set', function (): void {
+    foreach (['RANETRACE_KEY', 'RANETRACE_ERRORS_TIMEOUT', 'APP_ENV'] as $name) {
+        withEnv($name, null);
+        $_ENV[$name] = false;
+    }
+
+    $config = new Config;
+
+    expect($config->get('key'))->toBe('')
+        ->and($config->get('errors.timeout'))->toBe(10)
+        ->and($config->get('environment'))->toBe('production');
+});
+
+/**
  * An environment file with Windows line endings leaves a carriage return at
  * the end of every value, and `true` with one after it is not `true`.
  */

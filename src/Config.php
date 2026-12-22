@@ -109,7 +109,7 @@ final class Config
             // Every byte of the salt goes into the hashes, so it alone is read
             // as written: trimming it would give every visitor a new hash.
             $raw = $definition['env'] !== null
-                ? self::readEnv($definition['env'], trimmed: $dotKey !== 'fingerprint_salt')
+                ? self::readEnv($definition['env'], trimmed: $dotKey !== 'fingerprint_salt', isSwitch: $definition['type'] === 'bool')
                 : null;
 
             self::setDot(
@@ -387,10 +387,17 @@ final class Config
      * with Windows line endings leaves a carriage return after every value. The
      * trim is byte for byte: a multibyte one that removes something writes a
      * byte that is not valid UTF-8 as `?`, and a path can hold such a byte.
+     *
+     * A boolean false says off for a switch. Anywhere else it is what
+     * `getenv()` gives for a variable that is not set, copied by the host.
      */
-    private static function readEnv(string $name, bool $trimmed = true): ?string
+    private static function readEnv(string $name, bool $trimmed = true, bool $isSwitch = false): ?string
     {
         $value = self::rawEnv($name);
+
+        if ($value === false && ! $isSwitch) {
+            return null;
+        }
 
         if (is_bool($value)) {
             return $value ? 'true' : 'false';
