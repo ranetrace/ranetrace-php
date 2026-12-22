@@ -13,13 +13,13 @@ use Ranetrace\Php\Errors\ErrorItemShedder;
  * Both SDKs hold their items to the budget through this class,
  * `ranetrace/ranetrace-laravel` from `BaseRanetraceJob`.
  *
- * Why the budget exists at all: the worker's batch trimmer always keeps at
- * least one item, because a single item cannot be split. So one item above the
- * budget is sent anyway, draws a 413, and takes the whole batch with it plus a
- * fifteen-minute pause of that type. Each capture path already caps its own
- * free-form fields, but a missing rule on any one of them should not be able to
- * poison a batch of up to a thousand items, so the budget is enforced here as
- * well.
+ * Why the budget exists at all: each SDK holds a batch to a byte limit, but
+ * never to less than one item, because a single item cannot be split. So one
+ * item above the budget is sent anyway, draws a 413, and takes the whole batch
+ * with it plus a fifteen-minute pause of that type. Each capture path already
+ * caps its own free-form fields, but a missing rule on any one of them should
+ * not be able to poison a batch of up to a thousand items, so the budget is
+ * enforced here as well.
  *
  * This SDK has no base job, and the four capture paths (errors, events, logs,
  * JavaScript relay) each hand their finished item to the buffer themselves, so

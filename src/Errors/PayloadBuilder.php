@@ -91,8 +91,8 @@ final class PayloadBuilder
 
     /**
      * Per-field caps bound the size of a SINGLE error item. The batch as a
-     * whole is kept under the API's 5MB request limit by the worker's
-     * pre-flight byte-budget trim. NOT user-tunable: raising any of these
+     * whole is kept under the API's 5MB request limit by the byte limit each
+     * SDK holds a batch to. NOT user-tunable: raising any of these
      * widens per-item size and the 413 risk.
      */
     private const int MAX_MESSAGE_LENGTH = 10_000;

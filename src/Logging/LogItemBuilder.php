@@ -22,7 +22,7 @@ use Ranetrace\Php\Support\Utf8;
  *
  * Per-field caps bound the size of a SINGLE captured item. They do not by
  * themselves keep a 1000-item batch under the API's 5MB request limit; that is
- * the transport's pre-flight byte-budget trim. NOT user-tunable: raising any of
+ * the byte limit each SDK holds a batch to. NOT user-tunable: raising any of
  * them widens per-item size and the 413 risk.
  *
  * Every string, array keys included, passes through {@see Utf8} before it is

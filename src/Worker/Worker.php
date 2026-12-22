@@ -419,8 +419,8 @@ final class Worker
                 'type' => $type,
                 'message' => ResponsePolicy::errorMessage($data, 'Forbidden'),
             ]),
-            // Critical because the pre-flight byte trim is supposed to make a
-            // 413 impossible: reaching here means the client is miscounting.
+            // Critical because MAX_BATCH_BYTES is supposed to make a 413
+            // impossible: reaching here means the client is miscounting.
             413 => $this->log->critical('Payload too large, indicates a client bug', [
                 'type' => $type,
                 'items_count' => count($items),
