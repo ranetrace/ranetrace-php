@@ -46,6 +46,9 @@ use UnexpectedValueException;
  *   is followed to its matching close: `token=(abc)`,
  *   `{"token":{"value":"abc"}}` and `'password' => Hash::make('x')` lose the
  *   value and every literal it holds.
+ * - Under an `Authorization` key, whatever stands before that name, a scheme
+ *   and its credential are redacted together, see
+ *   {@see redactAuthorizationValue()}.
  * - Anything else is a bare token, redacted up to whitespace, a quote or
  *   `,;&)]}`, after an optional `Bearer`, `Basic` or `Digest` scheme that is
  *   kept. `true`, `null`, a number or a constant is a bare token too: it is
@@ -722,7 +725,8 @@ final class SecretTextRedactor
             $value = match (true) {
                 ($matches['call'][1] ?? -1) >= 0 => $this->redactCallValue($text, $anchorEnd, $readsCode),
                 ($matches['comma'][1] ?? -1) >= 0 => $this->redactQuotedValue($text, $anchorEnd),
-                default => $this->redactValue($text, $anchorEnd, $readsCode),
+                default => $this->redactAuthorizationValue((string) $matches[0][0], $text, $anchorEnd, $readsCode)
+                    ?? $this->redactValue($text, $anchorEnd, $readsCode),
             };
 
             $scrubbed .= mb_substr($text, $offset, $anchorEnd - $offset, '8bit');
@@ -942,6 +946,109 @@ final class SecretTextRedactor
         }
 
         return $this->redactBareValue($text, $start, $scheme);
+    }
+
+    /**
+     * The redacted form of the credential at $offset and the offset just past
+     * it, when $anchor is the key of an authorization header and the value is
+     * a scheme and more. Null for any other key and any other value, which
+     * {@see redactValue()} reads, the `Bearer` and `Basic` schemes included.
+     *
+     * - `Digest` keeps its name and loses all its parameters, since the secret
+     *   is one of the last.
+     * - Any other scheme (`Token`, `ApiKey`, `AWS4-HMAC-SHA256`) is redacted
+     *   with the one word or `name="value"` after it. No list of schemes is
+     *   complete, so the scheme cannot be told from the first word of prose
+     *   (`authorization: failed for bob`), which then loses its second too.
+     *
+     * In source only a `:` makes such a key, as a header in a literal has it,
+     * and code after it or a variable in place of the credential is left to
+     * {@see redactValue()}.
+     *
+     * @return array{0: string, 1: int, 2: null}|null
+     *
+     * @throws UnexpectedValueException when PCRE gives up
+     */
+    private function redactAuthorizationValue(string $anchor, string $text, int $offset, bool $readsCode): ?array
+    {
+        $key = $readsCode ? '/authorization["\'`]?+:\s*+$/i' : '/authorization["\'`\])]*+\s*+[:=>]++\s*+$/i';
+
+        if ($this->matchAt($key, $anchor, 0) === '') {
+            return null;
+        }
+
+        $digest = $this->matchAt('/\Gdigest[ \t]++(?=[\w\-]++[ \t]*+=)/i', $text, $offset);
+
+        if ($digest !== '') {
+            return [$digest.SecretScrubber::REDACTION, $this->digestParametersEnd($text, $offset + mb_strlen($digest, '8bit')), null];
+        }
+
+        if ($readsCode && ($this->startsCodeValue($text, $offset) || $this->spacedCallName($text, $offset) !== '')) {
+            return null;
+        }
+
+        $credential = $readsCode ? '(?=[\w+\/%])' : '(?![\s"\'`,;&)\]}]|$)';
+        $scheme = $this->matchAt('/\G(?!(?:bearer|basic|digest)\s)[a-z][\w.\-]*+[ \t]++'.$credential.'/i', $text, $offset);
+
+        if ($scheme === '') {
+            return null;
+        }
+
+        $end = $this->proseValueEnd($text, $offset + mb_strlen($scheme, '8bit'));
+
+        if ($this->opensParameterValue($text, $end)) {
+            [$bodyEnd, $closed] = $this->quotedBodyEnd($text, $end);
+            $end = $closed ? $bodyEnd + 1 : $bodyEnd;
+        }
+
+        return [SecretScrubber::REDACTION, $end, null];
+    }
+
+    /**
+     * Where the parameters of a `Digest` authorization header that start at
+     * $offset end: at the end of the line, or at the quote that closes the
+     * string the header is in. A quote that opens the value of a parameter is
+     * followed to its match, and an escaped one, as in JSON, is passed over.
+     */
+    private function digestParametersEnd(string $text, int $offset): int
+    {
+        $position = $offset;
+
+        while (true) {
+            $position += strcspn($text, "\\\"'\r\n", $position);
+
+            if (($text[$position] ?? '') === '\\' && ! in_array($text[$position + 1] ?? '', ['', "\r", "\n"], true)) {
+                $position += 2;
+
+                continue;
+            }
+
+            if (! $this->opensParameterValue($text, $position)) {
+                return $position;
+            }
+
+            [$bodyEnd, $closed] = $this->quotedBodyEnd($text, $position);
+
+            if (! $closed) {
+                return $bodyEnd;
+            }
+
+            $position = $bodyEnd + 1;
+        }
+    }
+
+    /**
+     * Whether a quote at $offset opens the value of a `name="value"`
+     * parameter. A quote right after the `=` that pads a base64 credential
+     * closes the string the header is in, and what follows it then ends a
+     * literal or a word.
+     */
+    private function opensParameterValue(string $text, int $offset): bool
+    {
+        return in_array($text[$offset] ?? '', ['"', "'"], true)
+            && $text[$offset - 1] === '='
+            && strspn($text, " \t\r\n.,;)]}", $offset + 1) === 0
+            && isset($text[$offset + 1]);
     }
 
     /**
@@ -1733,7 +1840,7 @@ final class SecretTextRedactor
     }
 
     /**
-     * What $pattern, anchored with `\G`, matches at $offset, or `''`.
+     * What $pattern matches at $offset, where `\G` anchors it, or `''`.
      *
      * A pattern with a literal that every match needs after its first one
      * starts with `(*NO_START_OPT)`. Otherwise PCRE2's JIT first looks for

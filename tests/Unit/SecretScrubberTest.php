@@ -459,6 +459,61 @@ test('scrubString redacts the credential of an authorization header, not its sch
     'scheme alone' => ['Authorization: Bearer', 'Authorization: [REDACTED]'],
 ]);
 
+test('an authorization header with any other scheme loses its scheme and its credential', function (string $line, string $expected): void {
+    expect(scrubber()->scrubString($line))->toBe($expected);
+})->with([
+    'token' => ['Authorization: Token abc123', 'Authorization: [REDACTED]'],
+    'behind a prefix, and more text after it' => ['> Proxy-Authorization: GenieKey abc123 was refused', '> Proxy-Authorization: [REDACTED] was refused'],
+    'a server variable' => ['[HTTP_AUTHORIZATION] => ApiKey abc123', '[HTTP_AUTHORIZATION] => [REDACTED]'],
+    'inside the quotes of a command' => ['curl -H "Authorization: ApiKey dXNlcg==" https://a.test/x', 'curl -H "Authorization: [REDACTED]" https://a.test/x'],
+    'a quoted parameter' => ['Authorization: Token token="abc123" sent', 'Authorization: [REDACTED] sent'],
+    'a quoted parameter inside other quotes' => ["curl -H 'Authorization: Token token=\"abc123\"' https://a.test", "curl -H 'Authorization: [REDACTED]' https://a.test"],
+    'the next header is on its own line' => ["Authorization: Token\nHost: a.test", "Authorization: [REDACTED]\nHost: a.test"],
+    'an aws signature' => [
+        'Authorization: AWS4-HMAC-SHA256 Credential=abc/20260101/eu-west-1/s3/aws4_request, SignedHeaders=host, Signature=def',
+        'Authorization: [REDACTED], SignedHeaders=host, Signature=[REDACTED]',
+    ],
+    'already redacted' => ['Authorization: Token [REDACTED] sent', 'Authorization: [REDACTED] sent'],
+]);
+
+test('a digest authorization header loses all its parameters', function (string $line, string $expected): void {
+    expect(scrubber()->scrubString($line))->toBe($expected);
+})->with([
+    'up to the end of its line' => [
+        "Authorization: Digest username=\"bob\", nc=00000001, opaque=\"\", response=\"abc\"\nHost: a.test",
+        "Authorization: Digest [REDACTED]\nHost: a.test",
+    ],
+    'up to the closing quote' => [
+        "curl -H 'Authorization: Digest username=\"O'Brien\", response=\"abc\"' https://a.test",
+        "curl -H 'Authorization: Digest [REDACTED]' https://a.test",
+    ],
+    'with its quotes escaped inside json' => [
+        '{"raw":"Authorization: Digest username=\"bob\", response=\"abc\"","status":401}',
+        '{"raw":"Authorization: Digest [REDACTED]","status":401}',
+    ],
+]);
+
+test('prose after an authorization label loses its first two words at most', function (string $line, string $expected): void {
+    expect(scrubber()->scrubString($line))->toBe($expected);
+})->with([
+    'one word' => ['authorization: failed', 'authorization: [REDACTED]'],
+    'a word and a comma' => ['authorization: failed, retrying in 5 seconds', 'authorization: [REDACTED], retrying in 5 seconds'],
+    'a sentence' => ['authorization: failed for user bob', 'authorization: [REDACTED] user bob'],
+    'digest as a word' => ['authorization: digest mismatch for user bob', 'authorization: digest [REDACTED] for user bob'],
+    'another key' => ['token: expired for user bob', 'token: [REDACTED] for user bob'],
+    'a longer key' => ['authorization_code: expired for user bob', 'authorization_code: [REDACTED] for user bob'],
+]);
+
+test('scrubSource redacts the credential of an authorization header in a literal and keeps code readable', function (string $line, string $expected): void {
+    expect(scrubSourceLine($line))->toBe($expected);
+})->with([
+    'a header line' => ["CURLOPT_HTTPHEADER => ['Authorization: ApiKey abc123'],", "CURLOPT_HTTPHEADER => ['Authorization: [REDACTED]'],"],
+    'an interpolated credential' => ['"Authorization: Token {$this->key}"', '"Authorization: [REDACTED] {$this->key}"'],
+    'a joined credential' => ["'Authorization: Token '.\$key,", "'Authorization: [REDACTED] '.\$key,"],
+    'a named argument' => ['send(authorization: new Basic($user), retries: 3);', 'send(authorization: new Basic($user), retries: 3);'],
+    'a variable' => ['$authorization = SCHEME . $key;', '$authorization = [REDACTED] . $key;'],
+]);
+
 test('scrubString never keeps an unquoted value under a sensitive key', function (string $line, string $expected): void {
     // A message, a trace or a command line is not source: the shell or the
     // developer already put the secret there, so `$Up3r` or `(abc123)` is the
@@ -2003,6 +2058,24 @@ test('scrubString stays linear on long runs of word characters', function (Closu
         fn (int $scale): array => [
             'setToken('.str_repeat('/* a */ # b ', 1_250 * $scale)."\n".str_repeat('setToken(/* ', 1_250 * $scale),
             'setToken('.str_repeat('/* a */ # b ', 1_250 * $scale)."\n".str_repeat('setToken(/* ', 1_250 * $scale),
+        ],
+    ],
+    'authorization headers repeated' => [
+        fn (int $scale): array => [
+            str_repeat('authorization: a ', 2_500 * $scale),
+            str_repeat('authorization: [REDACTED] a ', 1_250 * $scale),
+        ],
+    ],
+    'digest parameters and quotes repeated' => [
+        fn (int $scale): array => [
+            str_repeat('authorization: digest a="b" "', 1_250 * $scale),
+            str_repeat('authorization: digest [REDACTED]"', 1_250 * $scale),
+        ],
+    ],
+    'an authorization scheme and a long run of blanks' => [
+        fn (int $scale): array => [
+            str_repeat('authorization: digest'.str_repeat(' ', 100), 250 * $scale),
+            str_repeat('authorization: digest'.str_repeat(' ', 100).'[REDACTED] digest'.str_repeat(' ', 100), 125 * $scale),
         ],
     ],
     'fallbacks repeated' => [
