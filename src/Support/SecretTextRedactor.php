@@ -64,6 +64,9 @@ final class SecretTextRedactor
      */
     private const int MAX_KEY_PREFIX = 64;
 
+    /** What can quote a key in {@see anchorPattern()}. */
+    private const string KEY_QUOTE = '["\'`]';
+
     /**
      * What ends a bare token: the whitespace `\s` means, a quote, and the
      * characters that end a pair in a query string, an argument list or an
@@ -704,8 +707,10 @@ final class SecretTextRedactor
      *
      * - A key is a token of `[\w.\-]` holding a sensitive fragment, optionally
      *   quoted and optionally closing a subscript: `password=`, `"api_key":`,
-     *   `'token' =>`, `$config['db']['password'] =`. A quoted key that closes
-     *   a call is one too, but only before a fallback:
+     *   `'token' =>`, `$config['db']['password'] =`. A backtick is a quote
+     *   too: MySQL quotes a column with it, and the message of a failed query
+     *   holds the binding after it. A key in `"` or `'` that closes a call is
+     *   one as well, but only before a fallback:
      *   `$request->input('password') ?? 'default'`. Before a comparison it is
      *   not, since `strpos($x, 'token') !== false` is everywhere.
      * - The separator is `=>`, `:`, `=`, `.=`, `??=`, a comparison (`==`,
@@ -760,7 +765,7 @@ final class SecretTextRedactor
         $separator = '(?>=>|:(?!:)|!==?|===?|\.=|\?\?=|\?\?|\?:|=)';
 
         return $this->anchorPatterns[$variant] = '/(?<![\w.\-])(?:'
-            .'["\']?'.$key.$this->keyClose().'\s*+'.$separator.'\s*+'
+            .self::KEY_QUOTE.'?'.$key.$this->keyClose().'\s*+'.$separator.'\s*+'
             .'|(?<comma>["\']'.$key.'["\']'.$this->messageKeyGuard().'\s*+,\s*+)(?=["\'])'
             .')|(?<!\w)(?<call>'.$call.')/i';
     }
@@ -810,7 +815,7 @@ final class SecretTextRedactor
      */
     private function keyClose(bool $fallbackFollows = true): string
     {
-        return '["\']?'.$this->messageKeyGuard()
+        return self::KEY_QUOTE.'?'.$this->messageKeyGuard()
             .'(?:\]|(?<=["\'])[ \t]*+\)'.($fallbackFollows ? '(?=\s*+\?[?:])' : '').')?';
     }
 
@@ -1444,11 +1449,11 @@ final class SecretTextRedactor
         }
 
         [$key, $call] = $this->keyAndCallPatterns();
-        $assignment = '(?<![\w.\-])["\']?'.$key.$this->keyClose().'\s*+(?:=>|\?\?=|\?\?|\?:|\.=|=)';
+        $assignment = '(?<![\w.\-])'.self::KEY_QUOTE.'?'.$key.$this->keyClose().'\s*+(?:=>|\?\?=|\?\?|\?:|\.=|=)';
 
         return $this->carryPatterns[$variant] = [
             'value' => '/'.$assignment.'\s*+$/i',
-            'fallback' => '/(?<![\w.\-])["\']?'.$key.$this->keyClose(fallbackFollows: false).'\s*+$/i',
+            'fallback' => '/(?<![\w.\-])'.self::KEY_QUOTE.'?'.$key.$this->keyClose(fallbackFollows: false).'\s*+$/i',
             'heredoc' => '/(?:'.$assignment.'|(?<!\w)'.$call.')'
                 .'\s*+<<<[ \t]*+(?<quote>["\']?)(?<marker>[A-Za-z_]\w*+)\k<quote>\s*+$/i',
         ];

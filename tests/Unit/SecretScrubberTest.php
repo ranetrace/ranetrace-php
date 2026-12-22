@@ -572,6 +572,36 @@ test('scrubString treats a quoted key that closes a subscript as a key', functio
     'compared with a literal' => ["if (\$config['password'] === 'x') {", "if (\$config['password'] === '[REDACTED]') {"],
 ]);
 
+test('scrubString redacts the binding of a backtick-quoted column in a mysql query', function (string $message, string $expected): void {
+    // Laravel writes the bindings into the message of a QueryException
+    // unquoted, and MySQL quotes a column with backticks.
+    expect(scrubber()->scrubString($message))->toBe($expected);
+})->with([
+    'an update' => [
+        'SQLSTATE[HY000]: General error (Connection: mysql, SQL: update `users` set `password` = S3cr3t, `remember_token` = abc where `id` = 1)',
+        'SQLSTATE[HY000]: General error (Connection: mysql, SQL: update `users` set `password` = [REDACTED], `remember_token` = [REDACTED] where `id` = 1)',
+    ],
+    'a where' => ['select * from `users` where `api_token` = abc limit 1', 'select * from `users` where `api_token` = [REDACTED] limit 1'],
+    'a column behind its table' => ['where `users`.`api_token` = abc and `users`.`id` = 1', 'where `users`.`api_token` = [REDACTED] and `users`.`id` = 1'],
+    'a quoted binding' => ["set `password` = 'a b' where `id` = 1", "set `password` = '[REDACTED]' where `id` = 1"],
+]);
+
+test('a backtick-quoted name that is not a sensitive key with a value stays readable', function (string $text): void {
+    expect(scrubber()->scrubString($text))->toBe($text)
+        ->and(scrubSourceLine($text))->toBe($text);
+})->with([
+    'another column' => ['update `users` set `name` = Bob where `id` = 1'],
+    'a column list' => ['insert into `users` (`email`, `password`) values (a@b.test, x)'],
+    'an unknown column' => ["Unknown column 'x' in 'field list' (SQL: select `password` from `users`)"],
+    'a column definition' => ['alter table `users` add `remember_token` varchar(100) null'],
+    'a table name' => ['select * from `password_reset_tokens` where `email` = a@b.test'],
+    'a name in markdown' => ['Pass the `token` option, or set `expires` = 60.'],
+]);
+
+test('scrubSource reads a backtick-quoted column that ends a line as a key', function (): void {
+    expect(scrubber()->scrubSource(['set `password` =', "    'S3cr3t'"]))->toBe(['set `password` =', "    '[REDACTED]'"]);
+});
+
 test('a fallback after a sensitive key is its value', function (string $line, string $expected): void {
     // `??` and `?:` are separators, so the literal a sensitive read falls back
     // to is redacted.
