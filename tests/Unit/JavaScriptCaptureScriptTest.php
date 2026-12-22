@@ -166,5 +166,5 @@ test('an unhandled rejection unwraps its reason with the documented defaults', f
     expect(captureScript())
         ->toContain("let message = 'Unhandled Promise Rejection';")
         ->toContain("let type = 'UnhandledRejection';")
-        ->toContain('if (reason instanceof Error) {');
+        ->toContain('if (isError(reason)) {');
 });

@@ -650,3 +650,30 @@ test('a rejection with an error, text or an object is reported with what it hold
         ['UnhandledRejection', '{"status":500}'],
     ]);
 });
+
+/**
+ * An error from an iframe is built by that frame's own `Error`, so it is not an
+ * instance of the page's, and JSON finds nothing in it.
+ */
+test('an error from an iframe is read as an error', function (string $report, string $message): void {
+    $page = pageRunning("const error = new iframe.TypeError('card is undefined'); {$report}", ['captureConsoleErrors' => true]);
+
+    expect($page['reports'][0]['message'])->toBe($message)
+        ->and($page['reports'][0]['stack'])->toContain('card is undefined');
+})->with([
+    'rejected with' => ['dispatchEvent(new Event("unhandledrejection", { reason: error }));', 'card is undefined'],
+    'written to the console' => ['console.error(error);', 'Console Error: card is undefined'],
+    'captured by hand' => ['Ranetrace.captureError(error);', 'card is undefined'],
+]);
+
+test('an object with a message is read as an error, and its name need not be text', function (): void {
+    $page = pageRunning('dispatchEvent(new Event("unhandledrejection", { reason: { message: "Card declined", name: { first: "Ada" } } }));');
+
+    expect($page['reports'][0])->toMatchArray(['message' => 'Card declined', 'type' => 'UnhandledRejection', 'stack' => '']);
+});
+
+test('an error with only a stack is reported under a name', function (): void {
+    $page = pageRunning('Ranetrace.captureError({ stack: "at pay (app.js:1:2)" });');
+
+    expect($page['reports'][0])->toMatchArray(['message' => 'Error', 'stack' => 'at pay (app.js:1:2)']);
+});

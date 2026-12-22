@@ -190,12 +190,20 @@
     }
 
     /**
+     * Whether the value can be read as an error. One from an iframe is not an
+     * instance of this page's Error, so its message or stack tells.
+     */
+    function isError(value) {
+        return attempt(() => value instanceof Error) || textOf(value, 'message') || textOf(value, 'stack');
+    }
+
+    /**
      * Any value in words, for a message.
      */
     function describe(value) {
         return attempt(() => {
-            if (value instanceof Error) {
-                return textOf(value, 'message') || textOf(value, 'name');
+            if (isError(value)) {
+                return textOf(value, 'message') || textOf(value, 'name') || 'Error';
             }
 
             return value && typeof value === 'object' ? encode(toPlain(value)) : String(value);
@@ -440,7 +448,7 @@
         let stack = '';
         let type = 'UnhandledRejection';
 
-        if (reason instanceof Error) {
+        if (isError(reason)) {
             message = textOf(reason, 'message') || message;
             stack = textOf(reason, 'stack');
             type = textOf(reason, 'name') || type;
@@ -491,7 +499,7 @@
             sendError({
                 message: 'Console Error: ' + message,
                 type: 'ConsoleError',
-                stack: args[0] instanceof Error ? textOf(args[0], 'stack') : '',
+                stack: textOf(args[0], 'stack'),
                 filename: '',
                 line: 0,
                 column: 0
