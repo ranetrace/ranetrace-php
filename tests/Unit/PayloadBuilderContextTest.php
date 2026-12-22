@@ -160,6 +160,8 @@ test('a console secret typed as the word after its option is redacted, in the ar
     'a space after the equals sign' => [['--password=', 'hunter2', 'jane'], ['--password=', '[REDACTED]', 'jane']],
     'a short option' => [['-p', 'hunter2'], ['-p', 'hunter2']],
     'an option that is not sensitive' => [['--name', 'jane'], ['--name', 'jane']],
+    'a number of tokens' => [['--max-tokens', '4096', '--prompt-tokens=12'], ['--max-tokens', '4096', '--prompt-tokens=12']],
+    'a number that can be a login code' => [['--token', '123456', '--tokens=0123', '--password=4096'], ['--token', '[REDACTED]', '--tokens=[REDACTED]', '--password=[REDACTED]']],
     'a sensitive word that is no option' => [['password', 'jane'], ['password', 'jane']],
 ]);
 

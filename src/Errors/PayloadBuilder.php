@@ -15,6 +15,7 @@ use Ranetrace\Php\Support\ProjectRootStripper;
 use Ranetrace\Php\Support\Quietly;
 use Ranetrace\Php\Support\Scrubber;
 use Ranetrace\Php\Support\SecretScrubber;
+use Ranetrace\Php\Support\SensitiveNames;
 use Ranetrace\Php\Support\StringLimit;
 use Ranetrace\Php\Support\UserId;
 use Ranetrace\Php\Support\UserResolver;
@@ -1075,11 +1076,14 @@ final class PayloadBuilder
     }
 
     /**
-     * A value as it may leave under the name it belongs to.
+     * A value as it may leave under the name it belongs to. A number arrives
+     * as text here, and is handed over as the number that `--max-tokens 4096`
+     * means, for a count of tokens is told by that from a secret.
      */
     private function scrubbedUnder(string $name, string $value): string
     {
-        $scrubbed = $this->scrubber->scrubDeep([$name => $value]);
+        $isCount = preg_match('/^'.SensitiveNames::COUNT.'$/D', $value) === 1;
+        $scrubbed = $this->scrubber->scrubDeep([$name => $isCount ? (int) $value : $value]);
 
         return is_array($scrubbed) && is_string($scrubbed[$name] ?? null) ? $scrubbed[$name] : $value;
     }

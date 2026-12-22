@@ -416,6 +416,23 @@ test('the value of an array parameter with a sensitive name is redacted in text'
     'a ternary' => ['is_array($token) ? $token[1] : $text', 'is_array($token) ? $token[1] : $text'],
 ]);
 
+test('scrubSource leaves the text in a blade component with a sensitive word in its name', function (string $line, string $expected): void {
+    expect(scrubSourceLine($line))->toBe($expected);
+})->with([
+    'a label' => ['<x-app.confirms-password wire:then="on">Turn on</x-app.confirms-password>', '<x-app.confirms-password wire:then="on">Turn on</x-app.confirms-password>'],
+    'one word' => ['<x-password-hint>Confirm</x-password-hint>', '<x-password-hint>Confirm</x-password-hint>'],
+    'an echo' => ['<x-api-token>{{ $label2 }}</x-api-token>', '<x-api-token>{{ $label2 }}</x-api-token>'],
+    'a component in it' => ['<x-confirms-password><x-button>Go</x-button></x-confirms-password>', '<x-confirms-password><x-button>Go</x-button></x-confirms-password>'],
+    'a component nothing closes' => ['<x-confirms-password>Turn on', '<x-confirms-password>Turn on'],
+    'a secret in a header of that name' => ['<x-api-key>S3cr3t</x-api-key><x-api-key>abcdefghijklmnop</x-api-key>', '<x-api-key>[REDACTED]</x-api-key><x-api-key>[REDACTED]</x-api-key>'],
+    'a secret in an element in it' => ['<x-confirms-password><password>Hunter</password></x-confirms-password>', '<x-confirms-password><password>[REDACTED]</password></x-confirms-password>'],
+    'another element' => ['<password>Turn on</password>', '<password>[REDACTED]</password>'],
+]);
+
+test('what a header holds that is written as an element is redacted in a message', function (): void {
+    expect(scrubber()->scrubString('<x-api-key>Hunter two</x-api-key>'))->toBe('<x-api-key>[REDACTED]</x-api-key>');
+});
+
 test('what an xml element or attribute with a sensitive name holds is redacted', function (string $text, string $expected): void {
     expect(scrubber()->scrubString($text))->toBe($expected)
         ->and(scrubSourceLine($text))->toBe($expected);

@@ -85,7 +85,7 @@ final readonly class SecretMarkupRedactor
         }
 
         foreach (self::ANGLE_BRACKETS as $opening => $closing) {
-            $text = $this->redactElements($text, $opening, $closing);
+            $text = $this->redactElements($text, $opening, $closing, $readsCode);
         }
 
         return $text;
@@ -192,11 +192,13 @@ final readonly class SecretMarkupRedactor
 
     /**
      * {@see redact()} for the elements whose angle brackets match $opening
-     * and $closing.
+     * and $closing. In source a name with `x-` in front is that of a Blade
+     * component more often than of a header, `<x-confirms-password>Turn on`. So
+     * there only a word that can be a secret is redacted in one.
      *
      * @throws UnexpectedValueException when PCRE gives up
      */
-    private function redactElements(string $text, string $opening, string $closing): string
+    private function redactElements(string $text, string $opening, string $closing, bool $readsCode): string
     {
         $redacted = '';
         $offset = 0;
@@ -209,7 +211,9 @@ final readonly class SecretMarkupRedactor
             $end ??= $this->wordEnd($text, $tag, $start);
             $content = mb_trim(mb_substr($text, $start, $end - $start, '8bit'), " \t\r\n", '8bit');
 
-            if ($content === '' || $this->names->isWrittenTokenCount($name, $content)) {
+            if ($content === ''
+                || $this->names->isWrittenTokenCount($name, $content)
+                || ($readsCode && str_starts_with($name, 'x-') && Pcre::match('/^(?=\D*+\d|.{16})[^\s<>{}()]++$/Ds', $content) === null)) {
                 continue;
             }
 
