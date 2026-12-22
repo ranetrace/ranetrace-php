@@ -338,6 +338,16 @@ final class PayloadBuilder
     }
 
     /**
+     * Whether $argument can only be an option, `-v`, `--force` or
+     * `--name=value`, where any other one that starts with a dash can be a
+     * credential as well.
+     */
+    private static function isPlainOption(string $argument): bool
+    {
+        return preg_match('/^-(?:[a-z]|-(?:[a-z]++(?:[-_.:][a-z]++)*+|[A-Z]++(?:[-_.:][A-Z]++)*+)(?:=.*+)?+)$/Ds', $argument) === 1;
+    }
+
+    /**
      * The kept frames of a trace, as draft frames whose `source` is still the
      * location to read, together with how many middle frames were dropped.
      *
@@ -901,6 +911,8 @@ final class PayloadBuilder
      * A header typed without quotes is several arguments, `Authorization:`,
      * `Bearer` and the token, and so is such a value of an option,
      * `--authorization=Bearer` and the token: see {@see scrubbedHeaderPart()}.
+     * Such a part that starts with a dash or is a header itself is also read
+     * as any other argument, so that it does not hide what the next one is.
      *
      * Every argument takes at least its separator on the command line, so none
      * past {@see MAX_CONSOLE_COMMAND_LENGTH} can reach either field.
@@ -927,37 +939,15 @@ final class PayloadBuilder
         foreach ($arguments as $argument) {
             $argument = Utf8::repair($this->projectRoot->strip($argument));
             $isOptionValue = $option !== null && ! str_starts_with($argument, '-') && $this->isSensitiveName($option);
+            $header = $isOptionValue ? null : $this->scrubbedHeader($argument);
+            $part = $headerPart === null || self::isPlainOption($argument) ? null : $this->scrubbedHeaderPart($argument, $headerPart);
+            $headerPart = $header[1] ?? $part[1] ?? null;
 
-            if ($headerPart !== null && ! $isOptionValue) {
-                $part = $this->scrubbedHeaderPart($argument, $headerPart);
-                $headerPart = $part[1] ?? null;
+            if ($header !== null || ($part !== null && ! str_starts_with($argument, '-'))) {
+                $scrubbed[] = $part[0] ?? $header[0];
+                $option = null;
 
-                if ($part !== null) {
-                    $scrubbed[] = $part[0];
-
-                    continue;
-                }
-            }
-
-            if (! $isOptionValue
-                && preg_match('/(?<![\w.\-])([\w.\-]++)["\']?\s*+(?::|=(?=\s*+["\']?[a-z]))(\s*+["\']?([a-z][\w.\-]*+)?+\s*+)$/iD', $argument, $header) === 1
-                && $this->isSensitiveName($header[1])) {
-                $isAuthorization = mb_stripos($header[1], 'authorization', encoding: 'UTF-8') !== false;
-                $word = $header[3] ?? '';
-                $part = match (true) {
-                    preg_match('/^(?:bearer|basic|digest)$/iD', $word) === 1 => 'credential',
-                    $word === '' => $isAuthorization ? 'authorization' : 'value',
-                    default => $isAuthorization ? 'argument' : null,
-                };
-
-                if ($part !== null) {
-                    $headerPart = $part;
-                    $option = null;
-                    $ending = $part === 'argument' ? SecretScrubber::REDACTION : $header[2];
-                    $scrubbed[] = $this->scrubber->scrubString(mb_substr($argument, 0, mb_strlen($argument, '8bit') - mb_strlen($header[2], '8bit'), '8bit')).$ending;
-
-                    continue;
-                }
+                continue;
             }
 
             if (preg_match('/^(--?([^-=\s][^=\s]*)[=\s]*)(.*)$/su', $argument, $parts) === 1) {
@@ -977,10 +967,40 @@ final class PayloadBuilder
                 $option = null;
             }
 
-            $scrubbed[] = $this->scrubber->scrubString($argument);
+            $scrubbed[] = $part[0] ?? $this->scrubber->scrubString($argument);
         }
 
         return $scrubbed;
+    }
+
+    /**
+     * An argument that ends in a sensitive header, or in one and the first
+     * word of its value, as it may leave, with what the argument after it is
+     * to {@see scrubbedHeaderPart()}. Null for any other argument.
+     *
+     * @return array{0: string, 1: string}|null
+     */
+    private function scrubbedHeader(string $argument): ?array
+    {
+        if (preg_match('/(?<![\w.\-])([\w.\-]++)["\']?\s*+(?::|=(?=\s*+["\']?[a-z]))(\s*+["\']?([a-z][\w.\-]*+)?+\s*+)$/iD', $argument, $header) !== 1
+            || ! $this->isSensitiveName($header[1])) {
+            return null;
+        }
+
+        $isAuthorization = mb_stripos($header[1], 'authorization', encoding: 'UTF-8') !== false;
+        $word = $header[3] ?? '';
+        $isScheme = preg_match('/^(?:bearer|basic|digest)$/iD', $word) === 1;
+
+        if ($word !== '' && ! $isScheme && ! $isAuthorization) {
+            return null;
+        }
+
+        $name = mb_substr($argument, 0, mb_strlen($argument, '8bit') - mb_strlen($header[2], '8bit'), '8bit');
+
+        return [
+            $this->scrubber->scrubString($name).($word === '' || $isScheme ? $header[2] : SecretScrubber::REDACTION),
+            $word === '' ? ($isAuthorization ? 'authorization' : 'value') : 'credential',
+        ];
     }
 
     /**
@@ -993,8 +1013,6 @@ final class PayloadBuilder
      *   other word is redacted, and after `Authorization:` so is the argument
      *   behind it, since the word can be a scheme with another name.
      * - `credential`, the argument after a scheme.
-     * - `argument`, the one after a word that can be a scheme with another
-     *   name in the value of an option. One that is an option itself is not.
      * - `parameters`, those after the first `name=value` of a credential, up
      *   to an argument that is no such pair.
      *
@@ -1004,7 +1022,7 @@ final class PayloadBuilder
     {
         $isParameter = preg_match('/^[\w\-]++=/', $argument) === 1;
 
-        if (($expected === 'parameters' && ! $isParameter) || ($expected === 'argument' && str_starts_with($argument, '-'))) {
+        if ($expected === 'parameters' && ! $isParameter) {
             return null;
         }
 
@@ -1039,7 +1057,7 @@ final class PayloadBuilder
             }
 
             if (mb_stripos($name, 'authorization', encoding: 'UTF-8') !== false && preg_match('/^["\']?[a-z][\w.\-]*+$/iD', $value) === 1) {
-                return [SecretScrubber::REDACTION, 'argument'];
+                return [SecretScrubber::REDACTION, 'credential'];
             }
         }
 

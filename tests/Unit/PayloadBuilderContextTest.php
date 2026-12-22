@@ -217,6 +217,28 @@ test('an option whose value is only a scheme loses the credential after it', fun
     'an option that is not sensitive' => [['--auth=Basic', 'jane'], ['--auth=Basic', 'jane']],
 ]);
 
+test('an option or a header after a scheme keeps its own value redacted', function (array $arguments, array $expected): void {
+    expect(consoleErrorPayload(['artisan', 'call', ...$arguments])['console_arguments'])->toBe(['artisan', 'call', ...$expected]);
+})->with([
+    'an option and its value' => [['--token-type', 'bearer', '--password', 'hunter2'], ['--token-type', 'bearer', '--password', '[REDACTED]']],
+    'an option after an equals sign' => [['--token-type=bearer', '--client-secret', 's3cr3t'], ['--token-type=bearer', '--client-secret', '[REDACTED]']],
+    'an option with its value' => [['--token-type=bearer', '--password=hunter2', 'jane'], ['--token-type=bearer', '--password=[REDACTED]', 'jane']],
+    'a name in capitals' => [['--token-type=bearer', '--API-KEY', 'abc123'], ['--token-type=bearer', '--API-KEY', '[REDACTED]']],
+    'a name that can be a credential' => [['--token-type=bearer', '--oauth2Secret', 'abc123'], ['--token-type=bearer', '[REDACTED]', '[REDACTED]']],
+    'a name behind a single dash' => [['--token-type=bearer', '-password', 'hunter2'], ['--token-type=bearer', '[REDACTED]', '[REDACTED]']],
+    'a short option' => [['--token-type=bearer', '-p', 'jane'], ['--token-type=bearer', '-p', 'jane']],
+    'a flag and an argument' => [['--token-type=bearer', '--force', 'jane'], ['--token-type=bearer', '--force', 'jane']],
+    'after a header' => [['-H', 'Authorization:', '--password', 'hunter2'], ['-H', 'Authorization:', '--password', '[REDACTED]']],
+    'after a header and its scheme' => [['-H', 'Authorization: Bearer', '--password=hunter2'], ['-H', 'Authorization: Bearer', '--password=[REDACTED]']],
+    'after a scheme that is an argument' => [['-H', 'Authorization:', 'Bearer', '--password', 'hunter2'], ['-H', 'Authorization:', 'Bearer', '--password', '[REDACTED]']],
+    'after a scheme with another name' => [['--authorization', 'Token', '--password', 'hunter2'], ['--authorization', '[REDACTED]', '--password', '[REDACTED]']],
+    'after the parameters of a digest' => [['--authorization=Digest', 'response=abc123,', '--password=hunter2'], ['--authorization=Digest', '[REDACTED]', '--password=[REDACTED]']],
+    'a header' => [['--token-type=bearer', 'Authorization:', 'Bearer', 'abc123'], ['--token-type=bearer', '[REDACTED]', 'Bearer', '[REDACTED]']],
+    'a header glued to its option' => [['--token-type=bearer', '-HX-Api-Key:', 'abc123', 'jane'], ['--token-type=bearer', '[REDACTED]', '[REDACTED]', 'jane']],
+    'a credential that starts with a dash' => [['--authorization=Bearer', '-abc123', 'jane'], ['--authorization=Bearer', '[REDACTED]', 'jane']],
+    'a credential that starts with two' => [['--authorization', 'Token', '--aB3xYz', 'jane'], ['--authorization', '[REDACTED]', '[REDACTED]', 'jane']],
+]);
+
 test('a scheme behind a quote that is still open has its credential in the next argument', function (string $option): void {
     $payload = consoleErrorPayload(['artisan', 'call', $option, 'S3cr3t"', 'jane']);
 
