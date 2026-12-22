@@ -175,11 +175,14 @@ use Ranetrace\Php\JavaScript\CaptureScript;
     if (trim((string) shell_exec('command -v node 2>/dev/null')) === '') {
         fwrite(STDOUT, "No node on PATH. Skipping the `node --check` syntax check of the rendered script.\n");
     } else {
-        $checkPath = (string) tempnam(sys_get_temp_dir(), 'ranetrace-capture-').'.js';
+        // tempnam() creates the file it names, and node wants the extension.
+        $reservedPath = (string) tempnam(sys_get_temp_dir(), 'ranetrace-capture-');
+        $checkPath = $reservedPath.'.js';
         file_put_contents($checkPath, $hostile);
 
         exec('node --check '.escapeshellarg($checkPath).' 2>&1', $checkOutput, $checkStatus);
         @unlink($checkPath);
+        @unlink($reservedPath);
 
         if ($checkStatus !== 0) {
             $fail("the rendered script is not valid JavaScript:\n".implode("\n", $checkOutput));
