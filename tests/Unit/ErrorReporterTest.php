@@ -607,6 +607,20 @@ test('it stays silent when the buffer refuses the write', function (): void {
     expect($buffer->items)->toBe([]);
 });
 
+test('it writes to the internal log why an exception could not be captured', function (): void {
+    $directory = tempDirectory();
+    $buffer = new ArrayBuffer;
+    $buffer->throwOnWrite = true;
+
+    errorReporter($buffer, [
+        'buffer_path' => $directory,
+        'internal_logging' => ['enabled' => true, 'stderr_fallback' => false],
+    ])->report(new RuntimeException('Something broke'));
+
+    expect(internalLogContents($directory))
+        ->toContain('ERROR: Failed to capture exception {"exception":"buffer exploded"}');
+});
+
 test('it reports through the exception handler and still calls the one it replaced', function (): void {
     $buffer = new ArrayBuffer;
     $reporter = errorReporter($buffer);
