@@ -31,7 +31,8 @@ use Ranetrace\Php\Support\Uuid;
  *   one that was not delivered, or one whose sender died, and it goes out
  *   again before anything else.
  * - `errors.backlog`: what an older release left in `errors.json`, one JSON
- *   array that has to be decoded whole. It is moved here and rewritten once.
+ *   array that has to be decoded whole. It is moved here, from this directory
+ *   or from the default one of those releases, and rewritten once.
  * - `errors.jsonl`: the queue. Captures are added at the end.
  * - `errors.lock`: the lock on all of this. `errors.overflow` marks an overflow
  *   that was already logged.
@@ -308,7 +309,7 @@ final class FileBuffer implements BufferInterface
             return true;
         }
 
-        if (SpoolFile::holdsLines($this->queueFile($type)) || self::hasContents($this->backlogFile($type)) || $this->oldFile($type) !== null) {
+        if (SpoolFile::holdsLines($this->queueFile($type)) || self::hasContents($this->backlogFile($type)) || $this->oldFiles($type) !== []) {
             return false;
         }
 
@@ -376,7 +377,7 @@ final class FileBuffer implements BufferInterface
             }
 
             JsonFile::delete($this->backlogFile($type));
-            JsonFile::delete($this->oldFilePath($type));
+            array_map(JsonFile::delete(...), $this->oldFiles($type));
             $this->clearOverflowFlag($type);
         } finally {
             $lock->release($handle);
@@ -460,6 +461,11 @@ final class FileBuffer implements BufferInterface
         clearstatcache(true, $path);
 
         return is_file($path) && Quietly::call(static fn (): int|false => filesize($path)) > 0;
+    }
+
+    private static function belongsToThisUser(string $path): bool
+    {
+        return ! function_exists('posix_geteuid') || Quietly::call(static fn (): int|false => fileowner($path)) === posix_geteuid();
     }
 
     /**
@@ -678,8 +684,8 @@ final class FileBuffer implements BufferInterface
     }
 
     /**
-     * Move the file an older release left, and rewrite it in the format of
-     * this one. The move is under the lock that release took too, so one of its
+     * Move a file an older release left, and rewrite it in the format of this
+     * one. The move is under the lock that release took too, so one of its
      * processes that still runs is not halfway a change to the file. The
      * rewrite is not: whoever does it holds a lock on the file itself, and the
      * others pass it by until it is done. A rewrite that is cut short leaves
@@ -688,7 +694,7 @@ final class FileBuffer implements BufferInterface
     private function takeOverOldFile(string $type): void
     {
         $backlog = $this->backlogFile($type);
-        $old = $this->oldFile($type);
+        $old = $this->oldFiles($type)[0] ?? null;
 
         if ($old !== null && ! is_file($backlog)) {
             $lock = $this->lock($type);
@@ -698,11 +704,13 @@ final class FileBuffer implements BufferInterface
                 return;
             }
 
-            if (! is_file($backlog)) {
-                Quietly::call(static fn (): bool => rename($old, $backlog));
+            try {
+                if (! is_file($backlog)) {
+                    $this->moveToBacklog($old, $backlog);
+                }
+            } finally {
+                $lock->release($handle);
             }
-
-            $lock->release($handle);
         }
 
         clearstatcache(true, $backlog);
@@ -710,6 +718,30 @@ final class FileBuffer implements BufferInterface
         if (is_file($backlog) && ! SpoolFile::recognises($backlog)) {
             $this->rewriteBacklog($type, $backlog);
         }
+    }
+
+    /**
+     * Must be called under the type's lock. A file in another directory has a
+     * lock of its own there, which is held as well.
+     */
+    private function moveToBacklog(string $old, string $backlog): void
+    {
+        if (dirname($old) === $this->directory()) {
+            Quietly::call(static fn (): bool => rename($old, $backlog));
+
+            return;
+        }
+
+        $lock = new FileLock(dirname($old).'/'.basename($old, '.json').'.lock', $this->config->lockWait());
+        $handle = $lock->acquire();
+
+        if ($handle === null) {
+            return;
+        }
+
+        Quietly::call(static fn (): bool => rename($old, $backlog));
+
+        $lock->release($handle);
     }
 
     private function rewriteBacklog(string $type, string $path): void
@@ -773,13 +805,13 @@ final class FileBuffer implements BufferInterface
     private function oldItems(string $type): Generator
     {
         $backlog = $this->backlogFile($type);
-        $paths = [$this->oldFile($type)];
+        $paths = $this->oldFiles($type);
 
         if (is_file($backlog) && ! SpoolFile::recognises($backlog)) {
             array_unshift($paths, $backlog);
         }
 
-        foreach (array_filter($paths) as $path) {
+        foreach ($paths as $path) {
             $handle = Quietly::call(static fn (): mixed => fopen($path, 'rb'));
 
             if (is_resource($handle)) {
@@ -876,14 +908,26 @@ final class FileBuffer implements BufferInterface
     }
 
     /**
-     * The file an older release left, or null when there is none this process
-     * can read. One of its processes that still runs can leave another.
+     * The files older releases left that this process can read: in this
+     * directory, and in the one they shared between all keys. Whichever process
+     * comes first takes what is in that one, as it did when they shared it. A
+     * directory of another user is left alone, since anyone can make one of
+     * that name in the temp directory.
+     *
+     * One of their processes that still runs can leave another file.
+     *
+     * @return list<string>
      */
-    private function oldFile(string $type): ?string
+    private function oldFiles(string $type): array
     {
-        $file = $this->oldFilePath($type);
+        $files = [$this->oldFilePath($type)];
+        $former = $this->config->formerBufferPath();
 
-        return self::hasContents($file) && is_readable($file) ? $file : null;
+        if ($former !== null && is_file($former.'/'.$type.'.json') && self::belongsToThisUser($former)) {
+            $files[] = $former.'/'.$type.'.json';
+        }
+
+        return array_values(array_filter($files, static fn (string $file): bool => self::hasContents($file) && is_readable($file)));
     }
 
     /**

@@ -113,6 +113,10 @@ final class Config
                 $raw === null ? $definition['default'] : $this->coerce($raw, $definition['type'], $dotKey),
             );
         }
+
+        if (! self::hasDot($config, 'buffer_path') && $this->get('buffer_path') === null) {
+            self::setDot($this->values, 'buffer_path', $this->defaultBufferPath());
+        }
     }
 
     /**
@@ -189,17 +193,28 @@ final class Config
      * The directory every on-disk artefact of the SDK lives in: the spool files
      * and their locks, the pause store, the worker state and the internal log.
      *
-     * The schema default cannot carry this on its own. It only applies when the
-     * key is absent, and a host that passes `buffer_path` explicitly as null or
-     * an empty string gets that value back untouched, so the fallback is
-     * repeated here. The trailing slash is trimmed because every caller appends
-     * `/name`, and a configured `/var/spool/` would otherwise produce `//`.
+     * A host that passes `buffer_path` explicitly as null or an empty string
+     * gets that value back from `get()` untouched, so the default is repeated
+     * here. The trailing slash is trimmed because every caller appends `/name`,
+     * and a configured `/var/spool/` would otherwise produce `//`.
      */
     public function bufferPath(): string
     {
         $path = $this->get('buffer_path');
 
-        return is_string($path) && $path !== '' ? mb_rtrim($path, '/', encoding: 'UTF-8') : sys_get_temp_dir().'/ranetrace-buffer';
+        return is_string($path) && $path !== '' ? mb_rtrim($path, '/', encoding: 'UTF-8') : $this->defaultBufferPath();
+    }
+
+    /**
+     * The default directory of the releases that had one for every key, when
+     * this configuration uses the default and has a key. What waits there is
+     * still to be sent.
+     *
+     * @internal
+     */
+    public function formerBufferPath(): ?string
+    {
+        return $this->key() !== '' && $this->bufferPath() === $this->defaultBufferPath() ? self::sharedBufferPath() : null;
     }
 
     /**
@@ -241,7 +256,7 @@ final class Config
             'base_url' => ['env' => 'RANETRACE_BASE_URL', 'default' => self::DEFAULT_BASE_URL, 'type' => 'string'],
             'environment' => ['env' => 'RANETRACE_ENVIRONMENT', 'default' => self::detectEnvironment(), 'type' => 'string'],
             'project_root' => ['env' => 'RANETRACE_PROJECT_ROOT', 'default' => self::detectProjectRoot(), 'type' => 'project-root'],
-            'buffer_path' => ['env' => 'RANETRACE_BUFFER_PATH', 'default' => sys_get_temp_dir().'/ranetrace-buffer', 'type' => 'string'],
+            'buffer_path' => ['env' => 'RANETRACE_BUFFER_PATH', 'default' => null, 'type' => 'string'],
             'framework' => ['env' => 'RANETRACE_FRAMEWORK', 'default' => null, 'type' => 'nullable-string'],
             'framework_version' => ['env' => 'RANETRACE_FRAMEWORK_VERSION', 'default' => null, 'type' => 'nullable-string'],
             'user_resolver' => ['env' => null, 'default' => null, 'type' => 'callable'],
@@ -279,6 +294,11 @@ final class Config
             'internal_logging.days' => ['env' => 'RANETRACE_INTERNAL_LOGGING_DAYS', 'default' => 14, 'type' => 'int'],
             'internal_logging.stderr_fallback' => ['env' => 'RANETRACE_INTERNAL_STDERR_FALLBACK', 'default' => true, 'type' => 'bool'],
         ];
+    }
+
+    private static function sharedBufferPath(): string
+    {
+        return sys_get_temp_dir().'/ranetrace-buffer';
     }
 
     /**
@@ -470,6 +490,19 @@ final class Config
         }
 
         $cursor[$segments[count($segments) - 1]] = $value;
+    }
+
+    /**
+     * One directory per key, so that two applications on one machine do not
+     * send each other's items. It carries a hash because everyone on the
+     * machine can list the temp directory. Without a key nothing is captured,
+     * and there is nothing to keep apart.
+     */
+    private function defaultBufferPath(): string
+    {
+        $key = $this->key();
+
+        return $key === '' ? self::sharedBufferPath() : self::sharedBufferPath().'-'.mb_substr(hash('sha256', $key), 0, 12, '8bit');
     }
 
     /**

@@ -492,16 +492,6 @@ it('gives the disk back the room of what was removed', function (): void {
         ->and(array_column(array_column($buffer->take('errors', 100), 'data'), 'number'))->toBe(range(81, 100));
 });
 
-/**
- * Write a buffer file as the releases before this format left it.
- *
- * @param  list<array{id: string, data: array<string, mixed>, timestamp: int}>  $envelopes
- */
-function writeOldSpool(string $directory, string $type, array $envelopes): void
-{
-    file_put_contents($directory.'/'.$type.'.json', json_encode($envelopes));
-}
-
 it('sends what an older release left, before what was captured since', function (): void {
     $directory = tempDirectory();
     $old = [

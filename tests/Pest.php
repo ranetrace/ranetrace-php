@@ -98,6 +98,16 @@ function writeSpool(string $directory, string $type, array $envelopes): void
 }
 
 /**
+ * Write a buffer file as the releases before this format left it.
+ *
+ * @param  list<array{id: string, data: array<string, mixed>, timestamp: int}>  $envelopes
+ */
+function writeOldSpool(string $directory, string $type, array $envelopes): void
+{
+    file_put_contents($directory.'/'.$type.'.json', json_encode($envelopes));
+}
+
+/**
  * Set an environment variable for the duration of one test.
  */
 function withEnv(string $name, ?string $value): void
