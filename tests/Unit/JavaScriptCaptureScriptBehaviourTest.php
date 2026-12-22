@@ -178,6 +178,23 @@ test('an error event without a message of its own takes the message of its error
         ->and($reports[0])->toMatchArray(['message' => 'Invalid array length', 'type' => 'RangeError']);
 });
 
+test('an error event with a blank message takes the message of its error', function (): void {
+    $reports = reportsPostedFor([[
+        'target' => 'window',
+        'message' => '  ',
+        'error' => ['name' => 'RangeError', 'message' => 'Invalid array length'],
+    ]]);
+
+    expect(array_column($reports, 'message'))->toBe(['Invalid array length']);
+});
+
+test('an error event with nothing but white space to say is not reported', function (array $event): void {
+    expect(reportsPostedFor([['target' => 'window', ...$event]]))->toBe([]);
+})->with([
+    'in its own message' => [['message' => " \n"]],
+    'in the message of its error' => [['error' => ['name' => 'Error', 'message' => '  ']]],
+]);
+
 /**
  * `ignoredErrors` as a misconfigured host would hand it over. In the script an
  * empty pattern is found in every message and a number has no string methods,
@@ -306,6 +323,25 @@ test('capturing something that is no error reports it and throws nothing', funct
     'an object' => ['{ status: 500 }', '{"status":500}'],
     'a circular object' => ['circular', '{"status":500,"self":"[not encodable]"}'],
     'an object without a prototype' => ['Object.assign(Object.create(null), circular)', '{"status":500,"self":"[not encodable]"}'],
+]);
+
+/**
+ * Both relays answer 422 to a report with a blank message, and that loses the
+ * error.
+ */
+test('a capture or a rejection with a blank message is reported under a name', function (string $javascript, string $message): void {
+    $page = pageRunning($javascript);
+
+    expect($page['thrown'])->toBe([])
+        ->and(array_column($page['reports'], 'message'))->toBe([$message])
+        ->and(relayStatusFor($page['reports'][0]))->toBe(200);
+})->with([
+    'a captured error' => ['Ranetrace.captureError(new Error("  "));', 'Error'],
+    'captured text' => ['Ranetrace.captureError(" \\n");', 'Error'],
+    'captured empty text' => ['Ranetrace.captureError("");', 'Error'],
+    'a rejection with an error' => ['dispatchEvent(new Event("unhandledrejection", { reason: new Error("  ") }));', 'Unhandled Promise Rejection'],
+    'a rejection with text' => ['dispatchEvent(new Event("unhandledrejection", { reason: "  " }));', 'Unhandled Promise Rejection'],
+    'a rejection with empty text' => ['dispatchEvent(new Event("unhandledrejection", { reason: "" }));', 'Unhandled Promise Rejection'],
 ]);
 
 /**

@@ -219,7 +219,8 @@
 
     /**
      * The value in words, or `fallback` when that leaves nothing to read: the
-     * relays refuse a report with a breadcrumb that has a blank text.
+     * relays refuse a report with a blank message, and one with a breadcrumb that
+     * has a blank text.
      */
     function describeOr(fallback, value) {
         const text = describe(value ?? '');
@@ -263,12 +264,10 @@
      * Check if error should be ignored
      */
     function shouldIgnoreError(message) {
-        if (!message) return true;
-
-        const messageStr = String(message);
+        if (!message.trim()) return true;
 
         return config.ignoredErrors.some(pattern => {
-            return messageStr.toLowerCase().includes(pattern.toLowerCase());
+            return message.toLowerCase().includes(pattern.toLowerCase());
         });
     }
 
@@ -449,8 +448,8 @@
      * browser fires that one on the element, and it carries no message, file,
      * line or error object. It is not a script error, so it is not reported.
      *
-     * An event with no message of its own takes its error object's. One with
-     * neither is dropped by sendError() and never given a name here: every such
+     * An event with a blank message takes its error object's. One where both are
+     * blank is dropped by sendError() and never given a name here: every such
      * report would be grouped under that name with nothing in it to act on.
      */
     window.addEventListener('error', function(event) {
@@ -459,7 +458,7 @@
         }
 
         sendError({
-            message: event.message || textOf(event.error, 'message'),
+            message: describeOr(textOf(event.error, 'message'), event.message),
             filename: event.filename || '',
             line: event.lineno || 0,
             column: event.colno || 0,
@@ -479,11 +478,11 @@
         let type = 'UnhandledRejection';
 
         if (isError(reason)) {
-            message = textOf(reason, 'message') || message;
+            message = describeOr(message, textOf(reason, 'message'));
             stack = textOf(reason, 'stack');
             type = textOf(reason, 'name') || type;
         } else if (typeof reason === 'string') {
-            message = reason;
+            message = describeOr(message, reason);
         } else if (reason && typeof reason === 'object') {
             message = describe(reason);
         } else {
@@ -632,7 +631,7 @@
     window.Ranetrace = window.Ranetrace || {};
     window.Ranetrace.captureError = function(error, context) {
         sendError({
-            message: describe(error),
+            message: describeOr('Error', error ?? String(error)),
             stack: textOf(error, 'stack'),
             type: textOf(error, 'name') || 'ManualError',
             filename: '',
