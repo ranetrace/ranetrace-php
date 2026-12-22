@@ -151,15 +151,9 @@ it('does not throw when the lock is held elsewhere', function (): void {
     $directory = tempDirectory();
     $store = pauseStore($directory, ['batch' => ['lock_wait' => 0]]);
 
-    $contender = fopen($directory.'/pauses.lock', 'c');
-    flock($contender, LOCK_EX);
-
-    try {
+    whileLocked($directory.'/pauses.lock', function () use ($store): void {
         $store->pauseGlobal(900, '401');
 
         expect($store->isGloballyPaused())->toBeFalse();
-    } finally {
-        flock($contender, LOCK_UN);
-        fclose($contender);
-    }
+    });
 });

@@ -74,6 +74,23 @@ function withForeignLockFile(string $directory, callable $run): mixed
 }
 
 /**
+ * Run $run while $lockFile is locked, as by another process, and return what it
+ * returned.
+ */
+function whileLocked(string $lockFile, callable $run): mixed
+{
+    $contender = fopen($lockFile, 'c');
+    flock($contender, LOCK_EX);
+
+    try {
+        return $run();
+    } finally {
+        flock($contender, LOCK_UN);
+        fclose($contender);
+    }
+}
+
+/**
  * Spool one item of $type into the buffer in $directory, captured $age seconds
  * ago, and return what its file then holds.
  */

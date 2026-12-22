@@ -338,15 +338,7 @@ it('puts a batch back when another process holds the lock', function (): void {
     $buffer->addItem('errors', ['message' => 'boom']);
     $taken = $buffer->take('errors', 10);
 
-    $contender = fopen($directory.'/errors.lock', 'c');
-    flock($contender, LOCK_EX);
-
-    try {
-        $buffer->settle('errors', $taken);
-    } finally {
-        flock($contender, LOCK_UN);
-        fclose($contender);
-    }
+    whileLocked($directory.'/errors.lock', fn () => $buffer->settle('errors', $taken));
 
     expect($buffer->take('errors', 10))->toBe($taken);
 });
@@ -626,16 +618,10 @@ it('returns false from addItems when the lock is held elsewhere', function (): v
     $buffer = fileBuffer($directory, ['batch' => ['lock_wait' => 0]]);
     $buffer->addItem('errors', ['message' => 'first']);
 
-    $contender = fopen($directory.'/errors.lock', 'c');
-    flock($contender, LOCK_EX);
-
-    try {
+    whileLocked($directory.'/errors.lock', function () use ($buffer): void {
         expect($buffer->addItem('errors', ['message' => 'blocked']))->toBeFalse()
             ->and($buffer->take('errors', 10))->toBe([]);
-    } finally {
-        flock($contender, LOCK_UN);
-        fclose($contender);
-    }
+    });
 
     expect(internalLogContents($directory))->toContain('Could not acquire buffer lock to add items')
         ->and($buffer->count('errors'))->toBe(1);
@@ -645,15 +631,9 @@ it('waits for a contended lock up to the configured window', function (): void {
     $directory = tempDirectory();
     $buffer = fileBuffer($directory, ['batch' => ['lock_wait' => 1]]);
 
-    $contender = fopen($directory.'/errors.lock', 'c');
-    flock($contender, LOCK_EX);
-
     $started = microtime(true);
-    $result = $buffer->addItem('errors', ['message' => 'blocked']);
+    $result = whileLocked($directory.'/errors.lock', fn (): bool => $buffer->addItem('errors', ['message' => 'blocked']));
     $elapsed = microtime(true) - $started;
-
-    flock($contender, LOCK_UN);
-    fclose($contender);
 
     expect($result)->toBeFalse()->and($elapsed)->toBeGreaterThanOrEqual(1.0);
 });
@@ -710,15 +690,7 @@ it('clears nothing while another process holds the lock, and says so', function 
     $buffer = fileBuffer($directory, ['batch' => ['lock_wait' => 0]]);
     $buffer->addItem('errors', ['message' => 'boom']);
 
-    $contender = fopen($directory.'/errors.lock', 'c');
-    flock($contender, LOCK_EX);
-
-    try {
-        $buffer->clear('errors');
-    } finally {
-        flock($contender, LOCK_UN);
-        fclose($contender);
-    }
+    whileLocked($directory.'/errors.lock', fn () => $buffer->clear('errors'));
 
     expect($buffer->count('errors'))->toBe(1)
         ->and(internalLogContents($directory))->toContain('Could not acquire buffer lock to clear items {"type":"errors"}');
@@ -785,15 +757,7 @@ it('sees no access problem while another process holds a lock', function (): voi
     $buffer = fileBuffer($directory);
     $buffer->addItem('errors', ['message' => 'boom']);
 
-    $contender = fopen($directory.'/errors.lock', 'c');
-    flock($contender, LOCK_EX);
-
-    try {
-        expect($buffer->accessProblem())->toBeNull();
-    } finally {
-        flock($contender, LOCK_UN);
-        fclose($contender);
-    }
+    expect(whileLocked($directory.'/errors.lock', fn (): ?string => $buffer->accessProblem()))->toBeNull();
 });
 
 it('reports a buffer path that is not a directory', function (): void {
