@@ -2551,6 +2551,45 @@ test('scrubString redacts the whole value when PCRE gives up, and says so in the
         ->toContain('Backtrack limit');
 });
 
+test('a query is scrubbed when PCRE gives up on its shape', function (): void {
+    $scrubber = scrubber();
+    $query = str_repeat('a=1&', 400).'token=';
+
+    try {
+        ini_set('pcre.backtrack_limit', '1000');
+
+        $scrubbed = [
+            $scrubber->scrubUrl('https://a.test/#'.$query.'S3cr3t'),
+            $scrubber->scrubUrl('https://a.test/#/reset?'.$query.'S3cr3t'),
+            $scrubber->scrubDeep('/reset?'.$query.'S3cr3t'),
+            $scrubber->scrubDeep($query.'S3cr3t'),
+        ];
+    } finally {
+        ini_restore('pcre.backtrack_limit');
+    }
+
+    expect($scrubbed)->toBe([
+        'https://a.test/#'.$query.'[REDACTED]',
+        'https://a.test/#/reset?'.$query.'[REDACTED]',
+        '/reset?'.$query.'[REDACTED]',
+        $query.'[REDACTED]',
+    ]);
+});
+
+test('a relative url is scrubbed when PCRE gives up on its path', function (): void {
+    $scrubber = scrubber();
+
+    try {
+        ini_set('pcre.backtrack_limit', '1');
+
+        $scrubbed = $scrubber->scrubDeep('/b?token=Q3');
+    } finally {
+        ini_restore('pcre.backtrack_limit');
+    }
+
+    expect($scrubbed)->toBe('/b?token=[REDACTED]');
+});
+
 /**
  * PCRE gives up in two ways here, each with its own message. JIT is off and
  * the extra key makes the pattern one no other test compiled, because a

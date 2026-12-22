@@ -526,13 +526,14 @@ final class SecretScrubber implements Scrubber
      * is safe to rewrite. One pair is enough: a part beside it can be empty or
      * a key alone, as in `token=x&debug` and `token=x&`. Used for the query of a
      * relative reference and for a fragment, both of which are free-form until
-     * proven otherwise.
+     * proven otherwise. A string PCRE gives up on counts as one, so that it is
+     * read pair by pair rather than sent as it is.
      */
     private function isQueryShaped(string $value): bool
     {
         $part = '(?:['.self::URL_KEY_CHARS.']++(?:=['.self::URL_VALUE_CHARS.']*+)?+)?+';
 
-        return str_contains($value, '=') && preg_match('#^'.$part.'(?:&'.$part.')*+$#D', $value) === 1;
+        return str_contains($value, '=') && preg_match('#^'.$part.'(?:&'.$part.')*+$#D', $value) !== 0;
     }
 
     /**
@@ -786,7 +787,9 @@ final class SecretScrubber implements Scrubber
      * up in prose, JSON or code, and its query, when it has one, must be a run
      * of `key=value` pairs. That structure is what keeps a JSON payload or a
      * code snippet with a question mark in it out of {@see scrubUrl()}, whose
-     * rewrite would otherwise truncate the value at its first `?`.
+     * rewrite would otherwise truncate the value at its first `?`. Only a
+     * shape that is known to be another one is refused, so a value PCRE gives
+     * up on is scrubbed.
      */
     private function isScrubbableUrl(string $value): bool
     {
@@ -809,7 +812,7 @@ final class SecretScrubber implements Scrubber
         [$beforeFragment] = explode('#', $value, 2);
         [$path, $query] = array_pad(explode('?', $beforeFragment, 2), 2, null);
 
-        if (preg_match('#^(?:\.{0,2}/)?['.self::URL_PATH_CHARS.']*$#', $path) !== 1) {
+        if (preg_match('#^(?:\.{0,2}/)?['.self::URL_PATH_CHARS.']*$#', $path) === 0) {
             return false;
         }
 
