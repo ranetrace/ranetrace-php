@@ -70,6 +70,8 @@ use UnexpectedValueException;
  * - What an XML element with a sensitive name holds is redacted up to its end
  *   tag, and so is the value of an HTML input with such a name, see
  *   {@see SecretMarkupRedactor}.
+ * - A value whose name stands beside it, `{"name":"password","value":"x"}`,
+ *   is read by {@see SecretNamedValueRedactor}.
  *
  * @internal
  *
@@ -288,6 +290,8 @@ final class SecretTextRedactor
 
     private readonly SecretMarkupRedactor $markup;
 
+    private readonly SecretNamedValueRedactor $namedValues;
+
     private readonly SecretShapeRedactor $shapes;
 
     private readonly SecretPrivateKeyRedactor $privateKeys;
@@ -297,6 +301,7 @@ final class SecretTextRedactor
     ) {
         $this->sql = new SecretSqlRedactor($this->names);
         $this->markup = new SecretMarkupRedactor($this->names);
+        $this->namedValues = new SecretNamedValueRedactor($this->names, $this->redactValue(...));
         $this->shapes = new SecretShapeRedactor;
         $this->privateKeys = new SecretPrivateKeyRedactor;
     }
@@ -317,7 +322,7 @@ final class SecretTextRedactor
     public function redactString(string $text): string
     {
         $text = $this->shapes->redactPasswordHashes($this->privateKeys->redactPrivateKeys($text));
-        $text = $this->markup->redact($this->sql->redact($text), readsCode: false);
+        $text = $this->namedValues->redact($this->markup->redact($this->sql->redact($text), readsCode: false), readsCode: false);
 
         return $this->shapes->redactValuesInLine($this->redactEncodedPairs($this->scrubText($text, readsCode: false)[0]));
     }
@@ -365,7 +370,10 @@ final class SecretTextRedactor
         try {
             $lines = array_map($this->shapes->redactPasswordHashes(...), $lines);
             $lines = $this->redactHeredocBodies($this->privateKeys->redactPrivateKeyBodies($lines));
-            $lines = array_map(fn (string $line): string => $this->markup->redact($line, readsCode: true), $this->sql->redactLines($lines));
+            $lines = array_map(
+                fn (string $line): string => $this->namedValues->redact($this->markup->redact($line, readsCode: true), readsCode: true),
+                $this->sql->redactLines($lines),
+            );
             $scrubbed = [];
             $carried = null;
 
@@ -417,7 +425,7 @@ final class SecretTextRedactor
 
     /**
      * $text with every secret that its value alone gives away redacted: a
-     * private key and what {@see SecretShapeRedactor::redactValuesInLine()}
+     * private key, a value with its name beside it and what {@see SecretShapeRedactor::redactValuesInLine()}
      * finds.
      * {@see SecretScrubber::scrubDeep()} runs it on every string value on its
      * own. The keys of an array stand in for the key pass there, but for the
@@ -427,7 +435,7 @@ final class SecretTextRedactor
      */
     public function redactSecretValues(string $text): string
     {
-        return $this->shapes->redactValuesInLine($this->privateKeys->redactPrivateKeys($text));
+        return $this->shapes->redactValuesInLine($this->namedValues->redact($this->privateKeys->redactPrivateKeys($text), readsCode: false));
     }
 
     /**
@@ -601,6 +609,7 @@ final class SecretTextRedactor
         $scrubbed = '';
         $offset = 0;
         $open = null;
+        $columnLists = null;
 
         if ($carried !== null) {
             [$scrubbed, $offset, $open] = $this->resumeCarriedValue($text, $carried);
@@ -616,7 +625,7 @@ final class SecretTextRedactor
             $anchorEnd = $matches[0][1] + mb_strlen($matches[0][0], '8bit');
             $value = match (true) {
                 ($matches['call'][1] ?? -1) >= 0 => $this->redactCallValue($text, $anchorEnd, $readsCode),
-                ($matches['comma'][1] ?? -1) >= 0 => $this->redactNextArgument($text, $matches[0][1], $anchorEnd),
+                ($matches['comma'][1] ?? -1) >= 0 => $this->sql->namesColumnAt($text, $matches[0][1], $columnLists) ? null : $this->redactNextArgument($text, $matches[0][1], $anchorEnd, $readsCode),
                 default => $this->redactAuthorizationValue($matches[0][0], $text, $anchorEnd, $readsCode)
                     ?? $this->tokenCountAt($matches[0][0], $text, $anchorEnd)
                     ?? $this->redactValue($text, $anchorEnd, $readsCode),
@@ -945,12 +954,34 @@ final class SecretTextRedactor
      * A closure there is a subquery, whose literals are the names of a table
      * and its columns.
      *
+     * Where the key is itself the value of a pair, `"name":"password"`, a next
+     * argument with a separator and a value behind it is the key of the next
+     * pair, and stays. The value is redacted in its place.
+     *
      * @return array{0: string, 1: int, 2: CarriedState|null}|null
      *
      * @throws UnexpectedValueException when PCRE gives up
      */
-    private function redactNextArgument(string $text, int $keyOffset, int $offset): ?array
+    private function redactNextArgument(string $text, int $keyOffset, int $offset, bool $readsCode): ?array
     {
+        $valueEnd = $this->blanksBefore($text, $keyOffset);
+        $key = $valueEnd > 0 && in_array($text[$valueEnd - 1], [':', '>'], true)
+            ? Pcre::matchAt('/(*NO_START_OPT)\G(["\'])[\w\-. ]++\1\s*+(?:=>|:(?!:))\s*+/', $text, $offset)
+            : '';
+
+        if ($key !== '') {
+            $name = Pcre::matchAt('/\G["\'][\w.\-]++/', $text, $keyOffset);
+            $count = Pcre::matchAt('/\G'.SensitiveNames::COUNT.'(?![\w.\-])/', $text, $offset + mb_strlen($key, '8bit'));
+
+            if ($this->names->matches($key) || ($count !== '' && $this->names->isWrittenTokenCount(mb_substr($name, 1, null, '8bit'), $count))) {
+                return null;
+            }
+
+            $value = $this->redactValue($text, $offset + mb_strlen($key, '8bit'), $readsCode);
+
+            return $value === null ? null : [$key.$value[0], $value[1], $value[2]];
+        }
+
         $operator = Pcre::matchAt(self::COMPARISON_OPERATOR, $text, $offset);
         $start = $offset + mb_strlen($operator, '8bit');
 

@@ -1384,6 +1384,61 @@ test('a value without quotes that an update sets is redacted whole', function (s
     'a column without quotes behind another' => ['name = Ann, password = S3 cr3t', 'name = Ann, password = [REDACTED]'],
 ]);
 
+test('a value whose name stands beside it is redacted, in a message and in a string of a context', function (string $value, string $expected): void {
+    expect(scrubber()->scrubString($value))->toBe($expected)
+        ->and(scrubber()->scrubDeep(['body' => $value]))->toBe(['body' => $expected]);
+})->with([
+    'json' => ['{"name":"password","value":"S3cr3t"}', '{"name":"password","value":"[REDACTED]"}'],
+    'the value first' => ['{"value":"S3cr3t","type":"text","name":"password"}', '{"value":"[REDACTED]","type":"text","name":"password"}'],
+    'quotes and separators in the value' => ['{"name":"password","value":"S3\\":\\"x\\",cr3t"}', '{"name":"password","value":"[REDACTED]"}'],
+    'over lines' => ["{\n  \"name\": \"password\",\n  \"value\": \"S3cr3t\"\n}", "{\n  \"name\": \"password\",\n  \"value\": \"[REDACTED]\"\n}"],
+    'json inside json' => ['{\\"name\\":\\"password\\",\\"value\\":\\"S3cr3t\\"}', '{\\"name\\":\\"password\\",\\"value\\":\\"[REDACTED]\\"}'],
+    'json inside json over lines' => ['{\\n\\"name\\": \\"password\\",\\n\\"value\\": \\"S3cr3t\\"}', '{\\n\\"name\\": \\"password\\",\\n\\"value\\": \\"[REDACTED]\\"}'],
+    'json in a page' => ['{&quot;key&quot;:&quot;api_key&quot;,&quot;value&quot;:&quot;S3cr3t&quot;}', '{&quot;key&quot;:&quot;api_key&quot;,&quot;value&quot;:&quot;[REDACTED]&quot;}'],
+    'an object of javascript' => ["{ name: 'password', value: 'S3cr3t' }", "{ name: 'password', value: '[REDACTED]' }"],
+    'a list as the value' => ['{"name":"password","value":["S3","cr3t"]}', '{"name":"password","value":[REDACTED]}'],
+    'the values of a change' => ['{"column":"password","old":"S3cr3t","new":"S3cr3t"}', '{"column":"password","old":"[REDACTED]","new":"[REDACTED]"}'],
+    'one row of many' => ['[{"name":"a","value":"1"},{"name":"token","value":"S3cr3t"},{"name":"b","value":"2"}]', '[{"name":"a","value":"1"},{"name":"token","value":"[REDACTED]"},{"name":"b","value":"2"}]'],
+    'print_r' => ["Array\n(\n    [name] => password\n    [value] => S3 cr3t\n)", "Array\n(\n    [name] => password\n    [value] => [REDACTED]\n)"],
+    'var_dump' => ["  [\"name\"]=>\n  string(8) \"password\"\n  [\"value\"]=>\n  string(6) \"S3\"r3t\"", "  [\"name\"]=>\n  string(8) \"password\"\n  [\"value\"]=>\n  [REDACTED]"],
+    'a number of tokens' => ['{"name":"max_tokens","value":4096}', '{"name":"max_tokens","value":4096}'],
+    'a name that is not sensitive' => ['{"name":"email","value":"a@b.test"}', '{"name":"email","value":"a@b.test"}'],
+]);
+
+test('a value whose name stands beside it is redacted in data', function (): void {
+    expect(scrubber()->scrubDeep(['fields' => [
+        ['name' => 'email', 'value' => 'a@b.test'],
+        ['name' => 'password', 'contents' => 'S3cr3t', 'type' => 'text'],
+        ['value' => ['S3cr3t'], 'key' => 'api_token'],
+        ['key' => 'max_tokens', 'value' => 4096],
+    ]]))->toBe(['fields' => [
+        ['name' => 'email', 'value' => 'a@b.test'],
+        ['name' => 'password', 'contents' => '[REDACTED]', 'type' => 'text'],
+        ['value' => '[REDACTED]', 'key' => 'api_token'],
+        ['key' => 'max_tokens', 'value' => 4096],
+    ]]);
+});
+
+test('the key behind a sensitive name stays and its value goes', function (string $text, string $expected): void {
+    expect(scrubber()->scrubString($text))->toBe($expected);
+})->with([
+    'any other key' => ['{"type":"password","hint":"S3cr3t"}', '{"type":"password","hint":"[REDACTED]"}'],
+    'a word before a colon in prose' => ['Login for "password", "S3cr3t": bad', 'Login for "password", "[REDACTED]": bad'],
+    'an argument' => ['login("password", "S3cr3t": "bad")', 'login("password", "[REDACTED]": "bad")'],
+    'the columns of an insert' => [
+        'login("password", "S3cr3t") ran insert into "users" ("name", "password", "created_at") values (Ann, S3cr3t, 2026-01-01)',
+        'login("password", "[REDACTED]") ran insert into "users" ("name", "password", "created_at") values (Ann, [REDACTED], 2026-01-01)',
+    ],
+]);
+
+test('scrubSource redacts a value whose name stands beside it', function (string $line, string $expected): void {
+    expect(scrubSourceLine($line))->toBe($expected);
+})->with([
+    'an array' => ["\$field = ['name' => 'password', 'value' => 'S3cr3t'];", "\$field = ['name' => 'password', 'value' => '[REDACTED]'];"],
+    'json in a literal' => ["\$json = '{\"value\":\"S3cr3t\",\"name\":\"password\"}';", "\$json = '{\"value\":\"[REDACTED]\",\"name\":\"password\"}';"],
+    'code' => ["\$field = ['name' => 'password', 'value' => \$value];", "\$field = ['name' => 'password', 'value' => \$value];"],
+]);
+
 test('an update is known in each of its forms', function (string $update): void {
     expect(scrubber()->scrubString("{$update} name = Ann, password = S3 cr3t"))->toBe("{$update} name = Ann, password = [REDACTED]")
         ->and(scrubber()->scrubString("{$update} password = S3 cr3t"))->toBe("{$update} password = [REDACTED]");
@@ -3125,6 +3180,8 @@ test('scrubString stays linear on long runs of word characters', function (Closu
             'where token like [REDACTED]',
         ],
     ],
+    'members with a name' => [fn (int $scale): array => [str_repeat('"name":"x",', 500 * $scale), str_repeat('"name":"x",', 500 * $scale)]],
+    'names of lists' => [fn (int $scale): array => [str_repeat('name:x(', 500 * $scale), str_repeat('name:x(', 500 * $scale)]],
     'comparisons with a string and nothing behind it' => [
         fn (int $scale): array => [
             'where '.str_repeat("`token` <> 'x' ", 2_500 * $scale),

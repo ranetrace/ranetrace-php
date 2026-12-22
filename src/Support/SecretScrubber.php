@@ -571,11 +571,17 @@ final class SecretScrubber implements Scrubber
     }
 
     /**
+     * A value whose name stands beside it, `['name' => 'password', 'value' =>
+     * 'x']`, is redacted as one under that name.
+     *
      * @param  array<array-key, mixed>  $data
      * @return array<array-key, mixed>
      */
     private function scrubArray(array $data): array
     {
+        $name = array_find($data, fn (mixed $value, int|string $key): bool => is_string($key) && is_string($value)
+            && $this->names()->isNameKey($key) && $this->names()->matches($value));
+
         foreach ($data as $key => $value) {
             if (is_string($key) && $this->names()->matches($key)) {
                 if ($this->names()->isTokenCount($key, $value)) {
@@ -589,7 +595,9 @@ final class SecretScrubber implements Scrubber
                 continue;
             }
 
-            if (is_array($value)) {
+            if ($name !== null && is_string($key) && $this->names()->isValueKey($key)) {
+                $data[$key] = $this->names()->isTokenCount($name, $value) ? $value : self::REDACTION;
+            } elseif (is_array($value)) {
                 $data[$key] = $this->scrubArray($value);
             }
         }

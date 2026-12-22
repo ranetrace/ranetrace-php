@@ -110,6 +110,25 @@ final readonly class SensitiveNames
         return ! $this->matches($name) || $this->nameTokenCount($name);
     }
 
+    /**
+     * Whether what stands under $key names something, as in
+     * `['name' => 'password', 'value' => 'x']`.
+     */
+    public function isNameKey(string $key): bool
+    {
+        return preg_match('/^(?:\w*[_\-])?(?:name|key|id|label|field|param|parameter|header|attribute|property|variable|option|setting|column)$/iD', $key) === 1
+            || preg_match('/[a-z](?:Name|Key|Id|Label)$/D', $key) === 1;
+    }
+
+    /**
+     * Whether what stands under $key is the value of what is named beside it,
+     * see {@see isNameKey()}.
+     */
+    public function isValueKey(string $key): bool
+    {
+        return preg_match('/(?:values?|^(?:val|old|new|default|contents?))$/iD', $key) === 1;
+    }
+
     private function holdsNoFragmentButToken(string $name): bool
     {
         $name = mb_strtolower($name, encoding: 'UTF-8');

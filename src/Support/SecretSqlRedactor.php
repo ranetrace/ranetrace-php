@@ -190,6 +190,38 @@ final class SecretSqlRedactor
     }
 
     /**
+     * Whether the name in quotes at $offset is in the list of columns of an
+     * insert, where what follows it is another column and not its value.
+     * $lists is null at first and then holds where the lists of $text are, the
+     * ones before $offset taken off, so it is asked in the order of the text.
+     *
+     * @param  list<array{0: int, 1: int}>|null  $lists
+     *
+     * @param-out list<array{0: int, 1: int}> $lists
+     *
+     * @throws UnexpectedValueException when PCRE gives up
+     */
+    public function namesColumnAt(string $text, int $offset, ?array &$lists): bool
+    {
+        if ($lists === null) {
+            $lists = [];
+            $search = 0;
+
+            while (($matches = Pcre::match(self::INSERT_INTO.self::SOURCE_GAP.'\(([^()]*+)\)~i', $text, $search)) !== null) {
+                [$columns, $start] = $matches[2];
+                $search = $start + mb_strlen($columns, '8bit');
+                $lists[] = [$start, $search];
+            }
+        }
+
+        while ($lists !== [] && $lists[0][1] <= $offset) {
+            array_shift($lists);
+        }
+
+        return $lists !== [] && $lists[0][0] <= $offset;
+    }
+
+    /**
      * The values of a Postgres detail. Postgres puts `, ` between two of them,
      * so they are matched to the columns when that gives as many of one as of
      * the other. Values without an end that is known are redacted up to the
