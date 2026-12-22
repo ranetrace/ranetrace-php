@@ -505,6 +505,8 @@ test('it sends no user when the resolver reports an id the backend would reject'
     'object' => [new stdClass],
     'string past 255 characters' => [str_repeat('a', 256)],
     'multibyte string past 255 characters' => [str_repeat('é', 256)],
+    'empty string, as a guest session gives' => [''],
+    'string of white space' => [" \n"],
 ]);
 
 test('it sends the user without an email when the resolver reports one the backend would reject', function (mixed $email): void {

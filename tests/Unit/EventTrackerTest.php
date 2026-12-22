@@ -166,7 +166,8 @@ test('a resolved id reaches the event as the backend takes it, or not at all', f
 })->with([
     'an int' => [['id' => 7], ['id' => 7]],
     'a string' => [['id' => 'u-7'], ['id' => 'u-7']],
-    'an empty string' => [['id' => ''], ['id' => '']],
+    'an empty string' => [['id' => ''], null],
+    'a string with space around it' => [['id' => ' u-7 '], ['id' => ' u-7 ']],
     'a string with an invalid byte' => [['id' => "u\xB17"], ['id' => "u\u{FFFD}7"]],
     'a float' => [['id' => 7.0], null],
     'a null id' => [['id' => null], null],

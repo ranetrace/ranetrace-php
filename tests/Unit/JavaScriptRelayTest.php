@@ -853,7 +853,7 @@ test('a resolved id reaches the browser error as the backend takes it, or not at
 })->with([
     'an int' => [['id' => 7], 7],
     'a string' => [['id' => 'u-7'], 'u-7'],
-    'an empty string' => [['id' => ''], ''],
+    'an empty string' => [['id' => ''], null],
     'a string with an invalid byte' => [['id' => "u\xB17"], "u\u{FFFD}7"],
     'a float' => [['id' => 7.0], null],
     'a null id' => [['id' => null], null],

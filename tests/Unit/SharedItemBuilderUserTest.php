@@ -26,6 +26,9 @@ test('the event item builder sends no user when the id is one the backend would 
     'array' => [[42]],
     'object' => [new stdClass],
     'string past 255 characters' => [str_repeat('a', 256)],
+    'empty string' => [''],
+    'string of spaces' => ['  '],
+    'string of a no-break space' => ["\u{00A0}"],
 ]);
 
 test('the event item builder sends an id the backend takes as it is', function (int|string $id): void {
@@ -38,8 +41,18 @@ test('the event item builder sends an id the backend takes as it is', function (
 })->with([
     'integer' => [42],
     'string' => ['usr_42'],
+    'zero' => [0],
+    'string zero' => ['0'],
+    'string with space around it' => [' usr 42 '],
     'string at 255 characters' => [str_repeat('é', 255)],
 ]);
+
+test('the javascript error item builder nulls a blank user id', function (): void {
+    $config = testConfig(['internal_logging' => ['enabled' => false]]);
+    $builder = new ErrorItemBuilder($config, new SecretScrubber($config, new InternalLogger($config)));
+
+    expect($builder->build(['message' => 'Boom'], null, ' ', null)['user_id'])->toBeNull();
+});
 
 test('the javascript error item builder nulls a user id past 255 characters and keeps one at the bound', function (): void {
     $config = testConfig(['internal_logging' => ['enabled' => false]]);
