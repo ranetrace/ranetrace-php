@@ -78,6 +78,11 @@ final class MemoryBuffer implements BufferInterface
         return count($this->items[$type] ?? []);
     }
 
+    public function isEmpty(string $type): bool
+    {
+        return ($this->items[$type] ?? []) === [];
+    }
+
     public function types(): array
     {
         return self::TYPES;

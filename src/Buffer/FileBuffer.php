@@ -204,6 +204,24 @@ final class FileBuffer implements BufferInterface
         return count($this->read($type));
     }
 
+    /**
+     * Answered from the file's size alone, because a full spool can take more
+     * memory to decode than a request may use. A drained buffer has no file, so
+     * a file with contents holds items, or something `take()` will discard.
+     */
+    public function isEmpty(string $type): bool
+    {
+        if (! $this->isKnownType($type)) {
+            return true;
+        }
+
+        $file = $this->file($type);
+
+        clearstatcache(true, $file);
+
+        return ! is_file($file) || Quietly::call(static fn (): int|false => filesize($file)) === 0;
+    }
+
     public function types(): array
     {
         return self::TYPES;

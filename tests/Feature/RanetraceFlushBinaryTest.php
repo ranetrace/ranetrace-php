@@ -149,6 +149,31 @@ it('leaves the buffer alone on shutdown when the flush is disabled', function ()
         ->and(internalLogContents($directory))->not->toContain('Network error during batch send');
 });
 
+/**
+ * A spool outgrows what a request may use long before it reaches its item
+ * cap, and running out of memory is a fatal the SDK cannot catch. So a run
+ * that is going to send nothing must not read the spool to find that out.
+ */
+it('leaves a spool larger than the memory limit unread when it is going to send nothing', function (array $command, array $environment, int $status): void {
+    $directory = tempDirectory();
+    $spool = (string) json_encode([['id' => 'a', 'data' => ['message' => str_repeat('x', 40_000_000)], 'timestamp' => time()]]);
+    file_put_contents($directory.'/errors.json', $spool);
+    file_put_contents($directory.'/pauses.json', (string) json_encode([
+        'global' => null,
+        'features' => ['errors' => ['paused_until' => new DateTimeImmutable('+10 minutes')->format('c'), 'reason' => 'network']],
+    ]));
+
+    $result = runPhp(['-d', 'memory_limit=32M', ...$command], array_merge(flushEnvironment($directory), $environment));
+
+    expect($result['stdout'])->toBe('')
+        ->and($result['status'])->toBe($status)
+        ->and(filesize($directory.'/errors.json'))->toBe(mb_strlen($spool, '8bit'));
+})->with([
+    'a shutdown flush while the feature is paused' => [shutdownFlushCommand(), [], 0],
+    'a shutdown flush without a key' => [shutdownFlushCommand(), ['RANETRACE_KEY' => ''], 0],
+    'a cron flush without a key' => [['bin/ranetrace-flush'], ['RANETRACE_KEY' => ''], 1],
+]);
+
 function flushMissingKeyLine(): string
 {
     return "ranetrace-flush: RANETRACE_KEY is not set in this command's environment, so nothing is sent. "

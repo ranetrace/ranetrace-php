@@ -59,6 +59,13 @@ interface BufferInterface
     public function count(string $type): int;
 
     /**
+     * Whether nothing waits for a type. The worker asks this on every run,
+     * the shutdown flush of a request that captured nothing included, so it has
+     * to answer without reading the items.
+     */
+    public function isEmpty(string $type): bool;
+
+    /**
      * The buffer types this SDK captures.
      *
      * @return list<string>

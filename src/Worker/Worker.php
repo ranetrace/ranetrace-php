@@ -328,7 +328,7 @@ final class Worker
     {
         $waiting = array_values(array_filter(
             $types,
-            fn (string $candidate): bool => $this->buffer->count($candidate) > 0,
+            fn (string $candidate): bool => ! $this->buffer->isEmpty($candidate),
         ));
 
         if ($waiting === []) {
@@ -340,7 +340,7 @@ final class Worker
 
     private function drain(string $type): void
     {
-        if ($this->buffer->count($type) === 0) {
+        if ($this->buffer->isEmpty($type)) {
             return;
         }
 

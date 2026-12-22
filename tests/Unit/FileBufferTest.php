@@ -69,6 +69,22 @@ it('survives a fresh instance reading what another wrote', function (): void {
     expect(fileBuffer($directory)->count('errors'))->toBe(1);
 });
 
+it('says whether a type holds anything', function (): void {
+    $buffer = fileBuffer(tempDirectory());
+
+    expect($buffer->isEmpty('errors'))->toBeTrue();
+
+    $buffer->addItem('errors', ['message' => 'boom']);
+
+    expect($buffer->isEmpty('errors'))->toBeFalse()
+        ->and($buffer->isEmpty('events'))->toBeTrue()
+        ->and($buffer->isEmpty('../escape'))->toBeTrue();
+
+    $buffer->take('errors', 10);
+
+    expect($buffer->isEmpty('errors'))->toBeTrue();
+});
+
 it('removes the buffer file once it is fully drained', function (): void {
     $directory = tempDirectory();
     $buffer = fileBuffer($directory);

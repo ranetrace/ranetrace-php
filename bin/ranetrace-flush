@@ -132,7 +132,7 @@ use Ranetrace\Php\Ranetrace;
         if ($config->key() === '') {
             $waiting = array_filter(
                 $ranetrace->buffer()->types(),
-                static fn (string $bufferType): bool => $ranetrace->buffer()->count($bufferType) > 0,
+                static fn (string $bufferType): bool => ! $ranetrace->buffer()->isEmpty($bufferType),
             );
 
             $keyMissing = $config->get('enabled') === true || $waiting !== [];
