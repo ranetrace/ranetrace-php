@@ -748,7 +748,7 @@ final class SecretScrubber implements Scrubber
             return true;
         }
 
-        if (preg_match('/[\s"`{}<>\\\\|^\[\]]/', $value) === 1) {
+        if (preg_match('/[\s"`{}<>\\\\|^]/', $value) === 1) {
             return false;
         }
 

@@ -2718,9 +2718,10 @@ test('a query with a part that is no pair is scrubbed in a hash route and in a r
     'a question mark in a value' => ['next=/x?y&token=S3cr3t', 'next=/x?y&token=[REDACTED]'],
 ]);
 
-test('a hash route with an array parameter is scrubbed', function (): void {
+test('a hash route and a relative url with an array parameter are scrubbed', function (): void {
     expect(scrubber()->scrubUrl('https://app.test/#/x?filter[a]=1&user[password]=S3cr3t'))
-        ->toBe('https://app.test/#/x?filter[a]=1&user[password]=[REDACTED]');
+        ->toBe('https://app.test/#/x?filter[a]=1&user[password]=[REDACTED]')
+        ->and(scrubber()->scrubDeep(['to' => '/x?user[password]=S3cr3t&a=1']))->toBe(['to' => '/x?user[password]=[REDACTED]&a=1']);
 });
 
 test('scrubUrl returns a hash route whose question mark starts no query byte-for-byte', function (string $url): void {
