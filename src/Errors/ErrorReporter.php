@@ -41,17 +41,23 @@ final class ErrorReporter
      */
     private const array UNKNOWN_STACK = ['trace' => '', 'frames' => null, 'frames_omitted' => null];
 
+    /**
+     * The reporter that registered last, which reports for the whole process.
+     */
+    private static ?self $registered = null;
+
+    private static bool $isShutdownFunctionRegistered = false;
+
+    /**
+     * Whether an uncaught exception ended the process. What the shutdown
+     * function finds then is that exception again, or a fatal error raised
+     * while the host's handler ran, which is not ours to report on top.
+     */
+    private static bool $isExceptionReported = false;
+
     private readonly PayloadBuilder $payloadBuilder;
 
     private readonly ItemByteBudget $budget;
-
-    /**
-     * The exception handler that was installed before ours, called after we
-     * report so the host's own handling still happens.
-     *
-     * @var callable(Throwable): void|null
-     */
-    private $previousExceptionHandler = null;
 
     /**
      * An explicit request context, for a host that has one (or a test that
@@ -67,8 +73,6 @@ final class ErrorReporter
      * PHP_SAPI".
      */
     private ?bool $console = null;
-
-    private bool $registered = false;
 
     private bool $fatalReported = false;
 
@@ -94,16 +98,17 @@ final class ErrorReporter
     /**
      * Install PHP's exception and shutdown handlers.
      *
+     * They are installed once for the process, whichever reporter registers,
+     * and call the one that registered last. A host that runs its bootstrap
+     * more than once gets one report of a crash, and the reporters before it
+     * are free to go.
+     *
      * Two handlers, because they cover two disjoint failure modes:
      *
      * - `set_exception_handler` catches uncaught exceptions. The handler that
      *   was already installed is kept and called after we report, so wiring
-     *   Ranetrace in never takes over the host's own error page. When there was
-     *   no previous handler the throwable is rethrown after reporting, so PHP
-     *   still prints its own "Uncaught exception" report and exits non-zero,
-     *   exactly as it would have without this SDK installed. Returning instead
-     *   would swallow that output and turn a crash into a silent exit 0, which
-     *   is how Sentry's SDK handles the same case.
+     *   Ranetrace in never takes over the host's own error page: see
+     *   {@see UncaughtExceptionHandler}.
      * - `register_shutdown_function` catches fatal errors (E_ERROR, E_PARSE,
      *   E_CORE_ERROR, E_COMPILE_ERROR and E_USER_ERROR). Those never reach an
      *   exception handler at all, so the last error of a dying process is
@@ -118,24 +123,24 @@ final class ErrorReporter
      */
     public function register(): void
     {
-        if ($this->registered) {
+        self::$registered = $this;
+
+        UncaughtExceptionHandler::install(self::reportUncaughtException(...));
+
+        if (self::$isShutdownFunctionRegistered) {
             return;
         }
 
-        $this->registered = true;
+        self::$isShutdownFunctionRegistered = true;
 
-        $previous = set_exception_handler($this->handleUncaughtThrowable(...));
-
-        $this->previousExceptionHandler = is_callable($previous) ? $previous : null;
-
-        register_shutdown_function($this->reportFatalError(...));
+        register_shutdown_function(self::reportFatalErrorOfProcess(...));
     }
 
     /**
      * Report the fatal error a dying process left behind, if it left one.
      *
-     * Public because it is the shutdown callback, and because a fatal error
-     * cannot be provoked inside a test process without ending it.
+     * Public because a fatal error cannot be provoked inside a test process
+     * without ending it.
      *
      * PHP keeps the stack of a fatal error, as `trace`, from 8.5 on and while
      * its `fatal_error_backtraces` setting is on.
@@ -183,6 +188,19 @@ final class ErrorReporter
     {
         $this->server = $server;
         $this->console = $isConsole;
+    }
+
+    private static function reportUncaughtException(Throwable $throwable): void
+    {
+        self::$registered?->report($throwable);
+        self::$isExceptionReported = true;
+    }
+
+    private static function reportFatalErrorOfProcess(): void
+    {
+        if (! self::$isExceptionReported) {
+            self::$registered?->reportFatalError();
+        }
     }
 
     /**
@@ -280,29 +298,6 @@ final class ErrorReporter
     private function isFatal(int $type): bool
     {
         return in_array($type, [E_ERROR, E_PARSE, E_CORE_ERROR, E_COMPILE_ERROR, E_USER_ERROR], true);
-    }
-
-    private function handleUncaughtThrowable(Throwable $throwable): void
-    {
-        $this->report($throwable);
-
-        // A fatal raised while the host's handler runs is its business, not
-        // ours to report on top of the exception we already captured.
-        $this->fatalReported = true;
-
-        if ($this->previousExceptionHandler !== null) {
-            ($this->previousExceptionHandler)($throwable);
-
-            return;
-        }
-
-        // With no previous handler, rethrow so PHP still prints its own
-        // "Uncaught exception" report and exits non-zero, exactly as it would
-        // have without this SDK installed. Merely returning here would swallow
-        // that output and turn a crash into a silent exit 0. The rethrow does
-        // not loop: PHP does not re-enter the exception handler for a
-        // throwable raised inside it.
-        throw $throwable;
     }
 
     private function isInternalThrowable(Throwable $throwable): bool

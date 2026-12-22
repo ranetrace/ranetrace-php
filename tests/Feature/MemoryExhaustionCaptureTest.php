@@ -2,6 +2,9 @@
 
 declare(strict_types=1);
 
+use Ranetrace\Php\Buffer\FileBuffer;
+use Ranetrace\Php\Support\InternalLogger;
+
 /*
  * A process that ran out of memory has none left to load and run the code that
  * reports it. Only a process of its own can show that: the fatal ends it.
@@ -72,10 +75,11 @@ test('a process whose memory was filled by many small values still reports that 
         }
         PHP);
 
-    $spooled = json_decode((string) @file_get_contents($directory.'/errors.json'), true);
+    $config = testConfig(['buffer_path' => $directory, 'internal_logging' => ['enabled' => false]]);
+    $spooled = new FileBuffer($config, new InternalLogger($config))->take('errors', 10);
 
     expect($run['status'])->toBe(255)
-        ->and($spooled)->toBeArray()->toHaveCount(1)
+        ->and($spooled)->toHaveCount(1)
         ->and($spooled[0]['data']['message'])->toStartWith('Allowed memory size of ')
         ->and($spooled[0]['data']['type'])->toBe(ErrorException::class);
 })->with(['64M', '128M'])->with([20, 40, 60]);

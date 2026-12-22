@@ -21,9 +21,8 @@ const RESPONSE_CLOSER = <<<'PHP'
 
 /**
  * Run $code as the request of a host with the shutdown flush on, whose
- * transport prints the path of each batch it is given, and return what the
- * process printed. The key is empty when $directory holds no spool that may go
- * out.
+ * transport prints the type of each batch it is given, and return what the
+ * process printed.
  */
 function shutdownOutput(string $code, ?string $directory = null, string $key = 'test-api-key-12345'): string
 {
@@ -146,4 +145,32 @@ test('the batch is sent when the host throws while its response is closed', func
         PHP);
 
     expect($output)->toBe("sent events\n");
+});
+
+/**
+ * A newer SDK takes over the flush of an older one on the same buffer. Another
+ * application in the process, with a key and a buffer of its own, keeps its.
+ */
+test('every buffer in the process is flushed once, whatever the number of SDKs on it', function (): void {
+    $output = shutdownOutput(sprintf(<<<'PHP'
+        $transport = new class implements Ranetrace\Php\Http\HttpClientInterface
+        {
+            public function post(string $url, array $headers, string $body, int $connectTimeout, int $timeout): Ranetrace\Php\Http\RawResponse
+            {
+                echo $headers['Authorization'], ' ', count(json_decode($body, true)['events']), "\n";
+
+                return new Ranetrace\Php\Http\RawResponse(200, '{"success":true}');
+            }
+        };
+        $settings = $ranetrace->config()->all();
+        $ranetrace->trackEvent('page_view');
+
+        $newer = (new Ranetrace\Php\Ranetrace($settings))->withHttpClient($transport);
+        $newer->trackEvent('page_view');
+
+        $other = (new Ranetrace\Php\Ranetrace(['key' => 'other-key', 'buffer_path' => %s] + $settings))->withHttpClient($transport);
+        $other->trackEvent('page_view');
+        PHP, var_export(tempDirectory(), true)));
+
+    expect($output)->toBe("Bearer test-api-key-12345 2\nBearer other-key 1\n");
 });

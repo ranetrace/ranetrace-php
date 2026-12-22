@@ -54,6 +54,17 @@ final class Ranetrace
 {
     private static ?self $instance = null;
 
+    /**
+     * The instances that flush when the process shuts down: the newest one per
+     * key, API and buffer, since that flush sends what the ones before it left
+     * in the same buffer.
+     *
+     * @var array<string, self>
+     */
+    private static array $shutdownFlushes = [];
+
+    private static bool $isShutdownFunctionRegistered = false;
+
     private readonly Config $config;
 
     private ?InternalLogger $log = null;
@@ -91,14 +102,7 @@ final class Ranetrace
             return;
         }
 
-        $this->shutdownFlushPending = true;
-
-        // Shutdown functions run in the order they were registered, and this
-        // one is registered before the SDK's fatal reporter and most of the
-        // host's. One registered during shutdown goes to the end of the line.
-        register_shutdown_function(function (): void {
-            register_shutdown_function($this->flushOnShutdown(...));
-        });
+        $this->flushWhenProcessShutsDown();
     }
 
     /**
@@ -193,7 +197,8 @@ final class Ranetrace
 
     /**
      * Install the exception and fatal-shutdown handlers, chaining the exception
-     * handler the host already registered. No error handler is installed: see
+     * handler the host already registered. A process has one set of them: the
+     * instance that registered last reports. No error handler is installed: see
      * {@see ErrorReporter::register()}.
      */
     public function registerErrorHandlers(): void
@@ -291,6 +296,41 @@ final class Ranetrace
         $this->http = $http;
 
         return $this;
+    }
+
+    /**
+     * Take the place of an earlier instance with the same buffer, which then
+     * has nothing left to do and can be freed. A process that builds the SDK
+     * again for every job it handles keeps one instance and one shutdown
+     * function this way.
+     */
+    private function flushWhenProcessShutsDown(): void
+    {
+        $target = implode("\0", [$this->config->key(), $this->config->baseUrl(), $this->config->bufferPath()]);
+
+        if (isset(self::$shutdownFlushes[$target])) {
+            self::$shutdownFlushes[$target]->shutdownFlushPending = false;
+        }
+
+        $this->shutdownFlushPending = true;
+        self::$shutdownFlushes[$target] = $this;
+
+        if (self::$isShutdownFunctionRegistered) {
+            return;
+        }
+
+        self::$isShutdownFunctionRegistered = true;
+
+        // Shutdown functions run in the order they were registered, and this
+        // one is registered before the SDK's fatal reporter and most of the
+        // host's. One registered during shutdown goes to the end of the line.
+        register_shutdown_function(static function (): void {
+            register_shutdown_function(static function (): void {
+                foreach (self::$shutdownFlushes as $ranetrace) {
+                    $ranetrace->flushOnShutdown();
+                }
+            });
+        });
     }
 
     private function flushOnShutdown(): void
