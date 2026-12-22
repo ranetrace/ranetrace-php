@@ -49,6 +49,8 @@ final class InternalLogger implements Diagnostics
      */
     private bool $pruned = false;
 
+    private bool $settingsChecked = false;
+
     public function __construct(private readonly Config $config) {}
 
     /**
@@ -126,6 +128,50 @@ final class InternalLogger implements Diagnostics
             $this->writeToStderr($level, $message, $context, null);
         } catch (Throwable $failure) {
             $this->writeToStderr($level, $message, $context, $failure);
+        }
+    }
+
+    /**
+     * Say which on/off settings are off because of what they hold. Called by
+     * what every process of the SDK passes, a run or a capture, and written
+     * once a day: a file in the buffer directory carries the day, since a web
+     * application is a new process for every request.
+     *
+     * A setting that switched this logger itself off by accident is said on
+     * stderr.
+     */
+    public function warnAboutSettings(): void
+    {
+        if ($this->settingsChecked) {
+            return;
+        }
+
+        $this->settingsChecked = true;
+        $unread = $this->config->unreadSwitches();
+        $isLoggerUnread = isset($unread['internal_logging.enabled']) || isset($unread['RANETRACE_INTERNAL_LOGGING_ENABLED']);
+
+        if ($unread === [] || (! $this->isEnabled() && ! $isLoggerUnread)) {
+            return;
+        }
+
+        // Named after what was found, because a cron job and a web process can
+        // have an environment of their own.
+        $file = sprintf('%s/settings-%s.warned', $this->directory(), hash('crc32b', serialize($unread)));
+        $today = (new DateTimeImmutable)->format('Y-m-d');
+
+        if ((is_file($file) && $this->quietly(fn (): mixed => file_get_contents($file)) === $today)
+            || ! BufferDirectory::ensure($this->config)
+            || ! JsonFile::writeEncoded($file, $today)) {
+            return;
+        }
+
+        foreach ($unread as $name => $value) {
+            $message = 'A setting is off because its value is not true, false, 1 or 0';
+            $context = ['setting' => $name, 'value' => $value];
+
+            $isLoggerUnread
+                ? $this->writeToStderr('warning', $message, $context, null)
+                : $this->warning($message, $context);
         }
     }
 

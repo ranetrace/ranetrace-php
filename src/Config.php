@@ -82,6 +82,11 @@ final class Config
     private ?string $configuredProjectRoot = null;
 
     /**
+     * @var array<string, string>
+     */
+    private array $unreadSwitches = [];
+
+    /**
      * @param  array<string, mixed>  $config  Nested config array; anything absent falls back to env, then to the default.
      *
      * @throws InvalidArgumentException When `key` is not a string or `user_resolver` is not callable.
@@ -110,7 +115,7 @@ final class Config
             self::setDot(
                 $this->values,
                 $dotKey,
-                $raw === null ? $definition['default'] : $this->coerce($raw, $definition['type'], $dotKey),
+                $raw === null ? $definition['default'] : $this->coerce($raw, $definition['type'], $dotKey, $definition['env']),
             );
         }
 
@@ -215,6 +220,22 @@ final class Config
     public function formerBufferPath(): ?string
     {
         return $this->key() !== '' && $this->bufferPath() === $this->defaultBufferPath() ? self::sharedBufferPath() : null;
+    }
+
+    /**
+     * The on/off settings that hold something else than true, false, 1 or 0,
+     * which turns them off: what each one holds, under the name the host gave
+     * it, a dot key or an environment variable. They are kept here for
+     * {@see Support\InternalLogger::warnAboutSettings()}, because a logger is
+     * built from a configuration that is already read.
+     *
+     * @internal
+     *
+     * @return array<string, string>
+     */
+    public function unreadSwitches(): array
+    {
+        return $this->unreadSwitches;
     }
 
     /**
@@ -411,23 +432,6 @@ final class Config
         };
     }
 
-    private static function toBool(mixed $value): mixed
-    {
-        if (is_bool($value)) {
-            return $value;
-        }
-
-        if ($value === 1 || $value === '1') {
-            return true;
-        }
-
-        if ($value === 0 || $value === '0') {
-            return false;
-        }
-
-        return $value;
-    }
-
     private static function toArray(mixed $value): mixed
     {
         if (is_array($value)) {
@@ -528,9 +532,11 @@ final class Config
      * the rule for it and the Laravel SDK hands that reader the value raw: see
      * {@see JavaScript\IgnoredErrors::patterns()}.
      *
+     * @param  ?string  $variable  The environment variable it came from, if it did.
+     *
      * @throws InvalidArgumentException
      */
-    private function coerce(mixed $value, string $type, string $dotKey): mixed
+    private function coerce(mixed $value, string $type, string $dotKey, ?string $variable = null): mixed
     {
         if ($type === 'as-configured') {
             return $value;
@@ -573,7 +579,7 @@ final class Config
         }
 
         return match ($type) {
-            'bool' => self::toBool($value),
+            'bool' => $this->toBool($value, $variable ?? $dotKey),
             'int' => is_numeric($value) ? (int) $value : $value,
             'float' => is_numeric($value) ? (float) $value : $value,
             'string' => is_scalar($value) ? (string) $value : $value,
@@ -582,6 +588,27 @@ final class Config
             'array' => self::toArray($value),
             default => $value,
         };
+    }
+
+    /**
+     * True, false, 1 and 0, and off for anything else, so that a word this SDK
+     * does not know never starts a capture. A blank value says nothing and is
+     * off without a warning.
+     */
+    private function toBool(mixed $value, string $name): bool
+    {
+        if (in_array($value, [true, 1, '1'], true)) {
+            return true;
+        }
+
+        if (in_array($value, [false, 0, '0', null], true) || (is_string($value) && mb_trim($value, encoding: 'UTF-8') === '')) {
+            return false;
+        }
+
+        // Cut short, since a value in the wrong variable can be a secret.
+        $this->unreadSwitches[$name] = is_scalar($value) ? mb_substr((string) $value, 0, 20, 'UTF-8') : get_debug_type($value);
+
+        return false;
     }
 
     /**

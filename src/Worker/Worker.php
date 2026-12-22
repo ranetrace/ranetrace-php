@@ -114,6 +114,8 @@ final class Worker
     public function run(?string $type = null): void
     {
         try {
+            $this->log->warnAboutSettings();
+
             $types = $this->resolveTypes($type);
 
             if ($types === []) {

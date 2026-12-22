@@ -187,6 +187,15 @@ it('sends what is captured while the process shuts down from that same process',
     ],
 ]);
 
+it('says why nothing is captured when the master switch holds a word it does not read', function (): void {
+    $directory = tempDirectory().'/not-created-yet';
+
+    $result = runPhp(shutdownFlushCommand(), [...flushEnvironment($directory), 'RANETRACE_ENABLED' => 'on']);
+
+    expect($result['status'])->toBe(0)
+        ->and(internalLogContents($directory))->toContain('{"setting":"RANETRACE_ENABLED","value":"on"}');
+});
+
 it('leaves the buffer alone on shutdown when the flush is disabled', function (): void {
     $directory = tempDirectory();
     spoolItem($directory);

@@ -204,3 +204,53 @@ test('it writes nothing, not even to stderr, in a process that may not create th
 
     expect(logContents($directory))->toContain('this lands');
 });
+
+test('it names a setting that is off because of a word it does not read, once a day', function (): void {
+    withEnv('RANETRACE_LOGGING_ENABLED', 'on');
+    $directory = tempDirectory();
+
+    foreach (range(1, 3) as $process) {
+        loggerIn($directory, ['enabled' => 'yes'])->warnAboutSettings();
+    }
+
+    $line = 'WARNING: A setting is off because its value is not true, false, 1 or 0';
+
+    expect(mb_substr_count(logContents($directory), $line))->toBe(2)
+        ->and(logContents($directory))
+        ->toContain($line.' {"setting":"enabled","value":"yes"}')
+        ->toContain($line.' {"setting":"RANETRACE_LOGGING_ENABLED","value":"on"}');
+
+    file_put_contents((glob($directory.'/settings-*.warned') ?: [])[0], '2026-01-01');
+    loggerIn($directory, ['enabled' => 'yes'])->warnAboutSettings();
+
+    expect(mb_substr_count(logContents($directory), $line))->toBe(4);
+});
+
+test('it writes nothing about settings that were read', function (): void {
+    $directory = tempDirectory();
+
+    loggerIn($directory, ['enabled' => 'false', 'errors' => ['enabled' => '']])->warnAboutSettings();
+
+    expect(glob($directory.'/*'))->toBe([]);
+});
+
+test('it names the setting that switched it off by accident on stderr', function (): void {
+    $errorLog = captureErrorLog();
+    $directory = tempDirectory();
+
+    foreach (range(1, 2) as $process) {
+        loggerIn($directory, ['internal_logging' => ['enabled' => 'on']])->warnAboutSettings();
+    }
+
+    expect(mb_substr_count((string) file_get_contents($errorLog), '{"setting":"internal_logging.enabled","value":"on"}'))->toBe(1);
+});
+
+test('it says nothing about settings when it was switched off', function (): void {
+    $errorLog = captureErrorLog();
+    $directory = tempDirectory();
+
+    loggerIn($directory, ['enabled' => 'on', 'internal_logging' => ['enabled' => false]])->warnAboutSettings();
+
+    expect(glob($directory.'/*'))->toBe([])
+        ->and(is_file($errorLog) ? (string) file_get_contents($errorLog) : '')->toBe('');
+});

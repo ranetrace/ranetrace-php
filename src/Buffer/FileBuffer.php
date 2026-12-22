@@ -120,6 +120,8 @@ final class FileBuffer implements BufferInterface
             return true;
         }
 
+        $this->log->warnAboutSettings();
+
         $lines = $this->encode($type, $items);
 
         if ($lines === null || ! $this->ensureDirectory()) {

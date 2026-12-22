@@ -191,6 +191,41 @@ test('the fingerprint salt keeps the whitespace around it', function (): void {
     expect((new Config)->get('fingerprint_salt'))->toBe(' salt ');
 });
 
+test('an on/off setting reads true, false, 1 and 0 and is off for anything else', function (mixed $value, bool $expected, array $unread): void {
+    $config = new Config(['errors' => ['enabled' => $value]]);
+
+    expect($config->get('errors.enabled'))->toBe($expected)
+        ->and($config->unreadSwitches())->toBe($unread === [] ? [] : ['errors.enabled' => $unread[0]]);
+
+    if (! is_string($value)) {
+        return;
+    }
+
+    withEnv('RANETRACE_ERRORS_ENABLED', $value);
+
+    expect((new Config)->get('errors.enabled'))->toBe($expected)
+        ->and((new Config)->unreadSwitches())->toBe($unread === [] ? [] : ['RANETRACE_ERRORS_ENABLED' => $unread[0]]);
+})->with([
+    'true' => [true, true, []],
+    'the word true' => ['true', true, []],
+    'the word true in another case' => ['TRUE', true, []],
+    '1' => ['1', true, []],
+    'the number 1' => [1, true, []],
+    'false' => [false, false, []],
+    'the word false in another case' => ['False', false, []],
+    '0' => ['0', false, []],
+    'the number 0' => [0, false, []],
+    'blank' => ['', false, []],
+    'only spaces' => ['  ', false, []],
+    'null' => [null, false, []],
+    'on' => ['on', false, ['on']],
+    'yes' => ['yes', false, ['yes']],
+    'off' => ['off', false, ['off']],
+    'another number' => [2, false, ['2']],
+    'something that is no word' => [[], false, ['array']],
+    'a value that may be a secret' => ['rt_live_0123456789abcdef0123456789', false, ['rt_live_0123456789ab']],
+]);
+
 test('list-valued keys accept a comma separated environment variable', function (): void {
     withEnv('RANETRACE_SCRUBBING_EXTRA_KEYS', 'x_signature, internal_seed');
     withEnv('RANETRACE_JAVASCRIPT_ERRORS_ALLOWED_ORIGINS', 'https://a.test,https://b.test');

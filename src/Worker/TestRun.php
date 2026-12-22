@@ -61,6 +61,8 @@ final class TestRun
 
     public function run(): TestReport
     {
+        $this->log->warnAboutSettings();
+
         $key = $this->config->key();
         $masterSwitchOn = $this->config->get('enabled') === true;
 
