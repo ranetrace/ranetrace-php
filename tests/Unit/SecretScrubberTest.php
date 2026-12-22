@@ -178,6 +178,26 @@ test('it keeps a token count and still redacts every other value under its name'
         ->toBe('https://a.test/x?max_tokens=4096&api_tokens=[REDACTED]&token=[REDACTED]');
 });
 
+test('a name that ends in a token count keeps a plain whole number', function (): void {
+    $counts = ['promptTokenCount' => 12, 'candidatesTokenCount' => 345, 'totalTokenCount' => 0, 'prompt_token_count' => 12, 'TOTAL_TOKEN_COUNT' => 357];
+    $redacted = [
+        'promptTokenCount' => '12',
+        'totalTokenCount' => 1234567890123,
+        'prompt_token_count' => -1,
+        'token_count_code' => 123456,
+        'accountToken' => 123456,
+        'passwordTokenCount' => 12,
+    ];
+    $json = '{"usageMetadata":{"promptTokenCount":12,"candidatesTokenCount": 345,"prompt_token_count":0}}';
+
+    expect(scrubber()->scrubDeep(['usage' => $counts]))->toBe(['usage' => $counts])
+        ->and(scrubber()->scrub($redacted))->toBe(array_fill_keys(array_keys($redacted), '[REDACTED]'))
+        ->and(scrubber()->scrubString($json))->toBe($json)
+        ->and(scrubSourceLine("'totalTokenCount' => 4_096,"))->toBe("'totalTokenCount' => 4_096,")
+        ->and(scrubber()->scrubString('promptTokenCount=12ab total_token_count: "12" tokenCounter=12'))
+        ->toBe('promptTokenCount=[REDACTED] total_token_count: "[REDACTED]" tokenCounter=[REDACTED]');
+});
+
 test('it redacts a value in json that is inside a json string', function (string $text, string $expected): void {
     expect(scrubber()->scrubString($text))->toBe($expected);
 })->with([

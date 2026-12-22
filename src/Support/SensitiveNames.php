@@ -37,9 +37,9 @@ final readonly class SensitiveNames
      * API counts them, rather than a token. The name alone cannot say:
      * `user_tokens` can hold either. So two things are asked:
      *
-     * - The name ends in `_tokens`, `-tokens` or `Tokens`, or is `token_count`
-     *   or `tokenCount`, and holds no sensitive fragment but `token`. Under a
-     *   single `token` a number can be a login code.
+     * - The name ends in `_tokens`, `-tokens` or `Tokens`, or in `token_count`
+     *   or `TokenCount` as a word of its own, and holds no sensitive fragment
+     *   but `token`. Under a single `token` a number can be a login code.
      * - The value is a whole number, an integer in data and bare digits in
      *   text. A string of digits in data, or digits in quotes, is what a
      *   secret would be too. So is a number with a leading zero, or one of
@@ -66,7 +66,7 @@ final readonly class SensitiveNames
         // The longest ending asked for is `.token_count`, so no name is read whole.
         $ending = mb_substr($name, -12, null, '8bit');
 
-        if (preg_match('/^(?:.*[_\-](?i:tokens)|.*[a-z0-9]Tokens|(?:.*\.)?(?:(?i:token_count)|tokenCount))$/Ds', $ending) !== 1) {
+        if (preg_match('/^(?:.*[_\-](?i:tokens)|.*[a-z0-9]Tokens|(?:.*[_.])?(?i:token_count)|(?:.*\.)?tokenCount|(?:.*[a-z0-9])?TokenCount)$/Ds', $ending) !== 1) {
             return false;
         }
 
