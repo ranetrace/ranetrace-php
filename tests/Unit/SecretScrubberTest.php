@@ -276,6 +276,39 @@ test('an xml element that holds a secret over several lines is redacted', functi
         ->toBe("<privateKey>[REDACTED]</privateKey>\n<id>7</id>");
 });
 
+test('what an xml element holds is redacted when its angle brackets are escaped', function (string $text, string $expected): void {
+    expect(scrubber()->scrubString($text))->toBe($expected)
+        ->and(scrubSourceLine($text))->toBe($expected);
+})->with([
+    'as entities' => [
+        '&lt;user&gt;&lt;name&gt;Bob&lt;/name&gt;&lt;password&gt;S3 &amp; cr3t&lt;/password&gt;&lt;/user&gt;',
+        '&lt;user&gt;&lt;name&gt;Bob&lt;/name&gt;&lt;password&gt;[REDACTED]&lt;/password&gt;&lt;/user&gt;',
+    ],
+    'as entities, with an attribute and an element inside it' => [
+        '&lt;credentials type=&quot;a&quot;&gt;&lt;user&gt;bob&lt;/user&gt;&lt;/credentials&gt; sent',
+        '&lt;credentials type=&quot;a&quot;&gt;[REDACTED]&lt;/credentials&gt; sent',
+    ],
+    'as json escapes' => ['{"xml":"\\u003Cpassword\\u003ES3cr3t\\u003C/password\\u003E","id":7}', '{"xml":"\\u003Cpassword\\u003E[REDACTED]\\u003C/password\\u003E","id":7}'],
+    'as json escapes in lower case, with an escaped slash' => [
+        '{"xml":"\\u003cwsse:Password\\u003eS3cr3t\\u003c\\/wsse:Password\\u003e"}',
+        '{"xml":"\\u003cwsse:Password\\u003e[REDACTED]\\u003c\\/wsse:Password\\u003e"}',
+    ],
+    'as json escapes inside json' => ['"{\\"xml\\":\\"\\\\u003Ctoken\\\\u003ES3cr3t\\\\u003C/token\\\\u003E\\"}"', '"{\\"xml\\":\\"\\\\u003Ctoken\\\\u003E[REDACTED]\\\\u003C/token\\\\u003E\\"}"'],
+    'cut short' => ['&lt;user&gt; &lt;password&gt;S3cr3t', '&lt;user&gt; &lt;password&gt;[REDACTED]'],
+    'cut short, behind an attribute' => ['<user><password type="x">S3cr3t', '<user><password type="x">[REDACTED]'],
+]);
+
+test('escaped angle brackets without a secret in them stay readable', function (string $text): void {
+    expect(scrubber()->scrubString($text))->toBe($text)
+        ->and(scrubSourceLine($text))->toBe($text);
+})->with([
+    'a placeholder and a generic type' => ['Usage: deploy &lt;token&gt; [--force]. Expected array&lt;AccessToken&gt;, given null.'],
+    'the same as json escapes' => ['"Usage: deploy \\u003Ctoken\\u003E [--force]. Expected array\\u003CAccessToken\\u003E, given null."'],
+    'an empty element, a closed one and a count' => ['&lt;token&gt;&lt;/token&gt;&lt;token/&gt;&lt;max_tokens&gt;4096&lt;/max_tokens&gt;'],
+    'other elements' => ['&lt;name&gt;Bob&lt;/name&gt; \\u003Cid\\u003E7\\u003C/id\\u003E'],
+    'a comparison in prose' => ['The password length must be &gt; 8 and &lt; 64, the token count &lt;= 5.'],
+]);
+
 test('it keeps a token count in text and in source', function (string $text): void {
     expect(scrubber()->scrubString($text))->toBe($text)
         ->and(scrubber()->scrubSource([$text]))->toBe([$text]);
@@ -2545,6 +2578,12 @@ test('scrubString stays linear on long runs of word characters', function (Closu
         fn (int $scale): array => [
             str_repeat("'token', (", 2_500 * $scale),
             str_repeat("'token', (", 2_500 * $scale),
+        ],
+    ],
+    'escaped elements that are never closed' => [
+        fn (int $scale): array => [
+            str_repeat('&lt;token&gt; \\u003Ctoken a', 750 * $scale),
+            str_repeat('&lt;token&gt; \\u003Ctoken a', 750 * $scale),
         ],
     ],
     'fragment leading the run' => [
