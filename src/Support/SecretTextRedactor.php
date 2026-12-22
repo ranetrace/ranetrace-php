@@ -1257,18 +1257,14 @@ final class SecretTextRedactor
             return $quoted === null ? null : [$scheme.$quoted[0], $quoted[1], $quoted[2]];
         }
 
-        if ($first === '\\') {
-            $escaped = $this->redactEscapedValue($text, $start);
+        $escaped = match ($first) {
+            '\\' => $this->redactEscapedValue($text, $start),
+            '&' => $this->redactEntityQuotedValue($text, $start),
+            default => null,
+        };
 
-            if ($escaped !== null) {
-                return [$scheme.$escaped[0], $escaped[1], null];
-            }
-        }
-
-        $entityQuoted = $first === '&' ? $this->redactEntityQuotedValue($text, $start) : null;
-
-        if ($entityQuoted !== null) {
-            return [$scheme.$entityQuoted[0], $entityQuoted[1], null];
+        if ($escaped !== null) {
+            return [$scheme.$escaped[0], $escaped[1], null];
         }
 
         if (! $readsCode) {
@@ -1297,7 +1293,9 @@ final class SecretTextRedactor
             return [$scheme.SecretScrubber::REDACTION.$code, $end, $open];
         }
 
-        return $this->redactBareValue($text, $start, $scheme);
+        $bareLength = strcspn($text, self::BARE_VALUE_STOPS, $start);
+
+        return $bareLength === 0 ? null : [$scheme.SecretScrubber::REDACTION, $start + $bareLength, null];
     }
 
     /**
@@ -1458,23 +1456,6 @@ final class SecretTextRedactor
             && $text[$offset - 1] === '='
             && strspn($text, " \t\r\n.,;)]}", $offset + 1) === 0
             && isset($text[$offset + 1]);
-    }
-
-    /**
-     * A bare token at $offset redacted whole behind $scheme, or null when
-     * there is none.
-     *
-     * @return array{0: string, 1: int, 2: null}|null
-     */
-    private function redactBareValue(string $text, int $offset, string $scheme): ?array
-    {
-        $bareLength = strcspn($text, self::BARE_VALUE_STOPS, $offset);
-
-        if ($bareLength === 0) {
-            return null;
-        }
-
-        return [$scheme.SecretScrubber::REDACTION, $offset + $bareLength, null];
     }
 
     /**
