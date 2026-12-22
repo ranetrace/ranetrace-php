@@ -1189,6 +1189,40 @@ test('the list behind a sensitive column and in is redacted', function (string $
     'prose' => ['Unexpected token in (line 12)', 'Unexpected token in (line 12)'],
 ]);
 
+test('only what is known to be a placeholder stays under a sensitive column', function (string $column, string $values, bool $stays): void {
+    $kept = $stays ? $values : '[REDACTED]';
+
+    expect(scrubber()->scrubString("select * from t where {$column} in ({$values}) limit 1"))->toBe("select * from t where {$column} in ({$kept}) limit 1")
+        ->and(scrubber()->scrubString("insert into t (id, {$column}) values (1, {$values}) returning id"))->toBe("insert into t (id, {$column}) values (1, {$kept}) returning id");
+})->with([
+    'a question mark' => ['token', '?', true],
+    'a number' => ['token', '$1', true],
+    'the highest number' => ['token', '$999', true],
+    'the name of the column' => ['token', ':token', true],
+    'a name that starts with that of the column' => ['token', ':token_0', true],
+    'the same behind an at sign, in another case' => ['`Token`', '@TOKEN_0', true],
+    'the column behind its table' => ['t.api_token', ':api_token_1', true],
+    'the column behind its table, both in quotes' => ['"t"."api_token"', ':api_token_1', true],
+    'the parameter of a driver' => ['[token]', '@p0', true],
+    'a secret that starts with a dollar sign' => ['token', '$S3cr3t', false],
+    'a number of four digits' => ['token', '$1234', false],
+    'a number that no placeholder has' => ['token', '$007', false],
+    'a secret that starts with a colon' => ['token', ':S3cr3t', false],
+    'a secret that starts with an at sign' => ['token', '@S3cr3t', false],
+    'a name that starts with that of the table' => ['tokens.secret', ':tokens_0', false],
+    'a name that goes on after the parameter of a driver' => ['token', '@p0S3cr3t', false],
+    'a placeholder with more behind it' => ['token', ':token_0-S3cr3t', false],
+    'a column whose name ends in a dot' => ['`token.`', ':S3cr3t', false],
+]);
+
+test('a list behind a sensitive column and in stays only when all of it is placeholders', function (string $list, string $expected): void {
+    expect(scrubber()->scrubString("where `token` in ({$list}) and `id` = 1"))->toBe("where `token` in ({$expected}) and `id` = 1");
+})->with([
+    'placeholders of every kind' => ['?, $2, :token_0, @p0', '?, $2, :token_0, @p0'],
+    'a secret among them' => [':token_0, @p0, :S3cr3t', '[REDACTED]'],
+    'a secret first' => ['$S3cr3t, ?', '[REDACTED]'],
+]);
+
 test('scrubSource redacts the values of a sql statement and keeps its placeholders and variables', function (string $line, string $expected): void {
     expect(scrubSourceLine($line))->toBe($expected);
 })->with([
@@ -1197,6 +1231,7 @@ test('scrubSource redacts the values of a sql statement and keeps its placeholde
     'variables' => ['$sql = "insert into users (email, password) values ($email, {$user->hash})";', '$sql = "insert into users (email, password) values ($email, {$user->hash})";'],
     'literals' => ["\$sql = \"insert into users (email, password) values ('a@b.test', 'S3cr3t')\";", "\$sql = \"insert into users (email, password) values ('a@b.test', '[REDACTED]')\";"],
     'an in list' => ["->whereRaw(\"token in ('S3cr3t')\")", '->whereRaw("token in ([REDACTED])")'],
+    'an in list of placeholders with any name' => ['->whereRaw("token in (:first, @second, $third)")', '->whereRaw("token in (:first, @second, $third)")'],
 ]);
 
 test('the values a postgres constraint names in its detail are redacted under a sensitive column', function (string $text, string $expected): void {
@@ -2754,6 +2789,12 @@ test('scrubString stays linear on long runs of word characters', function (Closu
         fn (int $scale): array => [
             '`token` in ('.str_repeat(')', 12_500 * $scale).'x',
             '`token` in ('.str_repeat(')', 12_500 * $scale).'x',
+        ],
+    ],
+    'an in list of placeholders with a secret behind them' => [
+        fn (int $scale): array => [
+            '`token` in ('.str_repeat(':token_0, @p0, ', 2_500 * $scale).':S3cr3t)',
+            '`token` in ([REDACTED])',
         ],
     ],
     'postgres details that never end' => [

@@ -89,6 +89,9 @@ final class SecretSqlRedactor
 
     private const string NESTED_BRACKETS = '(?:[^()]++|\((?:[^()]++|\((?:[^()]++|\([^()]*+\))*+\))*+\))*+';
 
+    /** A placeholder without a name, `?` or `$1` to `$999`. */
+    private const string UNNAMED_PLACEHOLDER = '(?:\?|\$[1-9]\d{0,2}+)';
+
     /** The `)` that ends the values of a Postgres detail, which can hold one themselves. */
     private const string KEY_DETAIL_END = '~\)(?= (?:already exists|is (?:not present|still referenced|duplicated)\b|conflicts with )|\.(?:[\s"\'\\\\]|$))~D';
 
@@ -208,7 +211,7 @@ final class SecretSqlRedactor
                 : null;
 
             // Rows of placeholders hold nothing, whatever the text goes on with.
-            $valuesStart += mb_strlen($this->matchAt('/(*NO_START_OPT)\G(?:\((?:\s*+(?:\?|\$\d{1,3}+)\s*+,?+)++\)\s*+(?:,\s*+)?+)++/', $text, $valuesStart), '8bit');
+            $valuesStart += mb_strlen($this->matchAt('/(*NO_START_OPT)\G(?:\((?:\s*+'.self::UNNAMED_PLACEHOLDER.'\s*+,?+)++\)\s*+(?:,\s*+)?+)++/', $text, $valuesStart), '8bit');
 
             $redacted .= mb_substr($text, $offset, $valuesStart - $offset, '8bit');
             $offset = $valuesStart;
@@ -389,9 +392,10 @@ final class SecretSqlRedactor
 
     /**
      * One value of a list, redacted when its column is sensitive or when it
-     * has none. A placeholder (`?`, `$1`, or the column's name behind a `:` or
-     * `@`, any name without a column) holds nothing and stays, and in source
-     * so does a variable.
+     * has none. A placeholder holds nothing and stays: what
+     * {@see holdsOnlyPlaceholders()} says is one, and without a column any
+     * name behind a `:` or `@`. In source only the exact name of the column is
+     * one behind those, and a variable stays as well.
      *
      * @throws UnexpectedValueException when PCRE gives up
      */
@@ -402,9 +406,10 @@ final class SecretSqlRedactor
         if ($bare === ''
             || ($column === null
                 ? $this->matchAt('/\G[:@][A-Za-z_]\w*+$/D', $bare, 0) !== ''
-                : ! $this->names->matches($column) || $this->names->isWrittenTokenCount($column, $bare) || in_array($bare, [':'.$column, '@'.$column], true))
-            || $this->matchAt('/\G(?:\?|\$\d{1,3}+)$/D', $bare, 0) !== ''
-            || ($readsCode && $this->isVariable($bare))) {
+                : ! $this->names->matches($column) || $this->names->isWrittenTokenCount($column, $bare))
+            || ($readsCode
+                ? in_array($bare, [':'.$column, '@'.$column], true) || $this->matchAt('/\G(?:\?|\$\d{1,3}+)$/D', $bare, 0) !== '' || $this->isVariable($bare)
+                : $this->holdsOnlyPlaceholders($bare, $column ?? ''))) {
             return $value;
         }
 
@@ -453,9 +458,11 @@ final class SecretSqlRedactor
             $redacted .= mb_substr($text, $offset, $listStart - $offset, '8bit');
             $offset = $listStart;
 
+            $column = $this->sensitiveColumnBefore($text, $start);
+
             // A subquery holds no values itself, and its end is not looked for,
             // because one can stand in another to any depth.
-            if (! $this->namesSensitiveColumn($text, $start) || $this->matchAt('/(*NO_START_OPT)\G\s*+select\b/i', $text, $listStart) !== '') {
+            if ($column === null || $this->matchAt('/(*NO_START_OPT)\G\s*+select\b/i', $text, $listStart) !== '') {
                 continue;
             }
 
@@ -469,7 +476,7 @@ final class SecretSqlRedactor
 
             $list = mb_substr($text, $listStart, $end - $listStart, '8bit');
 
-            if ($this->holdsNoValue($list, $readsCode)) {
+            if ($this->holdsNoValue($list, $column, $readsCode)) {
                 continue;
             }
 
@@ -481,12 +488,12 @@ final class SecretSqlRedactor
     }
 
     /**
-     * Whether the `in` at $offset follows a sensitive column: a name in the
-     * quotes a database puts around one, or a bare one right behind a word of
-     * a condition, a bracket or the quote a condition starts with, since
-     * `token in (` is ordinary prose as well.
+     * The sensitive column the `in` at $offset follows, or null when it
+     * follows none: a name in the quotes a database puts around one, or a bare
+     * one right behind a word of a condition, a bracket or the quote a
+     * condition starts with, since `token in (` is ordinary prose as well.
      */
-    private function namesSensitiveColumn(string $text, int $offset): bool
+    private function sensitiveColumnBefore(string $text, int $offset): ?string
     {
         $end = $this->blanksBefore($text, $offset);
 
@@ -505,24 +512,26 @@ final class SecretSqlRedactor
         }
 
         $start = $this->wordStart($text, $end);
+        $column = mb_substr($text, $start, $end - $start, '8bit');
 
-        if (! $this->names->matches(mb_substr($text, $start, $end - $start, '8bit'))) {
-            return false;
+        if (! $this->names->matches($column)) {
+            return null;
         }
 
         if ($quoted) {
-            return true;
+            return $column;
         }
 
         $before = $this->blanksBefore($text, $start);
 
         if ($before > 0 && str_contains('("\'', $text[$before - 1])) {
-            return true;
+            return $column;
         }
 
         $wordStart = $this->wordStart($text, $before);
+        $word = mb_strtolower(mb_substr($text, $wordStart, $before - $wordStart, '8bit'), '8bit');
 
-        return in_array(mb_strtolower(mb_substr($text, $wordStart, $before - $wordStart, '8bit'), '8bit'), ['where', 'and', 'or', 'on'], true);
+        return in_array($word, ['where', 'and', 'or', 'on'], true) ? $column : null;
     }
 
     /**
@@ -552,17 +561,47 @@ final class SecretSqlRedactor
     }
 
     /**
-     * Whether an `in` list holds only placeholders, or in source a variable.
+     * Whether the `in` list of $column holds only placeholders, which in
+     * source have any name, or in source a variable.
      *
      * @throws UnexpectedValueException when PCRE gives up
      */
-    private function holdsNoValue(string $list, bool $readsCode): bool
+    private function holdsNoValue(string $list, string $column, bool $readsCode): bool
     {
         $list = mb_trim($list, " \t\r\n", '8bit');
 
-        return $list === ''
-            || $this->matchAt('/\G(?:(?:\?|[$:@]\w++)\s*+(?:,\s*+|$))++$/D', $list, 0) !== ''
-            || ($readsCode && $this->isVariable($list));
+        if ($list === '') {
+            return true;
+        }
+
+        return $readsCode
+            ? $this->matchAt('/\G(?:(?:\?|[$:@]\w++)\s*+(?:,\s*+|$))++$/D', $list, 0) !== '' || $this->isVariable($list)
+            : $this->holdsOnlyPlaceholders($list, $column);
+    }
+
+    /**
+     * Whether $list, one value or several, is only placeholders for values of
+     * $column outside source. The bindings are filled in there, and one that
+     * starts with a `:`, `@` or `$` looks like a placeholder. So a name is one
+     * only when it starts with that of the column, `:token_0`, or is what a
+     * driver makes up, `@p0`.
+     *
+     * @throws UnexpectedValueException when PCRE gives up
+     */
+    private function holdsOnlyPlaceholders(string $list, string $column): bool
+    {
+        if ($this->matchAt('/\G(?:(?:'.self::UNNAMED_PLACEHOLDER.'|[:@]\w++)\s*+(?:,\s*+|$))++$/D', $list, 0) === '') {
+            return false;
+        }
+
+        if (preg_match_all('/[:@](?!p\d++(?!\w))\K\w++/i', $list, $names) === false) {
+            throw new UnexpectedValueException(preg_last_error_msg());
+        }
+
+        // Behind its table, `"t"."token"`, the quotes of the two parts are in it.
+        $column = mb_trim(mb_substr($column, (int) mb_strrpos('.'.$column, '.', encoding: '8bit'), null, '8bit'), "\"'`[]\\", '8bit');
+
+        return array_all($names[0], static fn (string $name): bool => $column !== '' && strncasecmp($name, $column, mb_strlen($column, '8bit')) === 0);
     }
 
     /**
