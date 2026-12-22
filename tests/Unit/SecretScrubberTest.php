@@ -761,11 +761,99 @@ test('a backtick-quoted name that is not a sensitive key with a value stays read
         ->and(scrubSourceLine($text))->toBe($text);
 })->with([
     'another column' => ['update `users` set `name` = Bob where `id` = 1'],
-    'a column list' => ['insert into `users` (`email`, `password`) values (a@b.test, x)'],
+    'a column list' => ['insert into `users` (`email`, `password`) values (?, ?)'],
+    'an insert without a sensitive column' => ['insert into `users` (`email`, `name`) values (a@b.test, Bob)'],
     'an unknown column' => ["Unknown column 'x' in 'field list' (SQL: select `password` from `users`)"],
     'a column definition' => ['alter table `users` add `remember_token` varchar(100) null'],
     'a table name' => ['select * from `password_reset_tokens` where `email` = a@b.test'],
     'a name in markdown' => ['Pass the `token` option, or set `expires` = 60.'],
+]);
+
+test('the value of a sensitive column in an insert is redacted by its position', function (string $text, string $expected): void {
+    expect(scrubber()->scrubString($text))->toBe($expected);
+})->with([
+    'the message of a failed query' => [
+        'SQLSTATE[23000]: Duplicate entry (Connection: mysql, SQL: insert into `users` (`email`, `password`, `id`) values (a@b.test, S3cr3t, 7))',
+        'SQLSTATE[23000]: Duplicate entry (Connection: mysql, SQL: insert into `users` (`email`, `password`, `id`) values (a@b.test, [REDACTED], 7))',
+    ],
+    'postgres, with a returning' => [
+        'insert into "users" ("email", "api_token") values (a@b.test, S3cr3t) returning "id"',
+        'insert into "users" ("email", "api_token") values (a@b.test, [REDACTED]) returning "id"',
+    ],
+    'sql server' => [
+        'insert into [users] ([email], [password]) values (a@b.test, S3cr3t)',
+        'insert into [users] ([email], [password]) values (a@b.test, [REDACTED])',
+    ],
+    'several rows' => [
+        'insert ignore into `users` (`password`, `email`) values (S3cr3t, a@b.test), (0th3r, c@d.test) on duplicate key update `email` = values(`email`)',
+        'insert ignore into `users` (`password`, `email`) values ([REDACTED], a@b.test), ([REDACTED], c@d.test) on duplicate key update `email` = values(`email`)',
+    ],
+    'quoted values, one with a comma and a bracket' => [
+        "INSERT INTO users (name, password, city) VALUES ('Bob, (Jr)', 'S3''cr,3t)', 'Oss');",
+        "INSERT INTO users (name, password, city) VALUES ('Bob, (Jr)', '[REDACTED]', 'Oss');",
+    ],
+    'inside json' => [
+        '{"sql":"insert into \\"users\\" (\\"email\\", \\"password\\") values (a@b.test, S3cr3t)","ms":3}',
+        '{"sql":"insert into \\"users\\" (\\"email\\", \\"password\\") values (a@b.test, [REDACTED])","ms":3}',
+    ],
+    'the trace after it' => [
+        "values: insert into `t` (`token`) values (S3cr3t)) in /app/Foo.php:12\nStack trace:\n#0 {main}",
+        "values: insert into `t` (`token`) values ([REDACTED])) in /app/Foo.php:12\nStack trace:\n#0 {main}",
+    ],
+    'a token count' => [
+        'insert into `runs` (`model`, `prompt_tokens`, `token`) values (opus, 4096, 123456)',
+        'insert into `runs` (`model`, `prompt_tokens`, `token`) values (opus, 4096, [REDACTED])',
+    ],
+    'a bracket in the secret' => [
+        'insert into `users` (`email`, `password`) values (a@b.test, S3c)r3t)',
+        'insert into `users` (`email`, `password`) values (a@b.test, [REDACTED])',
+    ],
+]);
+
+test('an insert whose values cannot be matched to its columns loses them all', function (string $text, string $expected): void {
+    expect(scrubber()->scrubString($text))->toBe($expected);
+})->with([
+    'a comma in a value' => [
+        'insert into `logins` (`agent`, `token`) values (Mozilla/5.0 (KHTML, like Gecko), S3cr3t))',
+        'insert into `logins` (`agent`, `token`) values ([REDACTED]))',
+    ],
+    'a comma in one of several rows' => [
+        'insert into `users` (`name`, `password`) values (Bob, S3cr3t), (Ann, 0th,3r) returning "id"',
+        'insert into `users` (`name`, `password`) values ([REDACTED]) returning "id"',
+    ],
+    'more columns than values' => ['insert into `users` (`name`, `password`, `id`) values (Bob, S3cr3t)', 'insert into `users` (`name`, `password`, `id`) values ([REDACTED])'],
+    'a list cut short' => ['insert into `users` (`email`, `password`) values (a@b.test, S3cr', 'insert into `users` (`email`, `password`) values ([REDACTED]'],
+    'no end that reads as one' => ['insert into `users` (`email`, `password`) values (a@b.test, S3) cr3t', 'insert into `users` (`email`, `password`) values ([REDACTED]'],
+    'json in a value' => [
+        'insert into `users` (`meta`, `password`) values ({"note":"(x)","b":1}, S3cr3t))',
+        'insert into `users` (`meta`, `password`) values ([REDACTED]))',
+    ],
+]);
+
+test('the list behind a sensitive column and in is redacted', function (string $text, string $expected): void {
+    expect(scrubber()->scrubString($text))->toBe($expected);
+})->with([
+    'mysql' => ['select * from `users` where `token` in (abc, def)', 'select * from `users` where `token` in ([REDACTED])'],
+    'postgres, negated, and more after it' => [
+        'where "users"."api_token" not in (abc, d)ef) and "id" in (1, 2) limit 1',
+        'where "users"."api_token" not in ([REDACTED]) and "id" in (1, 2) limit 1',
+    ],
+    'without quotes around the name' => ["WHERE t.token IN ('abc', 'def') ORDER BY id", 'WHERE t.token IN ([REDACTED]) ORDER BY id'],
+    'inside json' => ['{"sql":"where \\"token\\" in (abc)"}', '{"sql":"where \\"token\\" in ([REDACTED])"}'],
+    'followed by something else' => ['`token` in (abc) was refused', '`token` in ([REDACTED]) was refused'],
+    'placeholders' => ['where `token` in (?, ?)', 'where `token` in (?, ?)'],
+    'a subquery' => ["where `token` in (select `id` from `x` where `secret` in ('a'))", 'where `token` in (select `id` from `x` where `secret` in ([REDACTED]))'],
+    'prose' => ['Unexpected token in (line 12)', 'Unexpected token in (line 12)'],
+]);
+
+test('scrubSource redacts the values of a sql statement and keeps its placeholders and variables', function (string $line, string $expected): void {
+    expect(scrubSourceLine($line))->toBe($expected);
+})->with([
+    'placeholders' => ["DB::insert('insert into users (email, password) values (?, ?)', [\$email, \$hash]);", "DB::insert('insert into users (email, password) values (?, ?)', [\$email, \$hash]);"],
+    'named placeholders' => ['$sql = "INSERT INTO users (email, password) VALUES (:email, :password)";', '$sql = "INSERT INTO users (email, password) VALUES (:email, :password)";'],
+    'variables' => ['$sql = "insert into users (email, password) values ($email, {$user->hash})";', '$sql = "insert into users (email, password) values ($email, {$user->hash})";'],
+    'literals' => ["\$sql = \"insert into users (email, password) values ('a@b.test', 'S3cr3t')\";", "\$sql = \"insert into users (email, password) values ('a@b.test', '[REDACTED]')\";"],
+    'an in list' => ["->whereRaw(\"token in ('S3cr3t')\")", '->whereRaw("token in ([REDACTED])")'],
 ]);
 
 test('scrubSource reads a backtick-quoted column that ends a line as a key', function (): void {
@@ -2031,6 +2119,42 @@ test('scrubString stays linear on long runs of word characters', function (Closu
 
     expectScrubStaysLinear((string) $this->dataName(), $shape, fn (string $value): string => $scrubber->scrubString($value));
 })->with([
+    'an insert of many rows' => [
+        fn (int $scale): array => [
+            'insert into `t` (`a`, `token`) values '.implode(', ', array_fill(0, 1_000 * $scale, '(1, S3cr3t)')),
+            'insert into `t` (`a`, `token`) values '.implode(', ', array_fill(0, 1_000 * $scale, '(1, [REDACTED])')),
+        ],
+    ],
+    'an insert of closing brackets that end nothing' => [
+        fn (int $scale): array => [
+            'insert into `t` (`token`) values ('.str_repeat(')', 12_500 * $scale).'x',
+            'insert into `t` (`token`) values ([REDACTED]',
+        ],
+    ],
+    'an insert of values that open a quote' => [
+        fn (int $scale): array => [
+            'insert into `t` (`token`) values ('.str_repeat("'x,", 4_000 * $scale),
+            'insert into `t` (`token`) values ([REDACTED]',
+        ],
+    ],
+    'inserts back to back without values' => [
+        fn (int $scale): array => [
+            str_repeat('insert into `t` (`token`) ', 500 * $scale),
+            str_repeat('insert into `t` (`token`) ', 500 * $scale),
+        ],
+    ],
+    'in lists that nothing of a statement follows' => [
+        fn (int $scale): array => [
+            str_repeat('`token` in (a) x ', 750 * $scale),
+            str_repeat('`token` in ([REDACTED]) x ', 750 * $scale),
+        ],
+    ],
+    'an in list of closing brackets' => [
+        fn (int $scale): array => [
+            '`token` in ('.str_repeat(')', 12_500 * $scale).'x',
+            '`token` in ('.str_repeat(')', 12_500 * $scale).'x',
+        ],
+    ],
     'fragment leading the run' => [
         fn (int $scale): array => [
             'token'.str_repeat('a', 12_500 * $scale).'=x',
@@ -3028,8 +3152,8 @@ test('it redacts a password hash wherever it stands', function (string $text, st
         'insert into `users` (`email`, `password`) values (a@b.test, [REDACTED])',
     ],
     'argon2id in the values of an insert' => [
-        'insert into "users" ("email", "password") values (a@b.test, '.ARGON2ID_HASH.', 1)',
-        'insert into "users" ("email", "password") values (a@b.test, [REDACTED], 1)',
+        'insert into "users" ("email", "active", "password") values (a@b.test, 1, '.ARGON2ID_HASH.')',
+        'insert into "users" ("email", "active", "password") values (a@b.test, 1, [REDACTED])',
     ],
     'the older bcrypt prefixes' => [
         str_replace('$2y', '$2a', BCRYPT_HASH).' '.str_replace('$2y', '$2b', BCRYPT_HASH),

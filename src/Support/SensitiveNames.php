@@ -1,0 +1,80 @@
+<?php
+
+declare(strict_types=1);
+
+namespace Ranetrace\Php\Support;
+
+/**
+ * Says of a name found in text whether what it names is a secret, from the
+ * sensitive fragments {@see SecretScrubber} holds.
+ *
+ * @internal
+ */
+final readonly class SensitiveNames
+{
+    /**
+     * A whole number as a count is written, as a pattern for a value in text:
+     * digits without a leading zero, 12 of them at most.
+     */
+    public const string COUNT = '(?:0|[1-9]\d{0,11}+)';
+
+    /**
+     * @param  list<string>  $fragments  The sensitive key fragments, lower case.
+     */
+    public function __construct(
+        private array $fragments,
+    ) {}
+
+    public function matches(string $name): bool
+    {
+        $name = mb_strtolower($name, encoding: 'UTF-8');
+
+        return array_any($this->fragments, static fn (string $fragment): bool => str_contains($name, $fragment));
+    }
+
+    /**
+     * Whether a value under $name is a number of tokens, as a language model
+     * API counts them, rather than a token. The name alone cannot say:
+     * `user_tokens` can hold either. So two things are asked:
+     *
+     * - The name ends in `_tokens`, `-tokens` or `Tokens`, or is `token_count`
+     *   or `tokenCount`, and holds no sensitive fragment but `token`. Under a
+     *   single `token` a number can be a login code.
+     * - The value is a whole number, an integer in data and bare digits in
+     *   text. A string of digits in data, or digits in quotes, is what a
+     *   secret would be too. So is a number with a leading zero, or one of
+     *   more than 12 digits, which no count reaches.
+     */
+    public function isTokenCount(string $name, mixed $value): bool
+    {
+        return is_int($value) && $this->isWrittenTokenCount($name, (string) $value);
+    }
+
+    /**
+     * {@see isTokenCount()} for a value that is known only as text.
+     */
+    public function isWrittenTokenCount(string $name, string $value): bool
+    {
+        return preg_match('/^'.self::COUNT.'$/D', $value) === 1 && $this->nameTokenCount($name);
+    }
+
+    /**
+     * Whether $name is what {@see isTokenCount()} asks of a name.
+     */
+    public function nameTokenCount(string $name): bool
+    {
+        // The longest ending asked for is `.token_count`, so no name is read whole.
+        $ending = mb_substr($name, -12, null, '8bit');
+
+        if (preg_match('/^(?:.*[_\-](?i:tokens)|.*[a-z0-9]Tokens|(?:.*\.)?(?:(?i:token_count)|tokenCount))$/Ds', $ending) !== 1) {
+            return false;
+        }
+
+        $name = mb_strtolower($name, encoding: 'UTF-8');
+
+        return ! array_any(
+            $this->fragments,
+            static fn (string $fragment): bool => $fragment !== 'token' && str_contains($name, $fragment),
+        );
+    }
+}

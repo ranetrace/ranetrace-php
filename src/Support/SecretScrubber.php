@@ -16,7 +16,7 @@ use Throwable;
  * name. The built-in fragment list is always applied and can be extended (never
  * shrunk) via the `scrubbing.extra_keys` config value. A number of tokens under
  * a name such as `max_tokens` is the one value a sensitive name keeps, see
- * {@see SecretTextRedactor::isTokenCount()}.
+ * {@see SensitiveNames::isTokenCount()}.
  *
  * This is the ONE scrubber both SDKs use. What only a framework knows, which
  * path segments its router calls secret, arrives through the `$sensitiveValues`
@@ -130,6 +130,11 @@ final class SecretScrubber implements Scrubber
      * {@see textRedactor()}, built once per instance.
      */
     private ?SecretTextRedactor $textRedactor = null;
+
+    /**
+     * {@see names()}, built once per instance.
+     */
+    private ?SensitiveNames $names = null;
 
     /**
      * The failures {@see reportFailure()} has written to the internal log,
@@ -542,9 +547,8 @@ final class SecretScrubber implements Scrubber
             $rawKey = $equals === false ? $pair : mb_substr($pair, 0, $equals, encoding: 'UTF-8');
 
             $value = $equals === false ? '' : mb_substr($pair, $equals + 1, encoding: 'UTF-8');
-            $count = ctype_digit($value) && (string) (int) $value === $value ? (int) $value : null;
 
-            if ($this->isSensitive(urldecode($rawKey), $fragments) && ! $this->textRedactor()->isTokenCount(urldecode($rawKey), $count)) {
+            if ($this->isSensitive(urldecode($rawKey), $fragments) && ! $this->names()->isWrittenTokenCount(urldecode($rawKey), $value)) {
                 $pairs[$index] = $rawKey.'='.self::REDACTION;
             }
         }
@@ -561,7 +565,7 @@ final class SecretScrubber implements Scrubber
     {
         foreach ($data as $key => $value) {
             if (is_string($key) && $this->isSensitive($key, $fragments)) {
-                if ($this->textRedactor()->isTokenCount($key, $value)) {
+                if ($this->names()->isTokenCount($key, $value)) {
                     continue;
                 }
 
@@ -784,6 +788,11 @@ final class SecretScrubber implements Scrubber
         }
 
         return false;
+    }
+
+    private function names(): SensitiveNames
+    {
+        return $this->names ??= new SensitiveNames($this->sensitiveFragments());
     }
 
     private function textRedactor(): SecretTextRedactor

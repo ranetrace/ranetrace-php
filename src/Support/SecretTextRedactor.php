@@ -56,7 +56,9 @@ use UnexpectedValueException;
  *   kept. `true`, `null`, a number or a constant is a bare token too: it is
  *   redacted, which costs nothing readable and needs no list of literals.
  *   The one exception is a token count, `max_tokens=4096`, see
- *   {@see isTokenCount()}.
+ *   {@see SensitiveNames::isTokenCount()}.
+ * - The values of an SQL insert and of an `in` list stand away from the name
+ *   of their column, see {@see SecretSqlRedactor}.
  *
  * @internal
  *
@@ -487,12 +489,6 @@ final class SecretTextRedactor
         .'|\$argon2id?+\$(?:v=\d++\$)?+m=\d++,t=\d++,p=\d++\$(?:[A-Za-z0-9+/]|\\\\/)++\$(?:[A-Za-z0-9+/]|\\\\/)++~';
 
     /**
-     * A whole number as a count is written, for {@see isTokenCount()}: digits
-     * without a leading zero, 12 of them at most.
-     */
-    private const string COUNT = '(?:0|[1-9]\d{0,11}+)';
-
-    /**
      * {@see anchorPattern()}, built once per instance for each value of
      * {@see $readsCredentialSubclass}.
      *
@@ -521,12 +517,19 @@ final class SecretTextRedactor
      */
     private bool $scrubbingComment = false;
 
+    private readonly SensitiveNames $names;
+
+    private readonly SecretSqlRedactor $sql;
+
     /**
      * @param  list<string>  $fragments  The sensitive key fragments, lower case.
      */
     public function __construct(
         private readonly array $fragments,
-    ) {}
+    ) {
+        $this->names = new SensitiveNames($fragments);
+        $this->sql = new SecretSqlRedactor($this->names);
+    }
 
     /**
      * A free-form string, such as a message, a trace, a log record or a
@@ -535,13 +538,15 @@ final class SecretTextRedactor
      *
      * Private keys and password hashes go before the key pass, which would
      * redact one under a sensitive key only up to the end of its first line or
-     * to its first comma.
+     * to its first comma. The values of an SQL statement go before it as well,
+     * while the brackets around them are as they were.
      *
      * @throws UnexpectedValueException when PCRE gives up
      */
     public function redactString(string $text): string
     {
         $text = $this->redactPasswordHashes($this->redactPrivateKeys($text));
+        $text = $this->sql->redact($text, readsCode: false);
 
         return $this->redactValuesInLine($this->scrubText($text, readsCode: false)[0]);
     }
@@ -587,6 +592,7 @@ final class SecretTextRedactor
         try {
             $lines = array_map($this->redactPasswordHashes(...), $lines);
             $lines = $this->redactHeredocBodies($this->redactPrivateKeyBodies($lines));
+            $lines = array_map(fn (string $line): string => $this->sql->redact($line, readsCode: true), $lines);
             $scrubbed = [];
             $carried = null;
 
@@ -623,28 +629,8 @@ final class SecretTextRedactor
     }
 
     /**
-     * Whether a value under $name is a number of tokens, as a language model
-     * API counts them, rather than a token. The name alone cannot say:
-     * `user_tokens` can hold either. So two things are asked:
-     *
-     * - The name ends in `_tokens`, `-tokens` or `Tokens`, or is `token_count`
-     *   or `tokenCount`, and holds no sensitive fragment but `token`. Under a
-     *   single `token` a number can be a login code.
-     * - The value is a whole number, an integer in data and bare digits in
-     *   text. A string of digits in data, or digits in quotes, is what a
-     *   secret would be too. So is a number with a leading zero, or one of
-     *   more than 12 digits, which no count reaches.
-     */
-    public function isTokenCount(string $name, mixed $value): bool
-    {
-        return is_int($value)
-            && $this->namesTokenCount($name)
-            && $this->matchAt('/\G'.self::COUNT.'$/D', (string) $value, 0) !== '';
-    }
-
-    /**
      * The token count at $offset and the offset just past it, when $anchor is
-     * the key and separator of one, or null. See {@see isTokenCount()}. The
+     * the key and separator of one, or null. See {@see SensitiveNames::isTokenCount()}. The
      * number has to end where a value does, or at the punctuation that ends a
      * sentence, so `4096abc` and `4096.abc` are not one.
      *
@@ -657,30 +643,13 @@ final class SecretTextRedactor
         $nameStart = strspn($anchor, '"\'`');
         $name = mb_substr($anchor, $nameStart, strspn($anchor, self::NAME_CHARACTERS.'.-', $nameStart), '8bit');
 
-        if (! $this->namesTokenCount($name)) {
+        if (! $this->names->nameTokenCount($name)) {
             return null;
         }
 
-        $count = $this->matchAt('/\G'.self::COUNT.'(?=[\s"\',;&)\]}]|[.:!?](?:\s|$)|$)/', $text, $offset);
+        $count = $this->matchAt('/\G'.SensitiveNames::COUNT.'(?=[\s"\',;&)\]}]|[.:!?](?:\s|$)|$)/', $text, $offset);
 
         return $count === '' ? null : [$count, $offset + mb_strlen($count, '8bit'), null];
-    }
-
-    /**
-     * Whether $name is what {@see isTokenCount()} asks of a name.
-     *
-     * @throws UnexpectedValueException when PCRE gives up
-     */
-    private function namesTokenCount(string $name): bool
-    {
-        // The longest ending asked for is `.token_count`, so no name is read whole.
-        $ending = mb_substr($name, -12, null, '8bit');
-        $counts = $this->matchAt('/\G(?:.*[_\-](?i:tokens)|.*[a-z0-9]Tokens|(?:.*\.)?(?:(?i:token_count)|tokenCount))$/Ds', $ending, 0);
-
-        return $counts !== '' && ! array_any(
-            $this->fragments,
-            static fn (string $fragment): bool => $fragment !== 'token' && str_contains(mb_strtolower($name, encoding: 'UTF-8'), $fragment),
-        );
     }
 
     /**
