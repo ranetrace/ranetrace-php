@@ -48,7 +48,7 @@
         }
     },
     "extra_vocabulary": {
-        "note": "The keys the SDKs attach to `extra` on top of whatever the host logged. The canonical source is RanetraceHandler::extra() in ranetrace/ranetrace-php. The Laravel SDK reports the same vocabulary since it moved to the shared log builder; its old `laravel_version` key is retired.",
+        "note": "The keys the SDKs attach to `extra` on top of whatever the host logged. The canonical source is LogItemBuilder::extra() in ranetrace/ranetrace-php. The Laravel SDK reports the same vocabulary since it moved to the shared log builder; its old `laravel_version` key is retired.",
         "keys": {
             "environment": {
                 "type": "string",
