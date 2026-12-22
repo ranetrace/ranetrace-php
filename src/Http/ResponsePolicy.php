@@ -38,6 +38,13 @@ final class ResponsePolicy
     public const int RATE_LIMIT_FLOOR_SECONDS = 60;
 
     /**
+     * The pause reason after a 200 that did not come from the API, such as the
+     * page of a proxy. Nothing says the API ever saw that batch, so it is kept,
+     * as after a server error.
+     */
+    public const string UNRECOGNISED = 'unrecognised';
+
+    /**
      * The message a failed response carries, for the host's diagnostics log
      * only. The matrix above keys off the status, never off this.
      *
@@ -68,7 +75,7 @@ final class ResponsePolicy
         }
 
         return match ($status) {
-            200 => $this->success($body),
+            200 => BatchCounters::areIn($body) ? $this->success($body) : $this->transient(200, self::UNRECOGNISED),
             401 => new BatchOutcome(401, true, false, PauseScope::Everything, self::PAUSE_SECONDS, '401', false),
             403 => new BatchOutcome(403, true, false, PauseScope::Feature, self::PAUSE_SECONDS, '403', false),
             413 => new BatchOutcome(413, false, true, PauseScope::Feature, self::PAUSE_SECONDS, '413', false),
@@ -132,9 +139,9 @@ final class ResponsePolicy
     }
 
     /**
-     * A 500, a network failure, or any status this matrix does not name. All
-     * treated the same: re-buffer, back off, and let the next attempt be the
-     * retry.
+     * A 500, a network failure, a 200 of something else than the API, or any
+     * status this matrix does not name. All treated the same: re-buffer, back
+     * off, and let the next attempt be the retry.
      */
     private function transient(int $status, string $reason): BatchOutcome
     {

@@ -410,7 +410,7 @@ final class Worker
                 'error' => $result['error'] ?? 'Unknown network error',
                 'items_count' => count($items),
             ]),
-            200 => $this->logSuccess($type, $outcome),
+            200 => $this->logOk($type, $items, $outcome),
             401 => $this->log->error('API authentication failed, invalid or revoked API key', [
                 'type' => $type,
                 'message' => ResponsePolicy::errorMessage($data, 'Unauthorized'),
@@ -447,11 +447,19 @@ final class Worker
         };
     }
 
-    private function logSuccess(string $type, BatchOutcome $outcome): void
+    /**
+     * @param  array<int, array{id: string, data: array<string, mixed>, timestamp: int}>  $items
+     */
+    private function logOk(string $type, array $items, BatchOutcome $outcome): void
     {
         $counters = $outcome->counters;
 
         if ($counters === null) {
+            $this->log->error('A 200 did not come from the Ranetrace API, the batch is kept', [
+                'type' => $type,
+                'items_count' => count($items),
+            ]);
+
             return;
         }
 

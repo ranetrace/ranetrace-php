@@ -29,10 +29,18 @@ class FakeHttpClient implements HttpClientInterface
     }
 
     /**
+     * Without a $body, a 200 is the API's own: see {@see answerOfTheApi()}.
+     *
      * @param  array<string, string>  $headers  Response headers, lowercased keys.
      */
-    public static function respondingWith(int $status, mixed $body = ['success' => true], array $headers = []): self
+    public static function respondingWith(int $status, mixed $body = null, array $headers = []): self
     {
+        if ($status === 200 && $body === null) {
+            return new self;
+        }
+
+        $body ??= ['success' => false];
+
         return new self(new RawResponse($status, is_string($body) ? $body : (string) json_encode($body), $headers));
     }
 
@@ -62,7 +70,7 @@ class FakeHttpClient implements HttpClientInterface
             'timeout' => $timeout,
         ];
 
-        return array_shift($this->responses) ?? new RawResponse(200, '{"success":true}');
+        return array_shift($this->responses) ?? self::answerOfTheApi($body);
     }
 
     /**
@@ -75,5 +83,19 @@ class FakeHttpClient implements HttpClientInterface
         $decoded = json_decode($this->requests[$index]['body'] ?? '', true);
 
         return is_array($decoded) ? $decoded : [];
+    }
+
+    /**
+     * What the API answers when all is well: the counters of a batch, every
+     * item processed, or a bare success for a heartbeat.
+     */
+    private static function answerOfTheApi(string $body): RawResponse
+    {
+        $items = array_find((array) json_decode($body, true), static fn (mixed $value): bool => is_array($value));
+
+        return new RawResponse(200, (string) json_encode([
+            'success' => true,
+            ...$items === null ? [] : ['items' => ['received' => count($items), 'processed' => count($items)]],
+        ]));
     }
 }

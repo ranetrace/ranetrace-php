@@ -18,9 +18,10 @@ final readonly class BatchOutcome
      * @param  int  $status  The HTTP status, or 0 for a failure that never reached one.
      * @param  bool  $rebuffer  Whether the whole batch goes back on the spool.
      * @param  bool  $drop  Whether the items are terminal. The inverse reading of $rebuffer for every non-200 row; on a 200 both are false and {@see $unprocessedIndexes} names what comes back.
-     * @param  string  $reason  The pause reason to record, e.g. `network` or `422`.
+     * @param  string  $reason  The pause reason to record, e.g. `network`, `422` or {@see ResponsePolicy::UNRECOGNISED}.
      * @param  bool  $transient  Whether a host with a retry mechanism of its own may spend it before pausing. The file-based worker has nowhere to retry to and pauses on the spot; the Laravel job releases itself with backoff and pauses only once its envelope is exhausted. Both land on the same pause.
      * @param  bool  $stampLastBatch  Whether this response counts as a successful drain.
+     * @param  ?BatchCounters  $counters  What the API counted. Null for every answer but its own 200.
      * @param  list<int>  $unprocessedIndexes  Zero-based positions in the batch that was sent, for the items the server could not process.
      */
     public function __construct(

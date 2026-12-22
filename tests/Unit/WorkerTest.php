@@ -109,10 +109,7 @@ it('reads the logs timeout from the logging config section', function (): void {
 });
 
 it('drains every type when none is named', function (): void {
-    $harness = workerHarness(new FakeHttpClient(
-        new RawResponse(200, '{}'),
-        new RawResponse(200, '{}'),
-    ));
+    $harness = workerHarness(FakeHttpClient::respondingWith(200));
     seedBuffer($harness['buffer'], 'errors', 1);
     seedBuffer($harness['buffer'], 'events', 1);
 
@@ -222,7 +219,7 @@ it('re-buffers only the items the server reported as unprocessed', function (): 
 
 it('ignores an unprocessed index that is out of range', function (): void {
     $harness = workerHarness(FakeHttpClient::respondingWith(200, [
-        'items' => ['unprocessed' => 2],
+        'items' => ['received' => 2, 'processed' => 0, 'unprocessed' => 2],
         'unprocessed_indexes' => [0, 99],
     ]));
     seedBuffer($harness['buffer'], 'errors', 2);
@@ -338,6 +335,40 @@ it('re-buffers and pauses the feature on a server error', function (): void {
         ->and($harness['pauses']->featurePause('errors')['reason'])->toBe('500');
 });
 
+/**
+ * A proxy, a captive portal or a parked domain answers 200 with a page of its
+ * own, and the API never saw the batch.
+ */
+it('keeps the batch and pauses the feature on a 200 that is not the answer of the api', function (string $body): void {
+    $harness = loggingWorkerHarness(FakeHttpClient::respondingWith(200, $body));
+    $envelopes = seedEnvelopes($harness['buffer'], 'errors', [['message' => 'one'], ['message' => 'two']]);
+
+    $harness['worker']->run('errors');
+
+    expect($harness['buffer']->items['errors'])->toBe($envelopes)
+        ->and($harness['pauses']->featurePause('errors')['reason'])->toBe('unrecognised')
+        ->and(strtotime($harness['pauses']->featurePause('errors')['paused_until']))->toBeGreaterThan(time() + 890)
+        ->and($harness['pauses']->isGloballyPaused())->toBeFalse()
+        ->and(workerState($harness['directory'])['errors'] ?? null)->toBeNull()
+        ->and(internalLogContents($harness['directory']))
+        ->toContain('ranetrace_internal.ERROR: A 200 did not come from the Ranetrace API, the batch is kept {"type":"errors","items_count":2}');
+
+    $harness['pauses']->clearFeaturePause('errors');
+    $harness['worker']->run('errors');
+
+    expect($harness['http']->payload(1)['errors'])->toBe([['message' => 'one'], ['message' => 'two']])
+        ->and($harness['buffer']->count('errors'))->toBe(0);
+})->with([
+    'a page' => ['<html><body>Sign in to the network</body></html>'],
+    'an empty body' => [''],
+    'a json string' => ['"ok"'],
+    'an empty json object' => ['{}'],
+    'a json object of something else' => ['{"status":"ok"}'],
+    'a success that counts nothing' => ['{"success":true}'],
+    'items that are not counters' => ['{"success":true,"items":[1,2]}'],
+    'counters that are not whole numbers' => ['{"success":true,"items":{"received":"2","processed":null}}'],
+]);
+
 it('treats an unexpected status as transient', function (): void {
     $harness = workerHarness(FakeHttpClient::respondingWith(418));
     seedBuffer($harness['buffer'], 'errors', 2);
@@ -408,10 +439,7 @@ function seedEnvelopes(ArrayBuffer $buffer, string $type, array $payloads): arra
  * so the id on the wire has to be the one made at capture, on every attempt.
  */
 it('sends a captured item again with the id it was captured with', function (string $type, array $capture): void {
-    $harness = workerHarness(new FakeHttpClient(
-        new RawResponse(500, '{"success":false}'),
-        new RawResponse(200, '{"success":true}'),
-    ), ['javascript_errors' => ['enabled' => true]]);
+    $harness = workerHarness(FakeHttpClient::respondingWith(500), ['javascript_errors' => ['enabled' => true]]);
 
     $capture[0]($harness['config'], $harness['buffer']);
 

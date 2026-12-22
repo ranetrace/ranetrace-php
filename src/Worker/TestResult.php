@@ -122,6 +122,7 @@ final readonly class TestResult
     {
         return match ($reason) {
             'network' => 'a network failure',
+            ResponsePolicy::UNRECOGNISED => 'a 200 that did not come from the Ranetrace API',
             default => 'a '.$reason,
         };
     }
@@ -182,9 +183,9 @@ final readonly class TestResult
 
     /**
      * What a 200 said about the one item it was sent. One item means exactly
-     * one counter is 1. A 200 that counts nothing, which is also what a body
-     * that is not JSON reads as, did not come from the Ranetrace API as it is
-     * documented, so it is not taken as an acceptance.
+     * one counter is 1. A 200 without counters, or one that counts nothing, did
+     * not come from the Ranetrace API as it is documented, so it is not taken as
+     * an acceptance.
      */
     private static function outcomeOfSuccess(?BatchCounters $counters): TestOutcome
     {

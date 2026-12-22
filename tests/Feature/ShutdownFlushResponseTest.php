@@ -42,7 +42,7 @@ function shutdownOutput(string $code, ?string $directory = null, string $key = '
             {
                 echo 'sent ', basename(dirname(\$url)), "\\n";
 
-                return new Ranetrace\\Php\\Http\\RawResponse(200, '{"success":true}');
+                return new Ranetrace\\Php\\Http\\RawResponse(200, '{"success":true,"items":{"received":1,"processed":1}}');
             }
         });
 
@@ -111,7 +111,7 @@ test('a server that cannot close a response still gets the session back before t
             {
                 echo 'session ', session_status() === PHP_SESSION_ACTIVE ? 'open' : 'closed', ' while sending';
 
-                return new Ranetrace\Php\Http\RawResponse(200, '{"success":true}');
+                return new Ranetrace\Php\Http\RawResponse(200, '{"success":true,"items":{"received":1,"processed":1}}');
             }
         });
         PHP);
@@ -159,7 +159,7 @@ test('every buffer in the process is flushed once, whatever the number of SDKs o
             {
                 echo $headers['Authorization'], ' ', count(json_decode($body, true)['events']), "\n";
 
-                return new Ranetrace\Php\Http\RawResponse(200, '{"success":true}');
+                return new Ranetrace\Php\Http\RawResponse(200, '{"success":true,"items":{"received":1,"processed":1}}');
             }
         };
         $settings = $ranetrace->config()->all();

@@ -97,6 +97,14 @@ it('lifts a feature pause after a 200 unless it answered one batch or a rate lim
     'a 401' => ['401', true],
 ]);
 
+it('says in words why a pause was set', function (string $reason, string $words): void {
+    expect(TestResult::pauseReason($reason))->toBe($words);
+})->with([
+    'a network failure' => ['network', 'a network failure'],
+    'a status' => ['500', 'a 500'],
+    'a 200 of something else than the api' => ['unrecognised', 'a 200 that did not come from the Ranetrace API'],
+]);
+
 it('disproves the pauses only with a 200 that came from the ranetrace api', function (TestResult $result, bool $disproves): void {
     expect($result->disprovesPauses())->toBe($disproves);
 })->with([

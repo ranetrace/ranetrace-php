@@ -23,6 +23,20 @@ final readonly class BatchCounters
     ) {}
 
     /**
+     * Whether the body of a 200 is the API's answer to a batch. That always
+     * counts what was received and what was processed, so a page of a proxy, an
+     * empty body and JSON of another kind are told apart from it here.
+     *
+     * @param  array<array-key, mixed>  $body  The decoded body, empty when it was not JSON.
+     */
+    public static function areIn(array $body): bool
+    {
+        $counters = $body['items'] ?? null;
+
+        return is_array($counters) && is_int($counters['received'] ?? null) && is_int($counters['processed'] ?? null);
+    }
+
+    /**
      * @param  array<string, mixed>  $body  The decoded 200 body.
      */
     public static function fromResponseBody(array $body): self
