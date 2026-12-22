@@ -6,6 +6,8 @@ This file starts here, so releases before it are not recorded; the git history i
 
 ## [Unreleased]
 
+## [1.12.0] - 2026-12-22
+
 **When you update:** the first flush converts the buffer files of an earlier release once. If you go back to an earlier release after that, what waits in the new files is sent only when you update again. Also look for `RANETRACE_` settings that hold `on` or `yes`: they are off, and have to be `true`.
 
 ### Changed
