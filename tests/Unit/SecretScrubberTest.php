@@ -3623,6 +3623,43 @@ test('scrubDeep passes the callable the value as recorded, before its password i
     expect($seen)->toBe(['https://app:pw@app.test/reset-password/AAA']);
 });
 
+test('scrubDeep redacts a private key whose lines are the elements of an array', function (array $lines, array $expected): void {
+    expect(scrubber()->scrubDeep(['pem' => $lines]))->toBe(['pem' => $expected]);
+})->with([
+    'whole, with a short last line' => [
+        ['-----BEGIN PRIVATE KEY-----', 'MIIEvQIBADANBgkqhkiG9w0BAQEFAASC', 'AB==', '-----END PRIVATE KEY-----', 'after'],
+        ['[REDACTED]', '[REDACTED]', '[REDACTED]', '-----END PRIVATE KEY-----', 'after'],
+    ],
+    'as file() reads it, encrypted, inside other values' => [
+        ['Bob', 7, "-----BEGIN RSA PRIVATE KEY-----\n", "Proc-Type: 4,ENCRYPTED\n", "\n", "MIIEvQIBADANBgkqhkiG9w0BAQEFAASC\n", "-----END RSA PRIVATE KEY-----\n", 'Ann'],
+        ['Bob', 7, '[REDACTED]', '[REDACTED]', "\n", '[REDACTED]', "-----END RSA PRIVATE KEY-----\n", 'Ann'],
+    ],
+    'cut short, then other values' => [
+        ['-----BEGIN PRIVATE KEY-----', 'MIIEvQIBADANBgkqhkiG9w0BAQEFAASC', 'MIIEvQIBADANBgkqhkiG9w0BAQEFAASC', 'x-1', 'Ann Lee'],
+        ['[REDACTED]', '[REDACTED]', '[REDACTED]', 'x-1', 'Ann Lee'],
+    ],
+    'its start missing' => [
+        ['Ann Lee', 'MIIEvQIBADANBgkqhkiG9w0BAQEFAASC', 'AB==', '-----END PRIVATE KEY-----'],
+        ['Ann Lee', '[REDACTED]', '[REDACTED]', '-----END PRIVATE KEY-----'],
+    ],
+    'its end glued to its last line' => [
+        ['-----BEGIN PRIVATE KEY-----', 'AB==-----END PRIVATE KEY-----'],
+        ['[REDACTED]', '[REDACTED]'],
+    ],
+    'a whole key in one element' => [
+        ['key' => "-----BEGIN PRIVATE KEY-----\nMIIEvQ==\n-----END PRIVATE KEY-----", 'name' => 'Bob'],
+        ['key' => '[REDACTED]', 'name' => 'Bob'],
+    ],
+    'the start of a key in one element' => [
+        ['key' => "-----BEGIN PRIVATE KEY-----\nMIIEvQ==", 'name' => 'Bob'],
+        ['key' => '[REDACTED]', 'name' => 'Bob'],
+    ],
+    'a certificate' => [
+        ['-----BEGIN CERTIFICATE-----', 'MIIEvQIBADANBgkqhkiG9w0BAQEFAASC', '-----END CERTIFICATE-----'],
+        ['-----BEGIN CERTIFICATE-----', 'MIIEvQIBADANBgkqhkiG9w0BAQEFAASC', '-----END CERTIFICATE-----'],
+    ],
+]);
+
 test('scrub stays key-based and leaves a secret value under a key that says nothing alone', function (): void {
     // scrub() is the key primitive; every capture path goes through
     // scrubDeep(), which adds the value pass.

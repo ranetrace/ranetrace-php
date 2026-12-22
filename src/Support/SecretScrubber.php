@@ -596,7 +596,9 @@ final class SecretScrubber implements Scrubber
 
     /**
      * Recursively apply {@see scrubUrlValue()} and then the value pass to
-     * every string value, leaving all other values untouched.
+     * every string value, leaving all other values untouched. The lines of a
+     * private key that is split over an array go first, since only its
+     * markers, in other elements, say what they are.
      *
      * The value pass runs last so that a callable in $sensitiveValues is
      * handed the URL as it was recorded, without a placeholder in it that a
@@ -611,6 +613,10 @@ final class SecretScrubber implements Scrubber
         }
 
         if (is_array($data)) {
+            foreach ($this->privateKeyElements($data) as $key) {
+                $data[$key] = self::REDACTION;
+            }
+
             foreach ($data as $key => $value) {
                 $data[$key] = $this->scrubValues($value, $sensitiveValues);
             }
@@ -672,6 +678,26 @@ final class SecretScrubber implements Scrubber
             ]);
 
             return self::REDACTION;
+        }
+    }
+
+    /**
+     * {@see SecretTextRedactor::privateKeyElements()}, failing closed: every
+     * string of the array when it fails.
+     *
+     * @param  array<array-key, mixed>  $data
+     * @return list<array-key>
+     */
+    private function privateKeyElements(array $data): array
+    {
+        try {
+            return $this->textRedactor()->privateKeyElements($data);
+        } catch (Throwable $failure) {
+            $this->reportFailure('Looking for a private key split over an array failed, so every string in it was redacted.', $failure, [
+                'values' => count($data),
+            ]);
+
+            return array_keys(array_filter($data, is_string(...)));
         }
     }
 

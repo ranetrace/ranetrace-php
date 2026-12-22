@@ -679,6 +679,63 @@ final class SecretTextRedactor
     }
 
     /**
+     * The keys of the elements that hold the body of a private key whose lines
+     * are the elements of an array, as `file()` and a split on newlines give
+     * them. An END marker alone stays, and {@see PRIVATE_KEY} matches the
+     * string the BEGIN marker is in.
+     *
+     * Everything between the two markers is the key. An array can also hold
+     * one of them alone, among values that have nothing to do with it. Then
+     * only the base64 values that follow a BEGIN or come before an END without
+     * a gap are.
+     *
+     * @param  array<array-key, mixed>  $values
+     * @return list<array-key>
+     *
+     * @throws UnexpectedValueException when PCRE gives up
+     */
+    public function privateKeyElements(array $values): array
+    {
+        $values = array_filter($values, static fn (mixed $value): bool => is_string($value) && mb_trim($value, ' 	
+', '8bit') !== '');
+        $keys = array_keys($values);
+        $values = array_values($values);
+        $body = [];
+        $opened = null;
+        $lastMarker = -1;
+
+        foreach ($values as $index => $value) {
+            [$first, $last] = $this->privateKeyMarkers($value);
+
+            if ($first === null) {
+                continue;
+            }
+
+            if ($first === 'END') {
+                // A last line glued to its marker, not prose that names one.
+                if ($this->matchAt('/\G\s*+[A-Za-z0-9+\/]++={0,2}+-----END/', $value, 0) !== '') {
+                    $body[] = $index;
+                }
+
+                for ($before = $index - 1; $before > $lastMarker && ($opened !== null || $this->isKeyBodyElement($values[$before])); $before--) {
+                    $body[] = $before;
+                }
+            } elseif ($opened !== null) {
+                array_push($body, ...$this->keyBodyRun($values, $opened + 1));
+            }
+
+            $lastMarker = $index;
+            $opened = $last === 'BEGIN' ? $index : null;
+        }
+
+        if ($opened !== null) {
+            array_push($body, ...$this->keyBodyRun($values, $opened + 1));
+        }
+
+        return array_map(static fn (int $index): int|string => $keys[$index], $body);
+    }
+
+    /**
      * The value of a query pair, redacted from the first secret in it on when
      * it is a pair with a sensitive key (`utm_campaign=password=x`). When only
      * its decoded form holds a sensitive pair or JSON key, as that of an
@@ -2124,6 +2181,62 @@ final class SecretTextRedactor
         }
 
         return $lines;
+    }
+
+    /**
+     * The kind of the first private key marker in $value, `BEGIN` or `END`,
+     * and `BEGIN` when it ends in one whose key is still to come. Null for
+     * either when there is none.
+     *
+     * @return array{0: string|null, 1: string|null}
+     *
+     * @throws UnexpectedValueException when PCRE gives up
+     */
+    private function privateKeyMarkers(string $value): array
+    {
+        if (! str_contains($value, 'PRIVATE KEY')) {
+            return [null, null];
+        }
+
+        if (preg_match_all('/-----(BEGIN|END)'.self::PRIVATE_KEY_LABEL.'(\s*+$)?+/D', $value, $markers, PREG_SET_ORDER) === false) {
+            throw new UnexpectedValueException(preg_last_error_msg());
+        }
+
+        if ($markers === []) {
+            return [null, null];
+        }
+
+        $last = $markers[array_key_last($markers)];
+
+        return [$markers[0][1], $last[1] === 'BEGIN' && isset($last[2]) ? 'BEGIN' : null];
+    }
+
+    /**
+     * The indexes of the values from $from on that can be lines of a key's
+     * body, up to the first that cannot.
+     *
+     * @param  list<mixed>  $values
+     * @return list<int>
+     *
+     * @throws UnexpectedValueException when PCRE gives up
+     */
+    private function keyBodyRun(array $values, int $from): array
+    {
+        $run = [];
+
+        for ($index = $from; isset($values[$index]) && $this->isKeyBodyElement($values[$index]); $index++) {
+            $run[] = $index;
+        }
+
+        return $run;
+    }
+
+    /**
+     * @throws UnexpectedValueException when PCRE gives up
+     */
+    private function isKeyBodyElement(mixed $value): bool
+    {
+        return is_string($value) && $this->matchAt('/\G\s*+[A-Za-z0-9+\/]++={0,2}+\s*+$/D', $value, 0) !== '';
     }
 
     /**
