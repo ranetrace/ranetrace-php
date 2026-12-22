@@ -155,15 +155,16 @@ test('a plain object in captured data is scrubbed by key as an array is', functi
 });
 
 test('it keeps a token count and still redacts every other value under its name', function (): void {
-    $counts = ['max_tokens' => 4096, 'promptTokens' => 12, 'X-RateLimit-Remaining-Tokens' => 0, 'token_count' => 7, 'tokenCount' => 8];
+    $counts = ['max_tokens' => 4096, 'promptTokens' => 12, 'X-RateLimit-Remaining-Tokens' => 0, 'token_count' => 7, 'tokenCount' => 8, 'tokens' => 512];
     $redacted = [
         'max_tokens' => '4096',
         'api_tokens' => ['a', 'b'],
         'refresh_tokens' => 'abc',
+        'Tokens' => '4096',
+        'TOKENS' => [512],
         'input_tokens' => 1.5,
         'output_tokens' => -1,
         'user_tokens' => 1234567890123,
-        'tokens' => 4096,
         'token' => 123456,
         'login_token' => 123456,
         'secret_tokens' => 12,
@@ -484,6 +485,7 @@ test('it keeps a token count in text and in source', function (string $text): vo
     'an environment name' => ['MAX_TOKENS=4096'],
     'a header' => ['x-ratelimit-remaining-tokens: 149984'],
     'a named count' => ['token_count=7 usage.tokenCount=8'],
+    'a bare name' => ['tokens: 512, {"tokens":512}'],
     'a number with separators' => ["'max_tokens' => 128_000,"],
     'a comparison and a fallback' => ['if ($maxTokens === 4096 || ($outputTokens ?? 1024)) {'],
 ]);
@@ -498,6 +500,7 @@ test('it redacts what is not a plain number under a token count name', function 
     'more digits than a count has' => ['user_tokens=1234567890123', 'user_tokens=[REDACTED]'],
     'a quoted number' => ['{"max_tokens":"4096"}', '{"max_tokens":"[REDACTED]"}'],
     'a word' => ['access_tokens=abc', 'access_tokens=[REDACTED]'],
+    'a word under a bare name' => ['tokens=abc "tokens":[1,2] tokens: "512"', 'tokens=[REDACTED] "tokens":[REDACTED] tokens: "[REDACTED]"'],
     'a number under a single token' => ['token=123456 login_token: 123456', 'token=[REDACTED] login_token: [REDACTED]'],
     'a name with another sensitive word' => ['password_tokens=12', 'password_tokens=[REDACTED]'],
 ]);
