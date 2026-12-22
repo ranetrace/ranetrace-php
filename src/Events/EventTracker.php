@@ -11,6 +11,7 @@ use Ranetrace\Php\Config;
 use Ranetrace\Php\Support\FingerprintGenerator;
 use Ranetrace\Php\Support\InternalLogger;
 use Ranetrace\Php\Support\ItemByteBudget;
+use Ranetrace\Php\Support\RequestScheme;
 use Ranetrace\Php\Support\SecretScrubber;
 use Ranetrace\Php\Support\UserId;
 use Ranetrace\Php\Support\UserResolver;
@@ -345,7 +346,7 @@ final class EventTracker
             return null;
         }
 
-        return $this->scheme().'://'.$host.($this->serverString('REQUEST_URI') ?? '/');
+        return RequestScheme::of($this->serverContext()).'://'.$host.($this->serverString('REQUEST_URI') ?? '/');
     }
 
     /**
@@ -369,27 +370,6 @@ final class EventTracker
             $this->fingerprints->generateUserAgentHash($userAgent),
             $this->fingerprints->generateSessionIdHash($this->serverString('REMOTE_ADDR'), $userAgent),
         ];
-    }
-
-    /**
-     * Request scheme, read in the order a reverse proxy is least likely to lie:
-     * an explicit `HTTPS` flag, then `REQUEST_SCHEME`, then the port.
-     */
-    private function scheme(): string
-    {
-        $https = $this->serverString('HTTPS');
-
-        if ($https !== null && mb_strtolower($https, encoding: 'UTF-8') !== 'off') {
-            return 'https';
-        }
-
-        $scheme = $this->serverString('REQUEST_SCHEME');
-
-        if ($scheme !== null) {
-            return mb_strtolower($scheme, encoding: 'UTF-8');
-        }
-
-        return $this->serverString('SERVER_PORT') === '443' ? 'https' : 'http';
     }
 
     private function isConsole(): bool

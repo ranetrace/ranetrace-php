@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 namespace Ranetrace\Php\Errors;
 
+use Ranetrace\Php\Support\RequestScheme;
+
 /**
  * Everything about the host that an error item needs and a throwable does not
  * carry: the request it happened in, whether the process is a console one, and
@@ -167,28 +169,9 @@ final readonly class ErrorContext
         $host = self::serverString($server, 'HTTP_HOST') ?? self::serverString($server, 'SERVER_NAME') ?? '';
         $uri = self::serverString($server, 'REQUEST_URI') ?? '';
 
-        $url = $host === '' ? $uri : self::scheme($server).'://'.$host.$uri;
+        $url = $host === '' ? $uri : RequestScheme::of($server).'://'.$host.$uri;
 
         return $url === '' ? null : $url;
-    }
-
-    /**
-     * `HTTPS` is the only signal trusted here. `X-Forwarded-Proto` is a
-     * client-settable header, and this SDK has no trusted-proxy configuration to
-     * judge it by, so a host behind a TLS-terminating proxy sets `HTTPS` (every
-     * mainstream setup already does) rather than having the SDK guess.
-     *
-     * @param  array<array-key, mixed>  $server
-     */
-    private static function scheme(array $server): string
-    {
-        $https = self::serverString($server, 'HTTPS');
-
-        if ($https === null || $https === '' || mb_strtolower($https, encoding: 'UTF-8') === 'off') {
-            return 'http';
-        }
-
-        return 'https';
     }
 
     /**
