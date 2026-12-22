@@ -14,7 +14,9 @@ use Throwable;
  * traces so that a secret a developer accidentally logged never reaches the
  * Ranetrace backend. Matching is a case-insensitive substring test on the key
  * name. The built-in fragment list is always applied and can be extended (never
- * shrunk) via the `scrubbing.extra_keys` config value.
+ * shrunk) via the `scrubbing.extra_keys` config value. A number of tokens under
+ * a name such as `max_tokens` is the one value a sensitive name keeps, see
+ * {@see SecretTextRedactor::isTokenCount()}.
  *
  * This is the ONE scrubber both SDKs use. What only a framework knows, which
  * path segments its router calls secret, arrives through the `$sensitiveValues`
@@ -539,7 +541,10 @@ final class SecretScrubber implements Scrubber
             $equals = mb_strpos($pair, '=', encoding: 'UTF-8');
             $rawKey = $equals === false ? $pair : mb_substr($pair, 0, $equals, encoding: 'UTF-8');
 
-            if ($this->isSensitive(urldecode($rawKey), $fragments)) {
+            $value = $equals === false ? '' : mb_substr($pair, $equals + 1, encoding: 'UTF-8');
+            $count = ctype_digit($value) && (string) (int) $value === $value ? (int) $value : null;
+
+            if ($this->isSensitive(urldecode($rawKey), $fragments) && ! $this->textRedactor()->isTokenCount(urldecode($rawKey), $count)) {
                 $pairs[$index] = $rawKey.'='.self::REDACTION;
             }
         }
@@ -556,6 +561,10 @@ final class SecretScrubber implements Scrubber
     {
         foreach ($data as $key => $value) {
             if (is_string($key) && $this->isSensitive($key, $fragments)) {
+                if ($this->textRedactor()->isTokenCount($key, $value)) {
+                    continue;
+                }
+
                 $data[$key] = self::REDACTION;
 
                 continue;

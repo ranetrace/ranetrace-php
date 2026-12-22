@@ -147,6 +147,58 @@ test('it redacts nested sensitive keys and the whole sensitive subtree', functio
         ->and($result['authorization'])->toBe('[REDACTED]');
 });
 
+test('it keeps a token count and still redacts every other value under its name', function (): void {
+    $counts = ['max_tokens' => 4096, 'promptTokens' => 12, 'X-RateLimit-Remaining-Tokens' => 0, 'token_count' => 7, 'tokenCount' => 8];
+    $redacted = [
+        'max_tokens' => '4096',
+        'api_tokens' => ['a', 'b'],
+        'refresh_tokens' => 'abc',
+        'input_tokens' => 1.5,
+        'output_tokens' => -1,
+        'user_tokens' => 1234567890123,
+        'tokens' => 4096,
+        'token' => 123456,
+        'login_token' => 123456,
+        'secret_tokens' => 12,
+        'tokenCountHash' => 12,
+    ];
+
+    expect(scrubber()->scrub($counts))->toBe($counts)
+        ->and(scrubber()->scrubDeep(['usage' => $counts]))->toBe(['usage' => $counts])
+        ->and(scrubber()->scrub($redacted))->toBe(array_fill_keys(array_keys($redacted), '[REDACTED]'))
+        ->and(scrubber(['scrubbing' => ['extra_keys' => ['max_tokens']]])->scrub(['max_tokens' => 4096]))->toBe(['max_tokens' => '[REDACTED]'], 'a name the host lists itself')
+        ->and(scrubber()->scrubUrl('https://a.test/x?max_tokens=4096&api_tokens=S3cr3t&token=123456'))
+        ->toBe('https://a.test/x?max_tokens=4096&api_tokens=[REDACTED]&token=[REDACTED]');
+});
+
+test('it keeps a token count in text and in source', function (string $text): void {
+    expect(scrubber()->scrubString($text))->toBe($text)
+        ->and(scrubber()->scrubSource([$text]))->toBe([$text]);
+})->with([
+    'a message' => ['max_tokens=4096 is too large, and maxTokens: 8192.'],
+    'json' => ['{"usage":{"prompt_tokens":12,"completion_tokens": 345,"total_tokens":0}}'],
+    'an array' => ["['max_tokens' => 4096, 'temperature' => 1]"],
+    'a dump' => ['[max_tokens:protected] => 4096'],
+    'an environment name' => ['MAX_TOKENS=4096'],
+    'a header' => ['x-ratelimit-remaining-tokens: 149984'],
+    'a named count' => ['token_count=7 usage.tokenCount=8'],
+    'a comparison and a fallback' => ['if ($maxTokens === 4096 || ($outputTokens ?? 1024)) {'],
+]);
+
+test('it redacts what is not a plain number under a token count name', function (string $text, string $expected): void {
+    expect(scrubber()->scrubString($text))->toBe($expected);
+})->with([
+    'a value that starts with digits' => ['api_tokens=4096abc', 'api_tokens=[REDACTED]'],
+    'digits and more after a dot' => ['api_tokens=4096.abc', 'api_tokens=[REDACTED]'],
+    'digits and more after a dash' => ['api_tokens=4096-abc', 'api_tokens=[REDACTED]'],
+    'a leading zero, as a code has' => ['user_tokens=012345', 'user_tokens=[REDACTED]'],
+    'more digits than a count has' => ['user_tokens=1234567890123', 'user_tokens=[REDACTED]'],
+    'a quoted number' => ['{"max_tokens":"4096"}', '{"max_tokens":"[REDACTED]"}'],
+    'a word' => ['access_tokens=abc', 'access_tokens=[REDACTED]'],
+    'a number under a single token' => ['token=123456 login_token: 123456', 'token=[REDACTED] login_token: [REDACTED]'],
+    'a name with another sensitive word' => ['password_tokens=12', 'password_tokens=[REDACTED]'],
+]);
+
 test('it reads a private key and an access key in camel and kebab case as sensitive', function (): void {
     $result = scrubber()->scrubDeep([
         'privateKey' => 'x',
