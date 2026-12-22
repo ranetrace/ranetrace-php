@@ -2749,6 +2749,13 @@ test('scrubUrlPath redacts a sensitive segment in a path-shaped fragment', funct
         ->toBe('https://app.test/app?page=2#/reset/[REDACTED]');
 });
 
+test('scrubUrlPath redacts a declared segment right before the query of a hash route', function (): void {
+    expect(scrubber()->scrubUrlPath('https://app.test/#/reset/abc123?email=a%40b.test', ['abc123']))
+        ->toBe('https://app.test/#/reset/[REDACTED]?email=a%40b.test')
+        ->and(scrubber()->scrubDeep(['to' => 'https://app.test/#/reset/abc123?a=1'], ['abc123']))
+        ->toBe(['to' => 'https://app.test/#/reset/[REDACTED]?a=1']);
+});
+
 test('scrubUrlPath leaves a fragment without a sensitive segment byte-for-byte', function (): void {
     expect(scrubber()->scrubUrlPath('/docs#section-2', ['abc123']))->toBe('/docs#section-2');
 });

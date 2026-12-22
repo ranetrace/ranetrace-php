@@ -389,7 +389,11 @@ final class SecretScrubber implements Scrubber
 
         $path = mb_substr($withoutFragment, $pathStart, $pathEnd - $pathStart, encoding: 'UTF-8');
         $scrubbedPath = $this->scrubPathSegments($path, $sensitiveValues);
-        $scrubbedFragment = $this->scrubPathSegments($fragment, $sensitiveValues);
+        // A segment ends at the query of a hash route as well, `#/reset/abc123?a=1`.
+        $scrubbedFragment = implode('?', array_map(
+            fn (string $part): string => $this->scrubPathSegments($part, $sensitiveValues),
+            explode('?', $fragment),
+        ));
 
         if ($scrubbedPath === $path && $scrubbedFragment === $fragment) {
             return $url;
