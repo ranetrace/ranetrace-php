@@ -96,7 +96,7 @@ test('a safe header value of invalid bytes is repaired inside its cap', function
         ->and($value)->toStartWith("\u{FFFD}");
 });
 
-test('a url and a method with invalid bytes are repaired, the url inside its cap', function (): void {
+test('a url with invalid bytes is repaired inside its cap, and a method with one is no method', function (): void {
     $item = utf8ErrorItem(new RuntimeException('Broke'), ErrorContext::provided(
         isConsole: false,
         url: 'https://example.test/'.str_repeat("\xB1", 2_100),
@@ -106,7 +106,7 @@ test('a url and a method with invalid bytes are repaired, the url inside its cap
     expect(mb_strlen($item['url']))->toBe(2_000)
         ->and(mb_check_encoding($item['url'], 'UTF-8'))->toBeTrue()
         ->and($item['url'])->toStartWith("https://example.test/\u{FFFD}")
-        ->and($item['method'])->toBe("GET\u{FFFD}");
+        ->and($item['method'])->toBeNull();
 });
 
 test('a file path with invalid bytes is repaired inside its cap', function (): void {

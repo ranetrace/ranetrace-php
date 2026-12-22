@@ -6,6 +6,7 @@ use Monolog\Level;
 use Monolog\LogRecord;
 use Ranetrace\Php\Contract\WireContract;
 use Ranetrace\Php\Errors\ErrorReporter;
+use Ranetrace\Php\Errors\PayloadBuilder;
 use Ranetrace\Php\Events\EventLimits;
 use Ranetrace\Php\Events\EventTracker;
 use Ranetrace\Php\JavaScript\ErrorItemBuilder;
@@ -133,6 +134,14 @@ test('the emitted javascript error names the browser and its version', function 
 test('the emitted item carries an id', function (string $type): void {
     expect(contractEmittedPayloads()[$type])->toHaveKey('id');
 })->with(['errors', 'events', 'javascript_errors']);
+
+/**
+ * A method the endpoint takes and the SDK does not know would arrive as null,
+ * and one the SDK sends and the endpoint refuses costs the whole error.
+ */
+test('the request methods an error may carry are exactly the ones the contract takes', function (): void {
+    expect(PayloadBuilder::REQUEST_METHODS)->toBe(WireContract::item('errors')['fields']['method']['enum']);
+});
 
 /**
  * A name the SDK takes and the endpoint refuses is an event that is captured,

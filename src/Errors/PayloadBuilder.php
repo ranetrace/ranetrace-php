@@ -81,6 +81,14 @@ use Throwable;
 final class PayloadBuilder
 {
     /**
+     * The request methods the backend takes, `method` in
+     * `contract/items/errors.json`. Any other refuses the whole error.
+     *
+     * @var list<string>
+     */
+    public const array REQUEST_METHODS = ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'HEAD', 'OPTIONS'];
+
+    /**
      * Per-field caps bound the size of a SINGLE error item. The batch as a
      * whole is kept under the API's 5MB request limit by the worker's
      * pre-flight byte-budget trim. NOT user-tunable: raising any of these
@@ -800,11 +808,16 @@ final class PayloadBuilder
         );
     }
 
+    /**
+     * The request method in capitals, or null when there is none or the backend
+     * would refuse it: a WebDAV or cache purge request keeps its error and
+     * loses only the name of its method.
+     */
     private function method(ErrorContext $context): ?string
     {
-        $method = $context->method;
+        $method = mb_strtoupper(Utf8::repair($context->method ?? ''), encoding: 'UTF-8');
 
-        return $method === null || $method === '' ? null : mb_strtoupper(Utf8::repair($method), encoding: 'UTF-8');
+        return in_array($method, self::REQUEST_METHODS, true) ? $method : null;
     }
 
     /**

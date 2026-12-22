@@ -34,6 +34,22 @@ test('a host that states its own request has that request shaped, not a superglo
 });
 
 /**
+ * The backend refuses an error whose method is outside the contract's list, so
+ * a WebDAV or a cache purge request would lose every error it raised.
+ */
+test('a request method the backend refuses is sent as null, and the rest of the request arrives', function (string $method): void {
+    $payload = errorBuilder()->build(new RuntimeException('Something broke'), ErrorContext::provided(
+        isConsole: false,
+        url: 'https://app.test/cache/home',
+        method: $method,
+    ));
+
+    expect($payload['method'])->toBeNull()
+        ->and($payload['url'])->toBe('https://app.test/cache/home')
+        ->and($payload['message'])->toBe('Something broke');
+})->with(['PURGE', 'PROPFIND', 'TRACE', 'QUERY', 'get ']);
+
+/**
  * The client IP chain is PII, and no IP leaves the host. It is masked like any
  * other header the allowlist does not name, while the (non-PII) proto header
  * beside it stays plaintext.
