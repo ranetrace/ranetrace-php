@@ -58,8 +58,8 @@
     const sentErrors = new Set();
     const ERROR_CACHE_SIZE = 50;
 
-    // Browsers cap fetch(keepalive: true) bodies at ~64KB total. We stay under
-    // it with headroom; if a payload still exceeds the cap after trimming, we
+    // Browsers cap fetch(keepalive: true) bodies at ~64KB total, in bytes. We
+    // stay under it with headroom; if a payload still exceeds the cap after trimming, we
     // fall back to keepalive:false (loses page-unload survivability but gets
     // the payload through).
     const KEEPALIVE_SIZE_LIMIT = 60000;
@@ -332,16 +332,39 @@
 
         const { body, keepalive } = trimToFit(errorData);
 
-        // Send to server
-        fetch(config.endpoint, {
+        // The cap covers every keepalive request under way, the page's own
+        // included, so a body that fits can still be refused
+        post(body, keepalive)
+            .catch(function(err) {
+                if (!keepalive) {
+                    throw err;
+                }
+
+                return post(body, false);
+            })
+            .catch(function(err) {
+                // Silently fail - don't want error tracking to cause more errors
+                console.warn('Failed to send error to Ranetrace:', err);
+            });
+    }
+
+    function post(body, keepalive) {
+        return fetch(config.endpoint, {
             method: 'POST',
             headers: relayHeaders(),
             body: body,
             keepalive: keepalive
-        }).catch(function(err) {
-            // Silently fail - don't want error tracking to cause more errors
-            console.warn('Failed to send error to Ranetrace:', err);
         });
+    }
+
+    /**
+     * The length in UTF-8 bytes. Without a TextEncoder every character outside
+     * ASCII counts as three, which is never too few.
+     */
+    function byteLength(text) {
+        return window.TextEncoder
+            ? new TextEncoder().encode(text).length
+            : text.replace(/[^\x00-\x7f]/g, '...').length;
     }
 
     /**
@@ -351,7 +374,7 @@
      */
     function trimToFit(errorData) {
         let body = encode(errorData);
-        if (body.length <= KEEPALIVE_SIZE_LIMIT) {
+        if (byteLength(body) <= KEEPALIVE_SIZE_LIMIT) {
             return { body: body, keepalive: true };
         }
 
@@ -361,7 +384,7 @@
                 Math.floor(errorData.breadcrumbs.length / 2)
             );
             body = encode(errorData);
-            if (body.length <= KEEPALIVE_SIZE_LIMIT) {
+            if (byteLength(body) <= KEEPALIVE_SIZE_LIMIT) {
                 return { body: body, keepalive: true };
             }
         }
@@ -370,7 +393,7 @@
         if (errorData.context && Object.keys(errorData.context).length > 0) {
             errorData.context = {};
             body = encode(errorData);
-            if (body.length <= KEEPALIVE_SIZE_LIMIT) {
+            if (byteLength(body) <= KEEPALIVE_SIZE_LIMIT) {
                 return { body: body, keepalive: true };
             }
         }

@@ -569,3 +569,48 @@ test('a script that runs again keeps what the page put on window.Ranetrace', fun
         ->and(array_column($page['reports'], 'message'))->toBe(['wrapped', 'replaced'])
         ->and(array_column($page['reports'], 'context'))->toBe([['release' => 'v7'], ['release' => 'v8']]);
 });
+
+/**
+ * The browser counts a keepalive request in bytes and refuses it over about
+ * 64 KB, so a report in a script that takes three bytes a character is over long
+ * before its length says so.
+ */
+test('a report is measured in bytes', function (string $setup): void {
+    $page = pageRunning($setup.<<<'JS'
+        Ranetrace.captureError(new Error('Payment failed'), { note: '日'.repeat(30000) });
+        JS);
+
+    expect($page['posts'])->toHaveCount(1)
+        ->and($page['posts'][0])->toMatchArray(['keepalive' => true, 'refused' => false])
+        ->and($page['reports'][0]['context'])->toBe([]);
+})->with([
+    'with a text encoder' => [''],
+    'without one' => ['delete window.TextEncoder;'],
+]);
+
+/**
+ * The browser's limit is for all keepalive requests under way together, which the
+ * script cannot see, so it finds out by being refused.
+ */
+test('a report the browser refuses to send with keepalive is sent without it', function (): void {
+    $page = pageRunning(<<<'JS'
+        Ranetrace.captureError(new Error('First'), { note: 'x'.repeat(40000) });
+        Ranetrace.captureError(new Error('Second'), { note: 'x'.repeat(40000) });
+        JS);
+
+    expect(array_column($page['reports'], 'message'))->toBe(['First', 'Second'])
+        ->and(array_map(fn (array $post): array => [$post['keepalive'], $post['refused']], $page['posts']))
+        ->toBe([[true, false], [true, true], [false, false]])
+        ->and($page['warnings'])->toBe([]);
+});
+
+test('a report that cannot be sent at all is tried twice and warned about once', function (): void {
+    $page = pageAfter([
+        ['run' => 'let sends = 0; window.fetch = () => { sends++; return Promise.reject(new Error("offline")); };'],
+        ['script' => renderedCaptureScript()],
+        ['run' => 'Ranetrace.captureError(new Error("Payment failed"));'],
+        ['run' => 'console.warn(`${sends} sends`);'],
+    ], ['enabled' => false]);
+
+    expect($page['warnings'])->toBe(['Failed to send error to Ranetrace: Error: offline', '2 sends']);
+});
