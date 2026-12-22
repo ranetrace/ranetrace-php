@@ -799,16 +799,16 @@ final class SecretTextRedactor
     }
 
     /**
-     * Part of a query string with its percent-encoding undone, up to three
+     * Part of a query string with its percent-encoding undone, up to four
      * times over, since a URL inside a URL is encoded once more per level.
      */
     private function decodedQueryPart(string $part): string
     {
-        for ($level = 0; $level < 3 && str_contains($part, '%'); $level++) {
+        for ($level = 0; $level < 4; $level++) {
             $part = urldecode($part);
         }
 
-        return urldecode($part);
+        return $part;
     }
 
     /**
