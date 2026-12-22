@@ -423,6 +423,32 @@ it('sees no access problem in a buffer directory that does not exist yet, and cr
         ->and(file_exists($directory))->toBeFalse();
 });
 
+it('reports a buffer directory that does not exist and cannot be created', function (Closure $path): void {
+    $parent = tempDirectory();
+    chmod($parent, 0550);
+
+    try {
+        expect(fileBuffer($path($parent))->accessProblem())->toBe('the buffer directory does not exist and this user cannot create it');
+    } finally {
+        chmod($parent, 0700);
+    }
+})->with([
+    'in a directory this user cannot write to' => [fn (string $parent): string => $parent.'/buffer'],
+    'more than one level under such a directory' => [fn (string $parent): string => $parent.'/spool/buffer'],
+    'under a file' => [function (string $parent): string {
+        $file = tempDirectory().'/a-file';
+        touch($file);
+
+        return $file.'/buffer';
+    }],
+    'behind a symlink to nowhere' => [function (string $parent): string {
+        $link = tempDirectory().'/buffer';
+        symlink($parent.'/missing', $link);
+
+        return $link;
+    }],
+])->skip(runsAsRoot(...), 'root ignores file modes');
+
 it('sees no access problem in an empty buffer directory', function (): void {
     expect(fileBuffer(tempDirectory())->accessProblem())->toBeNull();
 });

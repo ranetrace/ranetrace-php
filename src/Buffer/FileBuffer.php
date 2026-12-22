@@ -269,7 +269,8 @@ final class FileBuffer implements BufferInterface
      *
      * It only inspects: nothing is created, and no lock is taken, so a lock
      * another process holds is not a problem. A buffer path that does not exist
-     * is not one either: as far as this process can see, nothing was captured.
+     * is not one either, as long as this process could create it: as far as it
+     * can see, nothing was captured.
      *
      * @return string|null A reason in lower case, without a closing full stop.
      */
@@ -280,7 +281,7 @@ final class FileBuffer implements BufferInterface
         clearstatcache();
 
         if (! file_exists($directory)) {
-            return null;
+            return self::canCreate($directory) ? null : 'the buffer directory does not exist and this user cannot create it';
         }
 
         if (! is_dir($directory) || ! is_writable($directory) || ! is_executable($directory)) {
@@ -302,6 +303,26 @@ final class FileBuffer implements BufferInterface
         }
 
         return null;
+    }
+
+    /**
+     * Whether this process could create a directory that does not exist, along
+     * with any missing parent: the nearest parent that does exist decides. A
+     * symlink to nowhere on the way is in the way of `mkdir()`.
+     */
+    private static function canCreate(string $directory): bool
+    {
+        while (! file_exists($directory)) {
+            $parent = dirname($directory);
+
+            if (is_link($directory) || $parent === $directory) {
+                return false;
+            }
+
+            $directory = $parent;
+        }
+
+        return is_dir($directory) && is_writable($directory) && is_executable($directory);
     }
 
     private static function isEnvelope(mixed $candidate): bool

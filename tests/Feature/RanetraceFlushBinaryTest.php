@@ -113,6 +113,21 @@ it('exits 1 and names the directory when the buffer belongs to another user', fu
         ->and($after)->toBe($before);
 })->skip(runsAsRoot(...), 'root ignores file modes');
 
+it('exits 1 and names the directory when the buffer cannot be created', function (): void {
+    $parent = tempDirectory();
+    chmod($parent, 0550);
+
+    try {
+        $result = runPhp(['bin/ranetrace-flush'], flushEnvironment($parent.'/buffer'));
+    } finally {
+        chmod($parent, 0700);
+    }
+
+    expect($result['status'])->toBe(1)
+        ->and($result['stderr'])->toStartWith("ranetrace-flush: cannot write to the buffer in [{$parent}/buffer]")
+        ->and($result['stderr'])->toContain('the buffer directory does not exist and this user cannot create it');
+})->skip(runsAsRoot(...), 'root ignores file modes');
+
 it('exits 1 when only a lock file belongs to another user', function (): void {
     $directory = tempDirectory();
     spoolItem($directory);
