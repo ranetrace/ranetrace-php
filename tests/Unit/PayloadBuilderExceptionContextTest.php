@@ -140,7 +140,7 @@ test('objects, closures and resources are flattened the way other captured data 
                 return ['id' => 912, 'total' => 149.95];
             }
         },
-        'plain' => new stdClass,
+        'plain' => (object) ['id' => 7],
         'callback' => static fn (): bool => true,
         'stream' => $resource,
     ]));
@@ -149,7 +149,7 @@ test('objects, closures and resources are flattened the way other captured data 
 
     expect($payload['exception_context'])->toBe([
         'order' => ['id' => 912, 'total' => 149.95],
-        'plain' => '[Object: stdClass]',
+        'plain' => ['id' => 7],
         'callback' => '[Closure]',
         'stream' => '[Resource: stream]',
     ]);

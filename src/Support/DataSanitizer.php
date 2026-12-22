@@ -4,14 +4,20 @@ declare(strict_types=1);
 
 namespace Ranetrace\Php\Support;
 
+use BackedEnum;
 use Closure;
+use DateTimeInterface;
+use stdClass;
 use Throwable;
+use UnitEnum;
 
 /**
- * Flattens arbitrary user data into something JSON can carry: closures,
- * resources and objects become descriptive strings or their array form, and a
- * float JSON has no spelling for (INF, -INF, NAN) becomes the string PHP spells
- * it as, `"INF"`, `"-INF"` or `"NAN"`.
+ * Flattens arbitrary user data into something JSON can carry. A backed enum
+ * becomes its value, any other enum its name, a date its ISO 8601 text with
+ * offset, a `stdClass` its fields, and an object that offers an array or string
+ * form that form. A closure, a resource and any other object become a
+ * descriptive string. A float JSON has no spelling for (INF, -INF, NAN) becomes
+ * the string PHP spells it as, `"INF"`, `"-INF"` or `"NAN"`.
  *
  * `json_encode` refuses the whole value when one float in it is not finite, so
  * a single ratio divided by zero in a log context or an event property would
@@ -158,11 +164,21 @@ final class DataSanitizer
 
         // Try to convert objects to arrays, but catch any serialization issues.
         try {
+            // Before jsonSerialize(), which a date library writes in its own way.
+            if ($data instanceof DateTimeInterface) {
+                return $data->format(DateTimeInterface::ATOM);
+            }
+
             // For objects that implement JsonSerializable.
             if (method_exists($data, 'jsonSerialize')) {
                 return $valuesLeft === 0
                     ? self::MAX_VALUES_MARKER
                     : self::sanitize($data->jsonSerialize(), $depth + 1, $valuesLeft);
+            }
+
+            // Before toArray(), which on an enum is often a static list of its cases.
+            if ($data instanceof UnitEnum) {
+                return $data instanceof BackedEnum ? $data->value : $data->name;
             }
 
             // For objects that implement toArray.
@@ -175,6 +191,10 @@ final class DataSanitizer
             // For other objects, try to convert to string or return class name.
             if (method_exists($data, '__toString')) {
                 return (string) $data;
+            }
+
+            if ($data instanceof stdClass) {
+                return self::sanitizeArray(get_object_vars($data), $depth, $valuesLeft);
             }
 
             return '[Object: '.$data::class.']';

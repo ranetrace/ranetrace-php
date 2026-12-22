@@ -84,7 +84,113 @@ test('it converts objects with __toString method', function (): void {
 });
 
 test('it handles objects without serialization methods', function (): void {
-    expect(DataSanitizer::sanitizeForSerialization(new stdClass))->toContain('stdClass');
+    expect(DataSanitizer::sanitizeForSerialization(new ArrayObject(['password' => 'hunter2'])))->toBe('[Object: ArrayObject]');
+});
+
+enum SanitizedStatus: string
+{
+    case Paid = 'paid';
+
+    /**
+     * What many an application's enums offer for a select list.
+     *
+     * @return list<string>
+     */
+    public static function toArray(): array
+    {
+        return array_column(self::cases(), 'value');
+    }
+}
+
+enum SanitizedPriority: int
+{
+    case High = 3;
+}
+
+enum SanitizedSuit
+{
+    case Hearts;
+}
+
+enum SanitizedPlan: string implements JsonSerializable
+{
+    case Pro = 'pro';
+
+    /**
+     * @return array{id: string, label: string}
+     */
+    public function jsonSerialize(): array
+    {
+        return ['id' => $this->value, 'label' => 'Professional'];
+    }
+}
+
+test('an enum, a date and a plain object arrive as their value', function (): void {
+    $data = [
+        'status' => SanitizedStatus::Paid,
+        'priority' => SanitizedPriority::High,
+        'suit' => SanitizedSuit::Hearts,
+        'plan' => SanitizedPlan::Pro,
+        'at' => new DateTimeImmutable('2026-08-06 10:00:00.5', new DateTimeZone('Europe/Amsterdam')),
+        'until' => new DateTimeImmutable('2026-08-07 00:00:00', new DateTimeZone('UTC')),
+        'customer' => (object) ['id' => 7, 'status' => SanitizedStatus::Paid, 'address' => (object) ['city' => 'Utrecht'], 'ratio' => INF],
+        'nothing' => new stdClass,
+    ];
+    $expected = [
+        'status' => 'paid',
+        'priority' => 3,
+        'suit' => 'Hearts',
+        'plan' => ['id' => 'pro', 'label' => 'Professional'],
+        'at' => '2026-08-06T10:00:00+02:00',
+        'until' => '2026-08-07T00:00:00+00:00',
+        'customer' => ['id' => 7, 'status' => 'paid', 'address' => ['city' => 'Utrecht'], 'ratio' => 'INF'],
+        'nothing' => [],
+    ];
+    $serializable = new class($data) implements JsonSerializable
+    {
+        /**
+         * @param  array<string, mixed>  $data
+         */
+        public function __construct(private array $data) {}
+
+        /**
+         * @return array<string, mixed>
+         */
+        public function jsonSerialize(): array
+        {
+            return $this->data;
+        }
+    };
+
+    expect(DataSanitizer::sanitizeForSerialization($data))->toBe($expected)
+        ->and(DataSanitizer::sanitizeForSerialization(['order' => $serializable]))->toBe(['order' => $expected]);
+});
+
+test('a date that says itself how it is written to JSON is written as any other', function (): void {
+    $date = new class('2026-08-06 10:00:00', new DateTimeZone('Europe/Amsterdam')) extends DateTimeImmutable implements JsonSerializable
+    {
+        public function jsonSerialize(): string
+        {
+            return '2026-08-06T08:00:00.000000Z';
+        }
+    };
+
+    expect(DataSanitizer::sanitizeForSerialization($date))->toBe('2026-08-06T10:00:00+02:00');
+});
+
+test('a plain object is held to the limits an array is held to', function (): void {
+    $loop = new stdClass;
+    $loop->id = 1;
+    $loop->first = $loop;
+    $loop->second = $loop;
+
+    $sanitized = DataSanitizer::sanitizeForSerialization($loop);
+    $long = DataSanitizer::sanitizeForSerialization((object) ['rows' => (object) range(1, 25_000)]);
+
+    expect(count($sanitized, COUNT_RECURSIVE))->toBeLessThan(20_100)
+        ->and(json_encode($sanitized))->toContain('Max depth exceeded')
+        ->and(count($long['rows']))->toBe(19_999)
+        ->and(end($long['rows']))->toBe('[Max values exceeded]');
 });
 
 test('it survives an object whose serialization throws', function (): void {

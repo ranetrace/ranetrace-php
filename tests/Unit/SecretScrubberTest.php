@@ -3,6 +3,7 @@
 declare(strict_types=1);
 
 use PHPUnit\Framework\ExpectationFailedException;
+use Ranetrace\Php\Support\DataSanitizer;
 use Ranetrace\Php\Support\InternalLogger;
 use Ranetrace\Php\Support\SecretScrubber;
 
@@ -145,6 +146,12 @@ test('it redacts nested sensitive keys and the whole sensitive subtree', functio
     expect($result['user']['name'])->toBe('bob')
         ->and($result['user']['credentials'])->toBe('[REDACTED]')
         ->and($result['authorization'])->toBe('[REDACTED]');
+});
+
+test('a plain object in captured data is scrubbed by key as an array is', function (): void {
+    $data = DataSanitizer::sanitizeForSerialization((object) ['id' => 7, 'login' => (object) ['password' => 'S3cr3t']]);
+
+    expect(scrubber()->scrubDeep($data))->toBe(['id' => 7, 'login' => ['password' => '[REDACTED]']]);
 });
 
 test('it keeps a token count and still redacts every other value under its name', function (): void {
