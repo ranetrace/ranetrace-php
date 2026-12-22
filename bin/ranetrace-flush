@@ -31,9 +31,12 @@ declare(strict_types=1);
  * from a flush at the end of a web request, and what the API answers to it
  * changes neither the output nor the exit code.
  *
- * It never creates the buffer directory, which has to belong to the user that
- * captures. Until the first capture there is nothing to drain and no place to
- * keep the time of the last heartbeat, so every run sends one.
+ * It leaves the buffer directory to the first capture, because it has to belong
+ * to the user that captures. Until then there is nothing to drain and no place
+ * to keep the time of the last heartbeat, so every run sends one. The exception
+ * is what an earlier release left in the folder it shared between all keys: when
+ * those files belong to the user this command runs as, it creates the directory
+ * and sends them.
  *
  * Exit codes: 0 drained, or found nothing to drain. 1 could not run, has no
  * key (unless the master switch is off and nothing waits), or this process
@@ -91,7 +94,7 @@ use Ranetrace\Php\Ranetrace;
         }
 
         if (str_starts_with($argument, '--type=')) {
-            $type = substr($argument, 7);
+            $type = mb_substr($argument, 7);
 
             continue;
         }

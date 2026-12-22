@@ -182,6 +182,8 @@ final class FileBuffer implements BufferInterface
             return [];
         }
 
+        $this->createDirectoryForOldFile($type);
+
         if (! $this->ensureDirectory()) {
             return [];
         }
@@ -676,6 +678,23 @@ final class FileBuffer implements BufferInterface
             }
 
             return;
+        }
+    }
+
+    /**
+     * Create the directory in a process that otherwise leaves that to the first
+     * capture (see {@see BufferDirectory}), when a file of an older release has
+     * to be moved into it. That file belongs to the user that captured, so a
+     * process of the same user creates the directory for the right one.
+     */
+    private function createDirectoryForOldFile(string $type): void
+    {
+        if (! BufferDirectory::isToStayMissing($this->config) || ! function_exists('posix_geteuid')) {
+            return;
+        }
+
+        if (array_any($this->oldFiles($type), self::belongsToThisUser(...))) {
+            JsonFile::ensureDirectory($this->directory());
         }
     }
 

@@ -107,23 +107,42 @@ it('leaves the old folder alone when it cannot be sure of it', function (string 
 ]);
 
 /**
- * The commands never create the folder, so they cannot move anything into it.
+ * The cron job may be all that ever flushes. The old folder and its file belong
+ * to the user it runs as, so it is the user that captures.
  */
-it('leaves what waits in the old folder to the application when a command runs first', function (): void {
+it('sends what waits in the old folder from the cron flush, which then creates the new one', function (): void {
+    $temp = tempDirectory();
+    $old = oldDefaultFolder($temp);
+
+    $run = againstFakeApi(static fn (array $api): array => runPhp(
+        ['bin/ranetrace-flush'],
+        ['TMPDIR' => $temp, 'RANETRACE_KEY' => 'test-api-key-12345', ...$api],
+    ));
+
+    expect($run['result'])->toBe(['status' => 0, 'stdout' => '', 'stderr' => ''])
+        ->and(array_column($run['requests'], 'path'))->toBe(['/v1/errors/store', '/v1/heartbeat'])
+        ->and($run['requests'][0]['body'])->toContain('captured before the upgrade')
+        ->and(is_file($old.'/errors.json'))->toBeFalse()
+        ->and(glob($temp.'/ranetrace-buffer-*', GLOB_ONLYDIR))->toHaveCount(1);
+})->skip(! function_exists('posix_geteuid'), 'without posix a process cannot tell whose files these are');
+
+it('leaves the old folder alone when a command cannot send what is in it', function (array $command, string $output, array $environment = []): void {
     $temp = tempDirectory();
     $old = oldDefaultFolder($temp);
     $before = (string) file_get_contents($old.'/errors.json');
-    $environment = ['TMPDIR' => $temp, 'RANETRACE_KEY' => 'test-api-key-12345', 'RANETRACE_BASE_URL' => 'http://127.0.0.1:1/v1'];
 
-    $flush = runPhp(['bin/ranetrace-flush'], $environment);
+    $run = runPhp($command, [
+        'TMPDIR' => $temp,
+        'RANETRACE_KEY' => 'test-api-key-12345',
+        'RANETRACE_BASE_URL' => 'http://127.0.0.1:1/v1',
+        ...$environment,
+    ]);
 
-    expect($flush)->toBe(['status' => 0, 'stdout' => '', 'stderr' => ''])
-        ->and(runPhp(['bin/ranetrace-test'], $environment)['stdout'])->toContain("  Waiting  1 error\n")
+    expect($run['stdout'].$run['stderr'])->toContain($output)
         ->and(glob($temp.'/ranetrace-buffer*'))->toBe([$old])
         ->and(file_get_contents($old.'/errors.json'))->toBe($before);
-
-    // The end of any web request does, a capture or not.
-    runWithTempDirectory($temp, '', ['flush_on_shutdown' => true]);
-
-    expect(is_file($old.'/errors.json'))->toBeFalse();
-});
+})->with([
+    'the test command, which only looks' => [['bin/ranetrace-test'], "  Waiting  1 error\n"],
+    'a flush without a key' => [['bin/ranetrace-flush'], 'RANETRACE_KEY is not set', ['RANETRACE_KEY' => '']],
+    'a flush of another type' => [['bin/ranetrace-flush', '--type=events'], ''],
+]);
