@@ -7,7 +7,7 @@
 
 [Ranetrace](https://ranetrace.com) watches your production apps from both sides: uptime, certificates, DNS and performance from the outside; errors, logs, events and analytics from the inside. It tells you what needs your attention, why it matters and what to do.
 
-This package is the inside half for any PHP application, from a plain PHP site to an application on a framework of its own. It has no framework dependency: it captures errors, logs, events and the JavaScript errors on your frontend, buffers them to a file on your host, and sends them to Ranetrace in batches, so a slow or unreachable API never slows down a request. The outside half needs no package: Ranetrace checks any website from its URL alone.
+This package is the inside half for any PHP application, from a plain PHP site to an application on a framework of its own. It has no framework dependency: it captures errors, logs, events and the JavaScript errors on your frontend, buffers them to a file on your host, and sends them to Ranetrace in batches, so capturing never waits for the API. What is sent at the end of a request goes out after the visitor has the page, on PHP-FPM, FrankenPHP and LiteSpeed. The outside half needs no package: Ranetrace checks any website from its URL alone.
 
 Using Laravel? Install [ranetrace/ranetrace-laravel](https://github.com/ranetrace/ranetrace-laravel) instead. It wires the same capture into the framework for you and adds page-visit analytics, which this package does not have.
 
@@ -24,7 +24,7 @@ Nothing is captured until `RANETRACE_KEY` is set. `RANETRACE_ENABLED` is the mas
 
 ## Install
 
-Requires PHP 8.4 or newer, `ext-curl` and `ext-json`.
+Requires PHP 8.4 or newer, `ext-curl`, `ext-json` and `ext-mbstring`.
 
 1. Install the package:
 
@@ -62,7 +62,7 @@ To send who was signed in when something went wrong, pass a `user_resolver` to `
 
 The buffer is also sent when a PHP process ends, so a quiet site without cron still delivers once it has visitors; the cron job keeps a busy one flowing and sends the heartbeat that tells Ranetrace your application still reports. The command reads the environment only, so a key your application loads from a `.env` file does not reach it. Run `vendor/bin/ranetrace-flush` once by hand as that user: it prints nothing when all is well, and prints the reason and exits `1` when the key is missing or it cannot use the buffer.
 
-5. Check it, as that same user, because a first run creates the buffer directory and a directory another user owns shuts your web server out:
+5. Check it, as that same user, because a directory or file another user owns shuts your web server out:
 
 ```bash
 vendor/bin/ranetrace-test
@@ -79,7 +79,7 @@ Ranetrace test
   errors   accepted
   events   accepted
 
-  Buffer   /tmp/ranetrace-buffer
+  Buffer   /tmp/ranetrace-buffer-3f9a1c0b7d2e
   Waiting  nothing
   Pauses   none
 
@@ -144,7 +144,7 @@ Other clients (claude.ai, ChatGPT, Codex, Cursor, VS Code, Gemini CLI) are in [M
 ## Requirements
 
 - PHP 8.4 or newer, PHP 8.6 included.
-- `ext-curl` and `ext-json`.
+- `ext-curl`, `ext-json` and `ext-mbstring`.
 - Monolog 3 and `psr/log` 3, which Composer installs with this package.
 - A writable directory for the buffer, the system temp directory unless you set `RANETRACE_BUFFER_PATH`.
 - Recommended: cron, or another scheduler, to run `vendor/bin/ranetrace-flush` every minute. Without it the buffer is sent only when a PHP process ends, and Ranetrace receives no heartbeat.
