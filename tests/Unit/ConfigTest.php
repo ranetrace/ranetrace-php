@@ -134,6 +134,36 @@ test('it reads the string spellings an environment file can hold', function (): 
         ->and($config->get('fingerprint_salt'))->toBeNull();
 });
 
+/**
+ * An environment file with Windows line endings leaves a carriage return at
+ * the end of every value, and `true` with one after it is not `true`.
+ */
+test('an environment value is read without the whitespace around it', function (string $variable, string $value, string $dotKey, mixed $expected): void {
+    withEnv($variable, $value);
+
+    expect((new Config)->get($dotKey))->toBe($expected);
+})->with([
+    'a switch turned on' => ['RANETRACE_LOGGING_ENABLED', "true\r", 'logging.enabled', true],
+    'a switch turned on with 1' => ['RANETRACE_LOGGING_ENABLED', ' 1 ', 'logging.enabled', true],
+    'a switch turned off' => ['RANETRACE_ERRORS_ENABLED', "false\r", 'errors.enabled', false],
+    'a url' => ['RANETRACE_BASE_URL', " https://api.example.test/v1\r", 'base_url', 'https://api.example.test/v1'],
+    'a level' => ['RANETRACE_LOGGING_LEVEL', "warning\r", 'logging.level', 'warning'],
+    'an unset spelling' => ['RANETRACE_FRAMEWORK', "null\r", 'framework', null],
+    'a path that ends in a byte that is not valid UTF-8' => ['RANETRACE_BUFFER_PATH', "/srv/caf\xE9\r", 'buffer_path', "/srv/caf\xE9"],
+    'a list, with the spaces inside its items kept' => ['RANETRACE_LOGGING_EXCLUDED_CHANNELS', " slow queries , audit\r", 'logging.excluded_channels', ['slow queries', 'audit']],
+    'the application environment' => ['APP_ENV', "staging\r", 'environment', 'staging'],
+]);
+
+/**
+ * Every byte of the salt goes into the hashes, so reading it any other way
+ * would give every visitor a new one.
+ */
+test('the fingerprint salt keeps the whitespace around it', function (): void {
+    withEnv('RANETRACE_FINGERPRINT_SALT', ' salt ');
+
+    expect((new Config)->get('fingerprint_salt'))->toBe(' salt ');
+});
+
 test('list-valued keys accept a comma separated environment variable', function (): void {
     withEnv('RANETRACE_SCRUBBING_EXTRA_KEYS', 'x_signature, internal_seed');
     withEnv('RANETRACE_JAVASCRIPT_ERRORS_ALLOWED_ORIGINS', 'https://a.test,https://b.test');

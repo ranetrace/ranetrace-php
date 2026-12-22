@@ -95,7 +95,11 @@ final class Config
                 continue;
             }
 
-            $raw = $definition['env'] !== null ? self::readEnv($definition['env']) : null;
+            // Every byte of the salt goes into the hashes, so it alone is read
+            // as written: trimming it would give every visitor a new hash.
+            $raw = $definition['env'] !== null
+                ? self::readEnv($definition['env'], trimmed: $dotKey !== 'fingerprint_salt')
+                : null;
 
             self::setDot(
                 $this->values,
@@ -291,8 +295,13 @@ final class Config
      * Raw environment value, or null when unset. `$_ENV`/`$_SERVER` are checked
      * before `getenv()` so a value injected by the host (Dotenv, FPM's `env[]`)
      * wins over a stale process environment.
+     *
+     * Trimmed unless the caller asks otherwise, because an environment file
+     * with Windows line endings leaves a carriage return after every value. The
+     * trim is byte for byte: a multibyte one that removes something writes a
+     * byte that is not valid UTF-8 as `?`, and a path can hold such a byte.
      */
-    private static function readEnv(string $name): ?string
+    private static function readEnv(string $name, bool $trimmed = true): ?string
     {
         $value = self::rawEnv($name);
 
@@ -304,7 +313,13 @@ final class Config
             return 'true';
         }
 
-        return is_scalar($value) ? (string) $value : null;
+        if (! is_scalar($value)) {
+            return null;
+        }
+
+        $value = (string) $value;
+
+        return $trimmed ? preg_replace('#\A\s++|\s++\z#', '', $value) ?? $value : $value;
     }
 
     /**
