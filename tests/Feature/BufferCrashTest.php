@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 use Ranetrace\Php\Buffer\FileBuffer;
 use Ranetrace\Php\Buffer\SpoolFile;
+use Ranetrace\Php\Http\RawResponse;
 use Ranetrace\Php\Ranetrace;
 use Ranetrace\Php\Support\InternalLogger;
 use Ranetrace\Php\Tests\Doubles\FakeHttpClient;
@@ -323,7 +324,7 @@ it('gets every batch of items that are large once decoded through a flush of 128
     'small lists' => [array_fill(0, 9_900, [1]), 60],
     'small objects' => [array_fill(0, 5_000, ['a' => 1]), 60],
     'lists in lists' => [array_fill(0, 200, json_decode(str_repeat('[', 100).str_repeat(']', 100))), 40],
-    'numbers' => [array_fill(0, 20_000, 1), 150],
+    'numbers' => [array_fill(0, 20_000, 1), 80],
     'one long string' => [[str_repeat('x', 40_000)], 150],
 ]);
 
@@ -421,4 +422,71 @@ it('takes no more than fits in what the application left of the memory limit', f
         PHP)]);
 
     expect($run['stdout'])->toBe('30 network');
+});
+
+/**
+ * The API can refuse one batch every time, for a reason in the batch itself.
+ */
+it('holds the newest items in few files while the api refuses every batch, and sends them once it accepts', function (): void {
+    $directory = tempDirectory();
+    $settings = [...crashSettings($directory), 'batch' => ['max_buffer_size' => 50]];
+    $refused = new Ranetrace($settings)->withHttpClient(new FakeHttpClient(...array_fill(0, 200, new RawResponse(500, ''))));
+
+    foreach (range(1, 200) as $number) {
+        $refused->buffer()->addItem('errors', ['number' => $number]);
+        $refused->flush();
+        $refused->pauses()->clearFeaturePause('errors');
+    }
+
+    expect($refused->buffer()->count('errors'))->toBe(50)
+        ->and(count(glob($directory.'/errors.*') ?: []))->toBeLessThanOrEqual(4);
+
+    $http = new FakeHttpClient;
+    $accepted = new Ranetrace($settings)->withHttpClient($http);
+    $accepted->flush();
+    $accepted->flush();
+
+    $sent = array_merge(...array_map(static fn (int $index): array => array_column($http->payload($index)['errors'], 'number'), array_keys($http->requests)));
+
+    expect($sent)->toBe(range(151, 200))
+        ->and($accepted->buffer()->isEmpty('errors'))->toBeTrue();
+});
+
+it('loses nothing over many failed runs of a process that may open few files', function (): void {
+    $directory = tempDirectory();
+    $script = crashScript($directory, <<<'PHP'
+        $held = [];
+
+        foreach (range(1, 70) as $number) {
+            $ranetrace->buffer()->addItem('errors', ['number' => $number]);
+            $ranetrace->flush();
+            $ranetrace->pauses()->clearFeaturePause('errors');
+        }
+
+        // The application has every other file handle in use.
+        while (is_resource($handle = @fopen(__FILE__, 'r'))) {
+            $held[] = $handle;
+        }
+
+        $spares = (int) $argv[1];
+
+        while ($spares-- > 0) {
+            array_pop($held);
+        }
+
+        $added = $ranetrace->buffer()->addItem('errors', ['number' => 71]);
+        $ranetrace->flush();
+        $held = [];
+
+        echo json_encode([$added, $ranetrace->buffer()->count('errors')]);
+        PHP);
+
+    foreach ([0, 1, 2, 3, 4, 8] as $spares) {
+        array_map(unlink(...), glob($directory.'/*') ?: []);
+
+        $run = runPhp(['-r', sprintf('passthru("ulimit -n 64; exec ".escapeshellarg(PHP_BINARY)." %s %d 2>&1");', $script, $spares)]);
+        [$added, $count] = json_decode($run['stdout'], true) ?? [null, $run['stdout']];
+
+        expect($count)->toBe($added ? 71 : 70);
+    }
 });
