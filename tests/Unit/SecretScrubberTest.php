@@ -951,6 +951,28 @@ test('an insert whose values cannot be matched to its columns loses them all', f
     ],
 ]);
 
+test('an insert that names no columns loses its values only when its table has a sensitive name', function (string $text, string $expected): void {
+    expect(scrubber()->scrubString($text))->toBe($expected)
+        ->and(scrubSourceLine($text))->toBe($expected);
+})->with([
+    'a sensitive table' => ["insert into password_reset_tokens values (1, 'S3cr3t')", "insert into password_reset_tokens values ([REDACTED], '[REDACTED]')"],
+    'a quoted table in a schema, several rows' => [
+        'insert into "auth"."personal_access_tokens" values (1, 123456), (2, 654321) returning "id"',
+        'insert into "auth"."personal_access_tokens" values ([REDACTED], [REDACTED]), ([REDACTED], [REDACTED]) returning "id"',
+    ],
+    'placeholders in a sensitive table' => ['insert into password_reset_tokens values (?, :token)', 'insert into password_reset_tokens values (?, :token)'],
+    'another table, where nothing says that a value is a secret' => ["insert into users values (1, 'x')", "insert into users values (1, 'x')"],
+    'another table before an insert with columns' => [
+        "insert into users values (1, 'x'); insert into logins (token) values ('S3cr3t');",
+        "insert into users values (1, 'x'); insert into logins (token) values ('[REDACTED]');",
+    ],
+    'columns that are not sensitive in a sensitive table' => [
+        'insert into password_reset_tokens (email, used) values (a@b.test, 1)',
+        'insert into password_reset_tokens (email, used) values (a@b.test, 1)',
+    ],
+    'prose' => ['We insert into users values that the form (see above) sent.', 'We insert into users values that the form (see above) sent.'],
+]);
+
 test('the list behind a sensitive column and in is redacted', function (string $text, string $expected): void {
     expect(scrubber()->scrubString($text))->toBe($expected);
 })->with([
@@ -2386,6 +2408,12 @@ test('scrubString stays linear on long runs of word characters', function (Closu
         fn (int $scale): array => [
             str_repeat('(', 12_500 * $scale).str_repeat('()', 6_250 * $scale).')=(x',
             str_repeat('(', 12_500 * $scale).str_repeat('()', 6_250 * $scale).')=(x',
+        ],
+    ],
+    'inserts without columns back to back' => [
+        fn (int $scale): array => [
+            str_repeat('insert into tokens values (a, b) returning id ', 500 * $scale),
+            str_repeat('insert into tokens values ([REDACTED], [REDACTED]) returning id ', 500 * $scale),
         ],
     ],
     'fragment leading the run' => [

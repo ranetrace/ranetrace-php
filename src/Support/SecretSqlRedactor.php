@@ -32,11 +32,12 @@ use UnexpectedValueException;
 final class SecretSqlRedactor
 {
     /**
-     * An insert up to the first `(` of its values, its columns in group 1.
+     * An insert up to the first `(` of its values, its table in group 1 and
+     * its columns in group 2, when it names them.
      * `replace into` is one, and so is an insert with a word such as `ignore`
      * before its `into`.
      */
-    private const string INSERT = '~(?<!\w)(?:insert|replace)\s++(?:(?!into\b)\w++\s++){0,3}+into\s++[^\s()]++\s*+\(([^()]*+)\)\s*+values?\s*+(?=\()~i';
+    private const string INSERT = '~(?<!\w)(?:insert|replace)\s++(?:(?!into\b)\w++\s++){0,3}+into\s++([^\s()]++)\s*+(?:\(([^()]*+)\)\s*+)?+values?\s*+(?=\()~i';
 
     /**
      * What follows the last `)` of an insert's values, brackets of the text
@@ -148,6 +149,10 @@ final class SecretSqlRedactor
     }
 
     /**
+     * The values of an insert, of its sensitive columns. One that names no
+     * columns says nothing about its values, so they are all redacted when its
+     * table has a sensitive name (`password_reset_tokens`) and left when not.
+     *
      * @throws UnexpectedValueException when PCRE gives up
      */
     private function redactInserts(string $text, bool $readsCode): string
@@ -158,7 +163,9 @@ final class SecretSqlRedactor
         while (($matches = $this->match(self::INSERT, $text, $offset)) !== null) {
             [$statement, $start] = $matches[0];
             $valuesStart = $start + mb_strlen($statement, '8bit');
-            $columns = array_map(static fn (string $column): string => mb_trim($column, " \t\r\n\"'`[]\\", '8bit'), explode(',', $matches[1][0]));
+            $columns = isset($matches[2])
+                ? array_map(static fn (string $column): string => mb_trim($column, " \t\r\n\"'`[]\\", '8bit'), explode(',', $matches[2][0]))
+                : null;
 
             // Rows of placeholders hold nothing, whatever the text goes on with.
             $valuesStart += mb_strlen($this->matchAt('/(*NO_START_OPT)\G(?:\((?:\s*+(?:\?|\$\d{1,3}+)\s*+,?+)++\)\s*+(?:,\s*+)?+)++/', $text, $valuesStart), '8bit');
@@ -166,7 +173,7 @@ final class SecretSqlRedactor
             $redacted .= mb_substr($text, $offset, $valuesStart - $offset, '8bit');
             $offset = $valuesStart;
 
-            if (($text[$offset] ?? '') === '(' && array_any($columns, $this->names->matches(...))) {
+            if (($text[$offset] ?? '') === '(' && array_any($columns ?? [$matches[1][0]], $this->names->matches(...))) {
                 [$values, $offset] = $this->redactRows($text, $valuesStart, $columns, $this->quoteBefore($text, $start), $readsCode);
                 $redacted .= $values;
             }
@@ -180,12 +187,12 @@ final class SecretSqlRedactor
      * past them. A list that does not end the way one does is redacted up to
      * the end of the text.
      *
-     * @param  list<string>  $columns
+     * @param  list<string>|null  $columns  Null when every value is to be redacted.
      * @return array{0: string, 1: int}
      *
      * @throws UnexpectedValueException when PCRE gives up
      */
-    private function redactRows(string $text, int $offset, array $columns, string $quote, bool $readsCode): array
+    private function redactRows(string $text, int $offset, ?array $columns, string $quote, bool $readsCode): array
     {
         $end = '/(*NO_START_OPT)\G\)++\s*+(?:'.($quote === '' ? '' : preg_quote($quote, '/').'(?:$|[\s,;.)\]}])|').self::INSERT_END.')/iD';
         $length = mb_strlen($text, '8bit');
@@ -215,11 +222,11 @@ final class SecretSqlRedactor
                 }
             }
 
-            $redacted .= $this->redactValue(mb_substr($text, $start, $position - $start, '8bit'), $columns[$column] ?? '', $readsCode);
+            $redacted .= $this->redactValue(mb_substr($text, $start, $position - $start, '8bit'), $columns === null ? null : ($columns[$column] ?? ''), $readsCode);
             $column++;
 
             if ($endsRow) {
-                $counted = $counted && $column === count($columns);
+                $counted = $counted && ($columns === null || $column === count($columns));
                 $column = 0;
 
                 if ($nextRow === '') {
@@ -235,20 +242,21 @@ final class SecretSqlRedactor
     }
 
     /**
-     * One value of a list, redacted when its column is sensitive. A
-     * placeholder (`?`, `$1`, or the column's name behind a `:` or `@`) holds
-     * nothing and stays, and in source so does a variable.
+     * One value of a list, redacted when its column is sensitive or when it
+     * has none. A placeholder (`?`, `$1`, or the column's name behind a `:` or
+     * `@`, any name without a column) holds nothing and stays, and in source
+     * so does a variable.
      *
      * @throws UnexpectedValueException when PCRE gives up
      */
-    private function redactValue(string $value, string $column, bool $readsCode): string
+    private function redactValue(string $value, ?string $column, bool $readsCode): string
     {
         $bare = mb_trim($value, " \t\r\n", '8bit');
 
         if ($bare === ''
-            || ! $this->names->matches($column)
-            || $this->names->isWrittenTokenCount($column, $bare)
-            || in_array($bare, [':'.$column, '@'.$column], true)
+            || ($column === null
+                ? $this->matchAt('/\G[:@][A-Za-z_]\w*+$/D', $bare, 0) !== ''
+                : ! $this->names->matches($column) || $this->names->isWrittenTokenCount($column, $bare) || in_array($bare, [':'.$column, '@'.$column], true))
             || $this->matchAt('/\G(?:\?|\$\d{1,3}+)$/D', $bare, 0) !== ''
             || ($readsCode && $this->isVariable($bare))) {
             return $value;
