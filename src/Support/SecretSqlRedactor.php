@@ -100,9 +100,9 @@ final class SecretSqlRedactor
 
     /**
      * A column, bare or in quotes, or a call, with what a condition compares
-     * it by.
+     * it by. A sign glued to a bare name is more likely part of a value.
      */
-    private const string COMPARED = '[\w.`"\[\]\\\\]++(?:\([^()]*+\))?+(?:'.self::CAST.')?+\s*+(?:->>?|[=<>!\~]|(?:not\s++)?+(?:in|[ir]?like|regexp|between|is|similar|sounds)\b)';
+    private const string COMPARED = '[\w.`"\[\]\\\\]++(?:\([^()]*+\))?+(?:'.self::CAST.')?+\s*+(?:(?<=[\s"`\])])(?:->>?|[=<>!\~])|(?:not\s++)?+(?:in|[ir]?like|regexp|between|is|similar|sounds)\b)';
 
     /**
      * How a statement goes on behind a value. A word such as `and` can be part

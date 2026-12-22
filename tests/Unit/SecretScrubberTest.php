@@ -1381,6 +1381,7 @@ test('a value without quotes that an update sets is redacted whole', function (s
     'a comma' => ['"name" = Ann, "remember_token" = S3, cr3t', '"name" = Ann, "remember_token" = [REDACTED]'],
     'a word of the statement' => ['`password` = and S3cr3t', '`password` = [REDACTED]'],
     'a column without quotes' => ['password = S3 cr3t', 'password = [REDACTED]'],
+    'a word and a sign in it' => ['`password` = S3{cr3t or S3cr3t~cr3t, `name` = Ann', '`password` = [REDACTED], `name` = Ann'],
     'a column without quotes behind another' => ['name = Ann, password = S3 cr3t', 'name = Ann, password = [REDACTED]'],
 ]);
 
