@@ -337,15 +337,7 @@ final class SpoolFile
             }
         }
 
-        $copy = self::create($this->path.'.tmp');
-
-        if ($copy !== null && $copy->append($lines, $count) && $copy->moveTo($this->path)) {
-            return true;
-        }
-
-        JsonFile::delete($this->path.'.tmp');
-
-        return false;
+        return $this->replaceWith(static fn (self $copy): bool => $copy->append($lines, $count));
     }
 
     /**
@@ -361,11 +353,7 @@ final class SpoolFile
             return;
         }
 
-        $copy = self::create($this->path.'.tmp');
-
-        if ($copy === null || ! $copy->appendFrom($this, $this->end, $this->count) || ! $copy->moveTo($this->path)) {
-            JsonFile::delete($this->path.'.tmp');
-        }
+        $this->replaceWith(fn (self $copy): bool => $copy->appendFrom($this, $this->end, $this->count));
     }
 
     /**
@@ -462,6 +450,25 @@ final class SpoolFile
 
         /** @var Envelope $envelope */
         return $envelope;
+    }
+
+    /**
+     * Put a new file in the place of this one, once $fill has written its
+     * lines. False when that failed: this file is then as it was.
+     *
+     * @param  callable(self): bool  $fill
+     */
+    private function replaceWith(callable $fill): bool
+    {
+        $copy = self::create($this->path.'.tmp');
+
+        if ($copy !== null && $fill($copy) && $copy->moveTo($this->path)) {
+            return true;
+        }
+
+        JsonFile::delete($this->path.'.tmp');
+
+        return false;
     }
 
     /**
