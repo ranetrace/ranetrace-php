@@ -233,7 +233,7 @@ test('it truncates the trace with the suffix counted inside the limit', function
 });
 
 test('it reports the file relative to the configured project root', function (): void {
-    $root = tempDirectory();
+    $root = frameProject();
 
     $payload = reportedPayload(
         exceptionAt($root.'/app/Http/Controllers/OrderController.php', 42),
