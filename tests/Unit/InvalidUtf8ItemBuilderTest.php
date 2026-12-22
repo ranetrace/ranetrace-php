@@ -245,7 +245,7 @@ test('the javascript item repairs the strings a form-posted payload and the user
     expect($item['stack'])->toBe("at caf\u{FFFD}.js:1")
         ->and($item['type'])->toBe("Type\u{FFFD}")
         ->and($item['filename'])->toBe("caf\u{FFFD}.js")
-        ->and($item['timestamp'])->toBe("2026\u{FFFD}")
+        ->and($item['timestamp'])->toStartWith(date('Y-'))
         ->and($item['user_agent'])->toBe("Agent\u{FFFD}")
         ->and($item['browser_info']['connection_type'])->toBe("4g\u{FFFD}")
         ->and(json_encode($item))->toBeString();

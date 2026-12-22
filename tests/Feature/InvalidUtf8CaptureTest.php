@@ -74,7 +74,7 @@ test('a browser error relayed with invalid bytes is sent repaired', function ():
         'url' => "https://example.test/caf\xE9",
         'context' => ["key\xB1" => ['nested' => "value\xB1"]],
         'breadcrumbs' => [
-            ['timestamp' => 't', 'category' => "nav\xB1", 'message' => "went \xB1", 'data' => ["d\xB1" => "v\xB1"]],
+            ['timestamp' => '2026-08-06T10:00:00.000Z', 'category' => "nav\xB1", 'message' => "went \xB1", 'data' => ["d\xB1" => "v\xB1"]],
         ],
     ]);
 
@@ -89,7 +89,7 @@ test('a browser error relayed with invalid bytes is sent repaired', function ():
         ->and($item['user_agent'])->toBe("Agent\u{FFFD}")
         ->and($item['context'])->toBe(["key\u{FFFD}" => ['nested' => "value\u{FFFD}"]])
         ->and($item['breadcrumbs'][0])->toBe([
-            'timestamp' => 't',
+            'timestamp' => '2026-08-06T10:00:00.000Z',
             'category' => "nav\u{FFFD}",
             'message' => "went \u{FFFD}",
             'data' => ["d\u{FFFD}" => "v\u{FFFD}"],

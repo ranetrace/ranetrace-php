@@ -293,14 +293,16 @@ final class ErrorItemBuilder
      */
     private function readableDate(mixed $value): ?string
     {
-        if (! is_string($value) || strtotime($value) === false) {
+        $value = is_string($value) ? Utf8::repair($value) : null;
+
+        if ($value === null || strtotime($value) === false) {
             return null;
         }
 
         ['month' => $month, 'day' => $day, 'year' => $year] = date_parse($value);
 
         return is_int($month) && is_int($day) && is_int($year) && checkdate($month, $day, $year)
-            ? Utf8::repair($value)
+            ? $value
             : null;
     }
 
