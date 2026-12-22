@@ -1180,6 +1180,46 @@ test('scrubString redacts the literals passed to a call whose name holds a sensi
     'a frame in a text trace' => ['#0 /app/Billing.php(12): App\Billing->setApiKey(\'sk_live_x\')', '#0 /app/Billing.php(12): App\Billing->setApiKey(\'[REDACTED]\')'],
 ]);
 
+test('the value a query builder compares a sensitive column with is redacted', function (string $text, string $expected): void {
+    expect(scrubber()->scrubString($text))->toBe($expected)
+        ->and(scrubSourceLine($text))->toBe($expected);
+})->with([
+    'whereIn' => ["User::whereIn('token', ['S3cr3t', '0th3r'])->where('name', 'Bob');", "User::whereIn('token', ['[REDACTED]', '[REDACTED]'])->where('name', 'Bob');"],
+    'whereNotIn' => ["->whereNotIn('users.token', [\$a, 'S3cr3t'])", "->whereNotIn('users.token', [\$a, '[REDACTED]'])"],
+    'orWhereIn, with blanks' => ['->orWhereIn( "token" , array("S3, cr3t"))', '->orWhereIn( "token" , array("[REDACTED]"))'],
+    'orWhereNotIn, with a call in the list' => ["->orWhereNotIn('token', collect([hash('sha256', 'S3cr3t')]))", "->orWhereNotIn('token', collect([hash('[REDACTED]', '[REDACTED]')]))"],
+    'where' => ["->where('token', 'S3cr3t')", "->where('token', '[REDACTED]')"],
+    'where, with an operator' => ["->where('token', '=', 'S3cr3t')->first()", "->where('token', '=', '[REDACTED]')->first()"],
+    'where, with a word as the operator' => ["->orWhere('users.api_token', 'not like', \"S3cr3t%\")", "->orWhere('users.api_token', 'not like', \"[REDACTED]\")"],
+    'where, with a call as the value' => ["->where('token', hash('sha256', 'S3cr3t'))", "->where('token', hash('[REDACTED]', '[REDACTED]'))"],
+    'a condition in an array' => ["->where([['token', '=', 'S3cr3t'], ['name', '=', 'Bob']])", "->where([['token', '=', '[REDACTED]'], ['name', '=', 'Bob']])"],
+    'a frame in a trace' => [
+        "#3 /app/Login.php(12): Illuminate\\Database\\Eloquent\\Builder->where('token', '=', 'S3cr3t')",
+        "#3 /app/Login.php(12): Illuminate\\Database\\Eloquent\\Builder->where('token', '=', '[REDACTED]')",
+    ],
+]);
+
+test('a query on a sensitive column without a literal and other calls on its name stay readable', function (string $text): void {
+    expect(scrubber()->scrubString($text))->toBe($text)
+        ->and(scrubSourceLine($text))->toBe($text);
+})->with([
+    'variables' => ["->whereIn('token', \$tokens)->where('token', '=', \$request->token)"],
+    'a call' => ["->whereIn('token', \$user->tokens()->all())->where('name', 'Bob')"],
+    'an empty list' => ["->whereIn('token', [])->where('name', 'Bob')"],
+    'a subquery' => ["->whereIn('token', fn (\$query) => \$query->select('id')->from('logins'))"],
+    'a relation' => ["->whereHas('tokens', fn (\$query) => \$query->where('name', 'Bob'))"],
+    'the rules of a field' => ["\$request->validate(['name' => 'x']); \$rules->add('password', ['required', 'min:8']);"],
+    'a translation' => ["__('auth.token', ['name' => 'Bob'])"],
+    'prose' => ["Look where('the token', ['a']) is not a column, or in a list such as 'token', 5 and 'name'."],
+]);
+
+test('scrubSource redacts the list of a query on a sensitive column over several lines', function (): void {
+    expect(scrubber()->scrubSource(["->whereIn('token', [", "    'S3cr3t',", '    $other,', '])', "->where('name', 'Bob')"]))
+        ->toBe(["->whereIn('token', [", "    '[REDACTED]',", '    $other,', '])', "->where('name', 'Bob')"])
+        ->and(scrubber()->scrubSource(["->whereIn('token',", "    ['S3cr3t'])", "->where('name', 'Bob')"]))
+        ->toBe(["->whereIn('token',", "    ['[REDACTED]'])", "->where('name', 'Bob')"]);
+});
+
 test('scrubString leaves a sensitive call with no literal byte-for-byte', function (string $line): void {
     expect(scrubber()->scrubString($line))->toBe($line);
 })->with([
@@ -2493,6 +2533,18 @@ test('scrubString stays linear on long runs of word characters', function (Closu
         fn (int $scale): array => [
             str_repeat('insert into tokens values (a, b) returning id ', 500 * $scale),
             str_repeat('insert into tokens values ([REDACTED], [REDACTED]) returning id ', 500 * $scale),
+        ],
+    ],
+    'where in calls that are never closed' => [
+        fn (int $scale): array => [
+            str_repeat("whereIn('token', [", 1_000 * $scale),
+            "whereIn('token', [".str_repeat("whereIn('[REDACTED]', [", 1_000 * $scale - 1),
+        ],
+    ],
+    'key, comma and no quote repeated' => [
+        fn (int $scale): array => [
+            str_repeat("'token', (", 2_500 * $scale),
+            str_repeat("'token', (", 2_500 * $scale),
         ],
     ],
     'fragment leading the run' => [

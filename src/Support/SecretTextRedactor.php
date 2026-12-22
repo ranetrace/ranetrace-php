@@ -14,7 +14,8 @@ use UnexpectedValueException;
  *
  * It catches `key=value`, `key: value` and `key => value` pairs whose key
  * holds a sensitive fragment, query-string-like leakage and the arguments of a
- * call whose name holds one or that is on {@see CREDENTIAL_CALLS}, but not a
+ * call whose name holds one or that is on {@see CREDENTIAL_CALLS}, and the
+ * value a query builder compares a sensitive column with, but not a
  * positional secret argument to any other call. A regex finds each key and
  * its separator (the anchor), and the value after it is read by hand, because
  * a code value has to balance brackets and one pattern cannot do that
@@ -174,6 +175,21 @@ final class SecretTextRedactor
         'withbasicauth',
         'withdigestauth',
     ];
+
+    /**
+     * The calls of a query builder that compare the column they are given
+     * first with what follows it, as a pattern for the end of their name.
+     */
+    private const string WHERE_CALL = '/\G.*?(?<![\w$])(?:or|first)?+where(?:not)?+(?:in)?+(?:strict)?+$/isD';
+
+    /** The longest name {@see WHERE_CALL} matches, and the character before it. */
+    private const int MAX_WHERE_CALL = 19;
+
+    /**
+     * The operator between a column and its value in the arguments of a query
+     * builder, `'token', '=', 'x'`, up to where the value starts.
+     */
+    private const string COMPARISON_OPERATOR = '/(*NO_START_OPT)\G(["\'])(?:[=<>!~*&|^#@?\-]{1,4}+|(?:not )?+(?:i?like|rlike|regexp|similar to)(?: binary)?+)\1\s*+,\s*+/i';
 
     /**
      * The Laravel validation rules whose name, as the last segment of a quoted
@@ -1000,7 +1016,7 @@ final class SecretTextRedactor
             $anchorEnd = $matches[0][1] + mb_strlen((string) $matches[0][0], '8bit');
             $value = match (true) {
                 ($matches['call'][1] ?? -1) >= 0 => $this->redactCallValue($text, $anchorEnd, $readsCode),
-                ($matches['comma'][1] ?? -1) >= 0 => $this->redactQuotedValue($text, $anchorEnd),
+                ($matches['comma'][1] ?? -1) >= 0 => $this->redactNextArgument($text, $matches[0][1], $anchorEnd),
                 default => $this->redactAuthorizationValue((string) $matches[0][0], $text, $anchorEnd, $readsCode)
                     ?? $this->tokenCountAt((string) $matches[0][0], $text, $anchorEnd)
                     ?? $this->redactValue($text, $anchorEnd, $readsCode),
@@ -1036,9 +1052,9 @@ final class SecretTextRedactor
      *   `??`. `::` is not a separator, so `PersonalAccessToken::findToken()`
      *   stays readable, and neither is the `?` of a full ternary, nor the `:`
      *   between a source file and a line number, `PasswordController.php:33`.
-     * - A quoted key followed by `,` and a quote is an anchor too:
-     *   `define('STRIPE_SECRET', '...')`, `env('API_KEY', '...')`. Its value is
-     *   read as a quoted value only.
+     * - A quoted key followed by `,` is an anchor too:
+     *   `define('STRIPE_SECRET', '...')`, `env('API_KEY', '...')`. What of it
+     *   is a value is what {@see redactNextArgument()} says.
      * - A call to a function or method whose name holds a sensitive fragment
      *   is an anchor as well, up to its `(`: `Stripe::setApiKey(`,
      *   `$client->setToken(`, `Http::withToken(`. What follows is read as a code
@@ -1084,7 +1100,7 @@ final class SecretTextRedactor
 
         return $this->anchorPatterns[$variant] = '/(?<![\w.\-])(?:'
             .self::KEY_QUOTE.'?'.$key.$this->keyClose().'\s*+'.$separator.'\s*+'
-            .'|(?<comma>["\']'.$key.'["\']'.$this->messageKeyGuard().'\s*+,\s*+)(?=["\'])'
+            .'|(?<comma>["\']'.$key.'["\']'.$this->messageKeyGuard().'\s*+,\s*+)'
             .')|(?<!\w)(?<call>'.$call.')/i';
     }
 
@@ -1256,6 +1272,58 @@ final class SecretTextRedactor
         }
 
         return $this->redactBareValue($text, $start, $scheme);
+    }
+
+    /**
+     * The redacted form of the argument at $offset, behind the quoted key at
+     * $keyOffset and a `,`, or null when it is not the value of that key. A
+     * quoted argument is, or the one after an operator, `'token', '=', 'x'`.
+     * So is any argument in a {@see WHERE_CALL}, `whereIn('token', ['x'])`,
+     * which is read as the rest of that call and can go on on the next line.
+     * A closure there is a subquery, whose literals are the names of a table
+     * and its columns.
+     *
+     * @return array{0: string, 1: int, 2: CarriedState|null}|null
+     *
+     * @throws UnexpectedValueException when PCRE gives up
+     */
+    private function redactNextArgument(string $text, int $keyOffset, int $offset): ?array
+    {
+        $operator = $this->matchAt(self::COMPARISON_OPERATOR, $text, $offset);
+        $start = $offset + mb_strlen($operator, '8bit');
+
+        if (in_array($text[$start] ?? '', ['"', "'"], true)) {
+            $value = $this->redactQuotedValue($text, $start);
+        } else {
+            $insideCall = $this->isWhereArgument($text, $keyOffset);
+
+            if ((! $insideCall && $operator === '') || $this->matchAt('/\G(?:static\s++)?+(?:fn|function)\b/i', $text, $start) !== '') {
+                return null;
+            }
+
+            $value = $this->redactCodeValue($text, $start, $insideCall);
+        }
+
+        return $value === null ? null : [$operator.$value[0], $value[1], $value[2]];
+    }
+
+    /**
+     * Whether the argument at $offset is the first one of a {@see WHERE_CALL}.
+     *
+     * @throws UnexpectedValueException when PCRE gives up
+     */
+    private function isWhereArgument(string $text, int $offset): bool
+    {
+        $bracketEnd = $this->blanksBefore($text, $offset);
+
+        if ($bracketEnd === 0 || $text[$bracketEnd - 1] !== '(') {
+            return false;
+        }
+
+        $nameEnd = $this->blanksBefore($text, $bracketEnd - 1);
+        $nameStart = max(0, $nameEnd - self::MAX_WHERE_CALL);
+
+        return $this->matchAt(self::WHERE_CALL, mb_substr($text, $nameStart, $nameEnd - $nameStart, '8bit'), 0) !== '';
     }
 
     /**
