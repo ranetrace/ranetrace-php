@@ -58,7 +58,7 @@ final class SecretScrubber implements Scrubber
      *   and a PDO DSN (`mysql:host=db;dbname=app`) usually holds no secret.
      *   The two ways one does are caught without it: `password=` inside it is
      *   a pair, and a password in a URL-shaped DSN is caught by its value, see
-     *   {@see SecretTextRedactor}.
+     *   {@see SecretShapeRedactor}.
      *
      * `scrubbing.extra_keys` adds a fragment a host knows it needs.
      *
