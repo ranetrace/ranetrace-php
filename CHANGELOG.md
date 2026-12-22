@@ -23,7 +23,13 @@ This file starts here, so releases before it are not recorded; the git history i
   - Percent-encoded and nested query parameters, and a relative URL with an array parameter
   - A private key whose lines are the elements of an array
   - A value under `accessKey`
-- **Token counts of a language model stay readable.** `max_tokens`, `prompt_tokens`, `totalTokens` and `token_count` keep a plain whole number
+  - The values in the detail of a failed Postgres constraint: `Key (token)=(abc) already exists`
+  - The values of an SQL `insert` written over several source lines, and of one without a column list into a table with a sensitive name
+  - What `whereIn()`, `whereNotIn()` and `where()` with an operator compare a sensitive column with, in a source line
+  - XML and JSON whose brackets or quotes are escaped, as `&lt;`, `&quot;`, `\u003C` or `\u0022`
+  - The value of an HTML input with a sensitive name
+  - A header on the command line typed without quotes: `-H Authorization: Bearer abc`
+- **Token counts of a language model stay readable.** `max_tokens`, `prompt_tokens`, `totalTokens`, `promptTokenCount`, `token_count` and `tokens` keep a plain whole number, and so do the counts in `prompt_tokens_details`
 - **Enums, dates and plain objects arrive with their value** in log context and event properties, instead of a class name
 - **Breaking: a date in a context or in event properties is sent as ISO 8601 in its own timezone.** A Carbon date was sent in UTC with microseconds: `2026-08-06T08:00:00.000000Z` is now `2026-08-06T10:00:00+02:00`
 - **The JavaScript sample rate is drawn once per different error on a page.** Every repeat drew again, so an error that repeated was sent on nearly every page, whatever the rate
@@ -38,6 +44,9 @@ This file starts here, so releases before it are not recorded; the git history i
 - **An error's URL has the same scheme as an event's**: `REQUEST_SCHEME` and port 443 count when `HTTPS` is not set
 - **An item with large breadcrumbs, headers or console arguments is stored again.** The field was replaced by a marker the API refuses, and the whole item with it. It now keeps the entries that fit
 - **A JavaScript error with a timestamp the API cannot read is stored.** It is sent with the server's time instead
+- **A JavaScript error with a blank message is reported.** `captureError()` and a promise rejection whose message is empty or only white space were refused or dropped. They arrive as `Error` and `Unhandled Promise Rejection`
+- **A switch that is a real `false` in `$_ENV` or `$_SERVER` is off.** It counted as not set, so `RANETRACE_ENABLED` set that way kept capturing
+- **`ranetrace-test` names the word it could not read.** With `RANETRACE_ENABLED=on` it said that the setting is false
 
 ### Removed
 - **Breaking: public methods that nothing used.** `Worker::lastBatchAt()`, `BatchOutcome::pauses()`, `RawResponse::header()`, `EndpointTable::find()` and `EndpointTable::all()`
