@@ -326,13 +326,9 @@ it('names the word that switched the test off', function (): void {
 });
 
 it('names a word that came from the environment as well', function (): void {
-    putenv('RANETRACE_ERRORS_ENABLED=on');
+    withEnv('RANETRACE_ERRORS_ENABLED', 'on');
 
-    try {
-        $report = sendTestSdk(tempDirectory(), new FakeHttpClient(sendTestResponse(200)))->sendTest();
-    } finally {
-        putenv('RANETRACE_ERRORS_ENABLED');
-    }
+    $report = sendTestSdk(tempDirectory(), new FakeHttpClient(sendTestResponse(200)))->sendTest();
 
     expect($report->render(fromEnvironment: true))
         ->toContain("  errors   skipped: RANETRACE_ERRORS_ENABLED is 'on', which is not true or false, so it counts as false\n");
