@@ -55,6 +55,19 @@
     // the payload through).
     const KEEPALIVE_SIZE_LIMIT = 60000;
 
+    // What both relays accept, in characters. A report with one field over its
+    // limit is refused whole, so each is cut here. The numbers are the ones in
+    // Ranetrace\Php\JavaScript\ErrorItemBuilder, and so is the choice of which
+    // fields end in the suffix when they were cut.
+    const MAX_MESSAGE_LENGTH = 2000;
+    const MAX_STACK_LENGTH = 10000;
+    const MAX_URL_LENGTH = 2000;
+    const MAX_BREADCRUMB_MESSAGE_LENGTH = 500;
+    const MAX_TYPE_LENGTH = 100;
+    const MAX_FILENAME_LENGTH = 500;
+    const MAX_BREADCRUMB_CATEGORY_LENGTH = 100;
+    const SUFFIX = '... (truncated)';
+
     /**
      * The headers every relay POST carries.
      *
@@ -115,9 +128,12 @@
 
     /**
      * The value as JSON. A bigint, which JSON has no way to write, becomes text.
+     * Half a surrogate pair, which is what a cut through an emoji leaves, becomes
+     * the replacement character: PHP refuses to read a JSON body that holds one.
      */
     function encode(value) {
-        return JSON.stringify(value, (key, item) => typeof item === 'bigint' ? String(item) : item);
+        return JSON.stringify(value, (key, item) => typeof item === 'bigint' ? String(item) : item)
+            ?.replace(/\\(u(?=d[89a-f])....|.)/g, escape => escape.length > 2 ? '\\ufffd' : escape);
     }
 
     /**
@@ -146,6 +162,20 @@
     }
 
     /**
+     * The value as an object or a list, the one thing the relays take as the
+     * `data` of a breadcrumb and as the context of a report.
+     */
+    function toDetails(value) {
+        const plain = toPlain(value ?? {});
+
+        return plain && typeof plain === 'object' ? plain : { value: plain };
+    }
+
+    function cut(text, maxLength, suffix = '') {
+        return text.length > maxLength ? text.slice(0, maxLength - suffix.length) + suffix : text;
+    }
+
+    /**
      * Any value in words, for a message.
      */
     function describe(value) {
@@ -159,14 +189,24 @@
     }
 
     /**
+     * The value in words, or `fallback` when that leaves nothing to read: the
+     * relays refuse a report with a breadcrumb that has a blank text.
+     */
+    function describeOr(fallback, value) {
+        const text = describe(value ?? '');
+
+        return text.trim() ? text : fallback;
+    }
+
+    /**
      * Add a breadcrumb for debugging context
      */
-    function addBreadcrumb(category, message, data = {}) {
+    function addBreadcrumb(category, message, data) {
         breadcrumbs.push({
             timestamp: new Date().toISOString(),
-            category: category,
-            message: message,
-            data: toPlain(data)
+            category: cut(describeOr('custom', category), MAX_BREADCRUMB_CATEGORY_LENGTH),
+            message: cut(describeOr('(no message)', message), MAX_BREADCRUMB_MESSAGE_LENGTH, SUFFIX),
+            data: toDetails(data)
         });
 
         // Keep only the last N breadcrumbs
@@ -260,10 +300,15 @@
             return;
         }
 
+        errorData.message = cut(errorData.message, MAX_MESSAGE_LENGTH, SUFFIX);
+        errorData.stack = cut(errorData.stack, MAX_STACK_LENGTH, SUFFIX);
+        errorData.type = cut(errorData.type, MAX_TYPE_LENGTH);
+        errorData.filename = cut(errorData.filename, MAX_FILENAME_LENGTH);
+
         // Add breadcrumbs and browser info
         errorData.breadcrumbs = [...breadcrumbs];
         errorData.browser_info = getBrowserInfo();
-        errorData.url = window.location.href;
+        errorData.url = cut(window.location.href, MAX_URL_LENGTH, SUFFIX);
         errorData.timestamp = new Date().toISOString();
 
         const { body, keepalive } = trimToFit(errorData);
@@ -286,7 +331,7 @@
      * fall back to keepalive:false (which has no body cap).
      */
     function trimToFit(errorData) {
-        let body = JSON.stringify(errorData);
+        let body = encode(errorData);
         if (body.length <= KEEPALIVE_SIZE_LIMIT) {
             return { body: body, keepalive: true };
         }
@@ -296,7 +341,7 @@
             errorData.breadcrumbs = errorData.breadcrumbs.slice(
                 Math.floor(errorData.breadcrumbs.length / 2)
             );
-            body = JSON.stringify(errorData);
+            body = encode(errorData);
             if (body.length <= KEEPALIVE_SIZE_LIMIT) {
                 return { body: body, keepalive: true };
             }
@@ -305,7 +350,7 @@
         // 2) Drop the free-form context object entirely
         if (errorData.context && Object.keys(errorData.context).length > 0) {
             errorData.context = {};
-            body = JSON.stringify(errorData);
+            body = encode(errorData);
             if (body.length <= KEEPALIVE_SIZE_LIMIT) {
                 return { body: body, keepalive: true };
             }
@@ -506,7 +551,7 @@
             filename: '',
             line: 0,
             column: 0,
-            context: toPlain(context || {})
+            context: toDetails(context)
         });
     };
 

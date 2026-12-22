@@ -2,6 +2,9 @@
 
 declare(strict_types=1);
 
+use Ranetrace\Php\JavaScript\ErrorItemBuilder;
+use Ranetrace\Php\Support\StringLimit;
+
 /**
  * There is no JavaScript test runner in this package, so the capture script is
  * guarded from here instead. These assertions are not style checks: each one
@@ -61,6 +64,26 @@ test('the ring buffer and dedup caches keep their agreed limits', function (): v
         ->toContain('const ERROR_CACHE_SIZE = 50;')
         ->toContain('const KEEPALIVE_SIZE_LIMIT = 60000;')
         ->toContain('if (breadcrumbs.length > config.maxBreadcrumbs) {');
+});
+
+/**
+ * A report with one field over the relay's limit is refused whole. The browser
+ * cannot ask PHP for the limits, so they stand in the script as numbers.
+ */
+test('the script cuts at the limits the relay and the item builder hold', function (string $limit): void {
+    expect(captureScript())->toContain("const {$limit} = ".constant(ErrorItemBuilder::class.'::'.$limit).';');
+})->with([
+    'MAX_MESSAGE_LENGTH',
+    'MAX_STACK_LENGTH',
+    'MAX_URL_LENGTH',
+    'MAX_BREADCRUMB_MESSAGE_LENGTH',
+    'MAX_TYPE_LENGTH',
+    'MAX_FILENAME_LENGTH',
+    'MAX_BREADCRUMB_CATEGORY_LENGTH',
+]);
+
+test('the script ends a cut text as the item builder does', function (): void {
+    expect(captureScript())->toContain("const SUFFIX = '".StringLimit::SUFFIX."';");
 });
 
 test('it posts with the two headers every host sends', function (): void {

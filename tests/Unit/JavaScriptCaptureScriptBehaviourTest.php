@@ -3,6 +3,8 @@
 declare(strict_types=1);
 
 use Ranetrace\Php\JavaScript\CaptureScript;
+use Ranetrace\Php\JavaScript\ErrorItemBuilder;
+use Ranetrace\Php\Support\StringLimit;
 use Ranetrace\Php\Tests\Doubles\FakeHttpClient;
 
 /*
@@ -88,6 +90,19 @@ function reportsPostedFor(array $events, array $config = [], array $draws = []):
 function pageRunning(string $javascript, array $config = []): array
 {
     return pageAfter([['run' => $javascript]], $config);
+}
+
+/**
+ * The status the relay answers this report with.
+ *
+ * @param  array<string, mixed>  $report
+ */
+function relayStatusFor(array $report): int
+{
+    return capturingSdk(FakeHttpClient::respondingWith(200), ['javascript_errors' => ['enabled' => true]])
+        ->relay()
+        ->handleRequest([], $report)
+        ->status;
 }
 
 beforeEach(function (): void {
@@ -353,4 +368,98 @@ test('a request that is rejected with null is rejected with null for the page to
 
     expect($page['thrown'])->toBe([])
         ->and($page['warnings'])->toBe(['rejected with null']);
+});
+
+/**
+ * Both relays answer 422 to a report with one field over its limit, and that
+ * loses the error. The limits stand in the script as numbers, so they are
+ * compared here with the ones the relay and the item builder hold.
+ */
+test('every field is cut to what the relay accepts', function (): void {
+    $page = pageRunning(<<<'JS'
+        const long = 'x'.repeat(20000);
+        location.href = 'https://shop.test/' + long;
+
+        Ranetrace.addBreadcrumb(long, long);
+
+        const error = Object.assign(new Error(long), { name: long });
+        error.stack = long;
+
+        dispatchEvent(new Event('error', { target: window, message: long, filename: 'https://shop.test/' + long, lineno: 1, colno: 1, error }));
+        JS);
+
+    $report = $page['reports'][0];
+    $breadcrumb = $report['breadcrumbs'][1];
+
+    expect(mb_strlen($report['message']))->toBe(ErrorItemBuilder::MAX_MESSAGE_LENGTH)
+        ->and($report['message'])->toEndWith(StringLimit::SUFFIX)
+        ->and(mb_strlen($report['stack']))->toBe(ErrorItemBuilder::MAX_STACK_LENGTH)
+        ->and($report['stack'])->toEndWith(StringLimit::SUFFIX)
+        ->and(mb_strlen($report['url']))->toBe(ErrorItemBuilder::MAX_URL_LENGTH)
+        ->and($report['url'])->toEndWith(StringLimit::SUFFIX)
+        ->and(mb_strlen($report['type']))->toBe(ErrorItemBuilder::MAX_TYPE_LENGTH)
+        ->and(mb_strlen($report['filename']))->toBe(ErrorItemBuilder::MAX_FILENAME_LENGTH)
+        ->and(mb_strlen($breadcrumb['message']))->toBe(ErrorItemBuilder::MAX_BREADCRUMB_MESSAGE_LENGTH)
+        ->and($breadcrumb['message'])->toEndWith(StringLimit::SUFFIX)
+        ->and(mb_strlen($breadcrumb['category']))->toBe(ErrorItemBuilder::MAX_BREADCRUMB_CATEGORY_LENGTH)
+        ->and(relayStatusFor($report))->toBe(200);
+});
+
+test('a field at its limit is sent whole', function (): void {
+    $message = str_repeat('x', ErrorItemBuilder::MAX_MESSAGE_LENGTH);
+
+    expect(reportsPostedFor([['target' => 'window', 'message' => $message]])[0]['message'])->toBe($message);
+});
+
+/**
+ * A breadcrumb the relay refuses costs every error on the page until enough
+ * others have pushed it out.
+ */
+test('a breadcrumb has the shape the relay accepts, whatever the page passed', function (string $arguments, array $sent): void {
+    $page = pageRunning("Ranetrace.addBreadcrumb({$arguments}); Ranetrace.captureError(new Error('Payment failed'));");
+
+    $breadcrumb = $page['reports'][0]['breadcrumbs'][1];
+
+    expect($page['thrown'])->toBe([])
+        ->and([$breadcrumb['category'], $breadcrumb['message'], $breadcrumb['data']])->toBe($sent)
+        ->and(relayStatusFor($page['reports'][0]))->toBe(200);
+})->with([
+    'text and an object' => ['"cart", "Paid", { step: 2 }', ['cart', 'Paid', ['step' => 2]]],
+    'a list as data' => ['"cart", "Paid", [1, 2]', ['cart', 'Paid', [1, 2]]],
+    'text as data' => ['"cart", "Paid", "twice"', ['cart', 'Paid', ['value' => 'twice']]],
+    'a number as data' => ['"cart", "Paid", 0', ['cart', 'Paid', ['value' => 0]]],
+    'null as data' => ['"cart", "Paid", null', ['cart', 'Paid', []]],
+    'a function as data' => ['"cart", "Paid", () => {}', ['cart', 'Paid', []]],
+    'numbers for text' => ['1, 404', ['1', '404', []]],
+    'an object for the message' => ['"cart", { id: 7 }', ['cart', '{"id":7}', []]],
+    'blank text' => ['"", "  "', ['custom', '(no message)', []]],
+    'nothing' => ['', ['custom', '(no message)', []]],
+    'null for text' => ['null, null', ['custom', '(no message)', []]],
+]);
+
+test('a context that is no object is sent as one', function (string $context, array $sent): void {
+    $page = pageRunning("Ranetrace.captureError(new Error('Payment failed'), {$context});");
+
+    expect($page['reports'][0]['context'])->toBe($sent)
+        ->and(relayStatusFor($page['reports'][0]))->toBe(200);
+})->with([
+    'text' => ['"checkout"', ['value' => 'checkout']],
+    'a number' => ['12', ['value' => 12]],
+    'null' => ['null', []],
+]);
+
+/**
+ * A cut can fall in the middle of an emoji. PHP reads no JSON body that holds
+ * half a surrogate pair, so the relay would find an empty report.
+ */
+test('half an emoji does not cost the report', function (): void {
+    $page = pageRunning(<<<'JS'
+        const label = 'x'.repeat(49) + '👍';
+
+        document.dispatchEvent(new Event('click', { target: new Element('BUTTON', {}, label) }));
+        Ranetrace.captureError(new Error('Broken \ud83d, written out \\ud83d, whole 👍'));
+        JS);
+
+    expect($page['reports'][0]['message'])->toBe('Broken �, written out \ud83d, whole 👍')
+        ->and($page['reports'][0]['breadcrumbs'][1]['data']['text'])->toBe(str_repeat('x', 49).'�');
 });
