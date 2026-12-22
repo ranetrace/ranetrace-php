@@ -2157,6 +2157,12 @@ test('scrubString stays linear on long runs of word characters', function (Closu
             'insert into `t` (`token`) values ([REDACTED]',
         ],
     ],
+    'an insert of closing brackets with blanks between them' => [
+        fn (int $scale): array => [
+            'insert into `t` (`token`) values ('.str_repeat(') ', 6_250 * $scale),
+            'insert into `t` (`token`) values ([REDACTED] ) ',
+        ],
+    ],
     'an insert of values that open a quote' => [
         fn (int $scale): array => [
             'insert into `t` (`token`) values ('.str_repeat("'x,", 4_000 * $scale),

@@ -22,8 +22,9 @@ use UnexpectedValueException;
  *
  * Every scan goes over the text once: a closing bracket that ends nothing is
  * passed over with the ones right after it, and a search that reached the end
- * of the text without a find is not repeated. Every method throws
- * UnexpectedValueException when PCRE gives up.
+ * of the text without a find is not repeated. {@see SecretTextRedactor::matchAt()}
+ * says why a pattern read at one offset starts with `(*NO_START_OPT)`. Every
+ * method throws UnexpectedValueException when PCRE gives up.
  *
  * @internal
  */
@@ -102,7 +103,7 @@ final class SecretSqlRedactor
      */
     private function redactRows(string $text, int $offset, array $columns, string $quote, bool $readsCode): array
     {
-        $end = '/\G\)++\s*+(?:'.($quote === '' ? '' : preg_quote($quote, '/').'(?:$|[\s,;.)\]}])|').self::INSERT_END.')/iD';
+        $end = '/(*NO_START_OPT)\G\)++\s*+(?:'.($quote === '' ? '' : preg_quote($quote, '/').'(?:$|[\s,;.)\]}])|').self::INSERT_END.')/iD';
         $length = mb_strlen($text, '8bit');
         $redacted = '(';
         $column = 0;
@@ -121,7 +122,7 @@ final class SecretSqlRedactor
             $nextRow = '';
 
             if ($endsRow) {
-                $nextRow = $this->matchAt('/\G\)\s*+,\s*+\(/', $text, $position);
+                $nextRow = $this->matchAt('/(*NO_START_OPT)\G\)\s*+,\s*+\(/', $text, $position);
 
                 if ($nextRow === '' && $this->matchAt($end, $text, $position) === '') {
                     $position += strspn($text, ')', $position);
@@ -192,7 +193,7 @@ final class SecretSqlRedactor
      */
     private function afterQuoted(string $text, int $offset): int
     {
-        $quoted = $this->matchAt('/\G\s*+(["\'])(?:[^\\\\"\']++|\\\\.|\1\1|(?!\1)["\'])*+\1(?=\s*+[,)])/s', $text, $offset);
+        $quoted = $this->matchAt('/(*NO_START_OPT)\G\s*+(["\'])(?:[^\\\\"\']++|\\\\.|\1\1|(?!\1)["\'])*+\1(?=\s*+[,)])/s', $text, $offset);
 
         return $offset + mb_strlen($quoted, '8bit');
     }
@@ -297,7 +298,7 @@ final class SecretSqlRedactor
                 return null;
             }
 
-            if ($this->matchAt('/\G\)++\s*+(?:'.self::CONDITION_END.')/iD', $text, $position) !== '') {
+            if ($this->matchAt('/(*NO_START_OPT)\G\)++\s*+(?:'.self::CONDITION_END.')/iD', $text, $position) !== '') {
                 return $position;
             }
 
