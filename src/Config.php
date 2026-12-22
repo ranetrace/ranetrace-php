@@ -239,6 +239,17 @@ final class Config
     }
 
     /**
+     * What {@see unreadSwitches()} holds for one setting, wherever it was set,
+     * or null when it holds nothing.
+     *
+     * @internal
+     */
+    public function unreadSwitch(string $dotKey): ?string
+    {
+        return $this->unreadSwitches[$dotKey] ?? $this->unreadSwitches[self::schema()[$dotKey]['env'] ?? ''] ?? null;
+    }
+
+    /**
      * Whether this process may create the buffer directory. The commands of
      * this package pass `create_buffer_path` as false: see
      * {@see Support\BufferDirectory}.

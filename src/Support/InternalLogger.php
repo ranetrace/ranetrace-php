@@ -148,7 +148,7 @@ final class InternalLogger implements Diagnostics
 
         $this->settingsChecked = true;
         $unread = $this->config->unreadSwitches();
-        $isLoggerUnread = isset($unread['internal_logging.enabled']) || isset($unread['RANETRACE_INTERNAL_LOGGING_ENABLED']);
+        $isLoggerUnread = $this->config->unreadSwitch('internal_logging.enabled') !== null;
 
         if ($unread === [] || (! $this->isEnabled() && ! $isLoggerUnread)) {
             return;
