@@ -776,19 +776,26 @@ final class SecretTextRedactor
      */
     private function redactQueryValue(string $value): string
     {
-        foreach ([$value, $this->decodedQueryPart($value)] as $index => $readable) {
-            if (($index === 1 && $readable === $value) || strpbrk($readable, '="') === false) {
-                continue;
-            }
+        $redacted = $this->redactPairsIn($value);
 
-            $redacted = $this->scrubText($readable, readsCode: false)[0];
-
-            if ($redacted !== $readable) {
-                return $index === 1 ? SecretScrubber::REDACTION : mb_strstr($redacted, SecretScrubber::REDACTION, true, '8bit').SecretScrubber::REDACTION;
-            }
+        if ($redacted !== $value) {
+            return mb_strstr($redacted, SecretScrubber::REDACTION, true, '8bit').SecretScrubber::REDACTION;
         }
 
-        return $value;
+        $decoded = $this->decodedQueryPart($value);
+
+        return $decoded === $value || $this->redactPairsIn($decoded) === $decoded ? $value : SecretScrubber::REDACTION;
+    }
+
+    /**
+     * Part of a query string with the values of the sensitive pairs and JSON
+     * keys in it redacted. Without a `=` or a `"` it can hold neither.
+     *
+     * @throws UnexpectedValueException when PCRE gives up
+     */
+    private function redactPairsIn(string $part): string
+    {
+        return strpbrk($part, '="') === false ? $part : $this->scrubText($part, readsCode: false)[0];
     }
 
     /**
