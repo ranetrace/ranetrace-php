@@ -6,6 +6,8 @@ This file starts here, so releases before it are not recorded; the git history i
 
 ## [Unreleased]
 
+## [1.11.0] - 2026-12-22
+
 ### Changed
 - **More secrets are redacted in messages, source lines, URLs and context.** Each of these left the host readable before:
   - A value beside a column name in backticks, as MySQL quotes one. The message of a failed query in Laravel holds the bindings, so a failed update of a user carried the password hash and the remember token: `` `password` = $2y$12$... ``
