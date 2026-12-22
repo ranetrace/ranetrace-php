@@ -80,7 +80,7 @@ final class SecretSqlRedactor
      * The words a condition, or a column that is one, can come right after in
      * a statement.
      */
-    private const array CONDITION_WORDS = ['where', 'set', 'and', 'or', 'xor', 'on', 'not', 'having', 'when', 'then', 'else', 'select', 'distinct', 'by', 'binary'];
+    private const array CONDITION_WORDS = ['where', 'set', 'update', 'and', 'or', 'xor', 'on', 'not', 'having', 'when', 'then', 'else', 'select', 'distinct', 'by', 'binary'];
 
     /**
      * What a condition compares by, in a statement that has one in front of
@@ -93,7 +93,10 @@ final class SecretSqlRedactor
     private const string CAST = '::\w++(?:\s++varying)?+(?:\(\d++\))?+';
 
     /** What a statement has before the first condition or assignment in it. */
-    private const string CONDITION = '~(?<![\w$])(?:where|having|join|case|update\s++\S++\s++set)(?!\w)~i';
+    private const string CONDITION = '~(?<![\w$])(?:where|having|join|case|'.self::ASSIGNMENT.')(?!\w)~i';
+
+    /** What the list of columns an update sets comes behind. */
+    private const string ASSIGNMENT = '(?:update\s++(?:\S++\s++){0,3}?set|duplicate\s++key\s++update)';
 
     /**
      * A column, bare or in quotes, or a call, with what a condition compares
@@ -561,6 +564,11 @@ final class SecretSqlRedactor
 
         $redacted = '';
         $offset = 0;
+        $signs = match (true) {
+            $readsCode => '"\'',
+            Pcre::match('~\b'.self::ASSIGNMENT.'\s~i', $text) !== null => ',',
+            default => '',
+        };
         $quotes = ['"' => true, "'" => true];
         $brackets = null;
         $name = 0;
@@ -570,7 +578,7 @@ final class SecretSqlRedactor
             [$operator, $start] = $matches[0];
             $search = $start + mb_strlen($operator, '8bit');
             $isEquals = ($matches['equals'][1] ?? -1) >= 0;
-            [$column, $isPlain] = $this->sensitiveColumnBefore($text, $start, $readsCode ? '"\'' : '') ?? [null, false];
+            [$column, $isPlain] = $this->sensitiveColumnBefore($text, $start, $signs) ?? [null, false];
 
             if ($column === null || ($isPlain && $isEquals && $readsCode)) {
                 continue;
@@ -759,8 +767,8 @@ final class SecretSqlRedactor
      *
      * $signs is null for a list. Where one value is compared, code
      * (`(token > limit)`) and markup (`type="password">`) look the same, so
-     * there a bare name has to be behind a word or one of $signs, and a double
-     * quote may not follow a `=`: see {@see isCodeInQuotes()}.
+     * there a bare name has to be behind a word or one of $signs, such as the
+     * comma of what an update sets, and a double quote may not follow a `=`: see {@see isCodeInQuotes()}.
      *
      * @return array{0: string, 1: bool}|null
      *

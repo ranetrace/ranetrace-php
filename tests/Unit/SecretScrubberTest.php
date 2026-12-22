@@ -1381,6 +1381,17 @@ test('a value without quotes that an update sets is redacted whole', function (s
     'a comma' => ['"name" = Ann, "remember_token" = S3, cr3t', '"name" = Ann, "remember_token" = [REDACTED]'],
     'a word of the statement' => ['`password` = and S3cr3t', '`password` = [REDACTED]'],
     'a column without quotes' => ['password = S3 cr3t', 'password = [REDACTED]'],
+    'a column without quotes behind another' => ['name = Ann, password = S3 cr3t', 'name = Ann, password = [REDACTED]'],
+]);
+
+test('an update is known in each of its forms', function (string $update): void {
+    expect(scrubber()->scrubString("{$update} name = Ann, password = S3 cr3t"))->toBe("{$update} name = Ann, password = [REDACTED]")
+        ->and(scrubber()->scrubString("{$update} password = S3 cr3t"))->toBe("{$update} password = [REDACTED]");
+})->with([
+    'an alias' => ['update users u set'],
+    'a modifier' => ['update low_priority users set'],
+    'an upsert of mysql' => ['insert into users (id) values (1) on duplicate key update'],
+    'an upsert of postgres' => ['insert into users (id) values (1) on conflict (id) do update set'],
 ]);
 
 test('a word of the statement in a value without quotes is part of the value', function (string $word): void {
