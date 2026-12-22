@@ -614,3 +614,39 @@ test('a report that cannot be sent at all is tried twice and warned about once',
 
     expect($page['warnings'])->toBe(['Failed to send error to Ranetrace: Error: offline', '2 sends']);
 });
+
+/**
+ * Without the value, every one of these is the same error to whoever reads it,
+ * and to the deduplication.
+ */
+test('a rejection with something that is no error, text or object says with what', function (): void {
+    $page = pageRunning(<<<'JS'
+        for (const reason of [404, 500, null, undefined, false, 10n]) {
+            dispatchEvent(new Event('unhandledrejection', { reason }));
+        }
+        JS);
+
+    expect(array_column($page['reports'], 'message'))->toBe([
+        'Unhandled Promise Rejection: 404',
+        'Unhandled Promise Rejection: 500',
+        'Unhandled Promise Rejection: null',
+        'Unhandled Promise Rejection: undefined',
+        'Unhandled Promise Rejection: false',
+        'Unhandled Promise Rejection: 10',
+    ]);
+});
+
+test('a rejection with an error, text or an object is reported with what it holds', function (): void {
+    $page = pageRunning(<<<'JS'
+        for (const reason of [new RangeError('Invalid array length'), new Error(''), 'Out of stock', { status: 500 }]) {
+            dispatchEvent(new Event('unhandledrejection', { reason }));
+        }
+        JS);
+
+    expect(array_map(fn (array $report): array => [$report['type'], $report['message']], $page['reports']))->toBe([
+        ['RangeError', 'Invalid array length'],
+        ['Error', 'Unhandled Promise Rejection'],
+        ['UnhandledRejection', 'Out of stock'],
+        ['UnhandledRejection', '{"status":500}'],
+    ]);
+});

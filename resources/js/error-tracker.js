@@ -59,9 +59,9 @@
     const ERROR_CACHE_SIZE = 50;
 
     // Browsers cap fetch(keepalive: true) bodies at ~64KB total, in bytes. We
-    // stay under it with headroom; if a payload still exceeds the cap after trimming, we
-    // fall back to keepalive:false (loses page-unload survivability but gets
-    // the payload through).
+    // stay under it with headroom; if a payload still exceeds the cap after
+    // trimming, we fall back to keepalive:false (loses page-unload survivability
+    // but gets the payload through).
     const KEEPALIVE_SIZE_LIMIT = 60000;
 
     // What both relays accept, in characters. A report with one field over its
@@ -448,6 +448,8 @@
             message = reason;
         } else if (reason && typeof reason === 'object') {
             message = describe(reason);
+        } else {
+            message += ': ' + describe(reason);
         }
 
         sendError({
