@@ -18,10 +18,13 @@ use Ranetrace\Php\Support\Quietly;
  * count never reads them.
  *
  * An append writes its lines first and the header after. What lies past `end`
- * is therefore an append that was cut short: its complete lines are counted in
- * when the file is next opened, and the line that was cut is dropped. A header
- * that cannot be read is rebuilt by counting every line, which at worst sends
- * an item again. JSON escapes a newline, so a newline always ends an item.
+ * is therefore an append that was cut short. In a queue those are captures that
+ * are nowhere else, so its complete lines are counted in when the file is next
+ * opened, and the line that was cut is dropped. A batch is only ever added to
+ * from another file, which still has the lines, so there all of them are
+ * dropped. A header that cannot be read is rebuilt by counting every line, which
+ * at worst sends an item again. JSON escapes a newline, so a newline always ends
+ * an item.
  *
  * @internal
  *
@@ -57,6 +60,8 @@ final class SpoolFile
 
     private ?string $cutFrom = null;
 
+    private ?string $joined = null;
+
     /**
      * @param  resource  $handle
      */
@@ -70,11 +75,11 @@ final class SpoolFile
      * An existing file, to change. Null when it is not there or this process
      * may not read and write it.
      *
-     * @param  bool  $locked  Whether it has to be locked first, see {@see lock()}. Null then as well when that fails.
+     * @param  bool  $isBatch  A batch is locked first, see {@see lock()}. Null then as well when that fails.
      */
-    public static function open(string $path, bool $locked = false): ?self
+    public static function open(string $path, bool $isBatch = false): ?self
     {
-        return self::load($path, 'r+b', locked: $locked);
+        return self::load($path, 'r+b', isBatch: $isBatch);
     }
 
     public static function openOrCreate(string $path): ?self
@@ -85,9 +90,9 @@ final class SpoolFile
     /**
      * An existing file, to look at. Nothing is repaired on disk.
      */
-    public static function inspect(string $path, bool $locked = false): ?self
+    public static function inspect(string $path, bool $isBatch = false): ?self
     {
-        return self::load($path, 'rb', writable: false, locked: $locked);
+        return self::load($path, 'rb', writable: false, isBatch: $isBatch);
     }
 
     /**
@@ -140,17 +145,8 @@ final class SpoolFile
      */
     public static function lockOpened(mixed $handle, string $path): bool
     {
-        if (Quietly::call(static fn (): bool => flock($handle, LOCK_EX | LOCK_NB)) !== true) {
-            return false;
-        }
-
-        clearstatcache(true, $path);
-
-        $there = Quietly::call(static fn (): array|false => stat($path));
-        $here = fstat($handle);
-
-        // Without inode numbers, a path that is still there has to do.
-        return is_array($there) && is_array($here) && ($here['ino'] === 0 || $here['ino'] === $there['ino']);
+        return Quietly::call(static fn (): bool => flock($handle, LOCK_EX | LOCK_NB)) === true
+            && self::leadsTo($path, $handle);
     }
 
     public function count(): int
@@ -166,9 +162,36 @@ final class SpoolFile
         return $this->generation.':'.$this->head;
     }
 
+    /**
+     * The position its items were copied from. A file that still starts there
+     * was not told that they left, so this one is a copy.
+     */
     public function cutFrom(): ?string
     {
         return $this->cutFrom;
+    }
+
+    /**
+     * The position of the file whose items were last added to this one, all of
+     * them. A file that is still there with that position is a copy.
+     */
+    public function joined(): ?string
+    {
+        return $this->joined;
+    }
+
+    public function end(): int
+    {
+        return $this->end;
+    }
+
+    /**
+     * Whether the path still leads to this file, and not to nothing or to
+     * another one.
+     */
+    public function isInPlace(): bool
+    {
+        return self::leadsTo($this->path, $this->handle);
     }
 
     /**
@@ -185,8 +208,8 @@ final class SpoolFile
     }
 
     /**
-     * Add complete lines. False when they did not all reach the disk, and then
-     * none of them is kept.
+     * Add complete lines. False when they or the header did not all reach the
+     * disk, and then none of them is kept.
      */
     public function append(string $lines, int $count): bool
     {
@@ -198,31 +221,51 @@ final class SpoolFile
     }
 
     /**
-     * Add the first $count waiting items of another file, which end at $to,
-     * without loading them. The same answer as `append()`.
+     * Add $count items of another file, from $from or else the first that waits
+     * up to $to, without loading them. The same answer as `append()`.
      */
-    public function appendFrom(self $source, int $to, int $count): bool
+    public function appendFrom(self $source, int $to, int $count, ?int $from = null): bool
     {
+        $from ??= $source->head;
+        $length = $to - $from;
+
         fseek($this->handle, $this->end);
 
-        $length = $to - $source->head;
+        return $this->accept(Quietly::call(fn (): int|false => stream_copy_to_stream($source->handle, $this->handle, $length, $from)), $length, $count);
+    }
 
-        return $this->accept(Quietly::call(fn (): int|false => stream_copy_to_stream($source->handle, $this->handle, $length, $source->head)), $length, $count);
+    /**
+     * Add every waiting item of another file, which is to be deleted next. The
+     * same answer as `append()`. The write that takes them in also says which
+     * file they came from, so when the process is killed before that file is
+     * gone, its items are known to be here.
+     */
+    public function join(self $other): bool
+    {
+        $joined = $this->joined;
+        $this->joined = $other->position();
+
+        if ($this->appendFrom($other, $other->end, $other->count)) {
+            return true;
+        }
+
+        $this->joined = $joined;
+
+        return false;
     }
 
     /**
      * The first waiting items: at most $limit of them and no more than
-     * $maxBytes of JSON. Nothing is removed.
+     * $maxBytes of JSON, but always one. Nothing is removed.
      *
      * A line that holds no envelope is passed over and only counted. `to` is
      * where reading stopped and `lines` how many lines that was; `complete`
      * says whether it was the last of the file, and `failed` whether the file
      * gave up before that.
      *
-     * @param  bool  $evenOversize  Whether the first item is read whatever its size.
-     * @return array{envelopes: list<Envelope>, bytes: int, to: int, lines: int, unreadable: int, complete: bool, failed: bool}
+     * @return array{envelopes: list<Envelope>, to: int, lines: int, unreadable: int, complete: bool, failed: bool}
      */
-    public function read(int $limit, ?int $maxBytes = null, bool $evenOversize = true): array
+    public function read(int $limit, ?int $maxBytes = null): array
     {
         $envelopes = [];
         $to = $this->head;
@@ -244,7 +287,7 @@ final class SpoolFile
 
             $length = mb_strlen($line, '8bit');
 
-            if ($maxBytes !== null && $bytes + $length > $maxBytes && ($envelopes !== [] || ! $evenOversize)) {
+            if ($maxBytes !== null && $bytes + $length > $maxBytes && $envelopes !== []) {
                 break;
             }
 
@@ -265,13 +308,32 @@ final class SpoolFile
 
         return [
             'envelopes' => $envelopes,
-            'bytes' => $bytes,
             'to' => $to,
             'lines' => $lines,
             'unreadable' => $unreadable,
             'complete' => $to >= $this->end,
             'failed' => $failed,
         ];
+    }
+
+    /**
+     * Remove the first $lines waiting items, which end at $to, and the file with
+     * them when they are all there is. False when that could not be written, and
+     * then they still wait.
+     */
+    public function discardUpTo(int $to, int $lines): bool
+    {
+        if ($to >= $this->end) {
+            return $this->delete();
+        }
+
+        if (! $this->removeUpTo($to, $lines)) {
+            return false;
+        }
+
+        $this->compact();
+
+        return true;
     }
 
     /**
@@ -319,20 +381,21 @@ final class SpoolFile
     }
 
     /**
-     * Replace the file by one with only the items $keep answers true for. The
-     * new file is not locked, so it waits for the next run from the moment it
-     * is there. False when it could not be written: this file is then as it was.
+     * Replace the file by one without the items $keep answers false for, of the
+     * first $lines waiting ones, which end at $to. The new file is not locked,
+     * so it waits for the next run from the moment it is there. False when it
+     * could not be written: this file is then as it was.
      *
      * @param  callable(Envelope): bool  $keep
      */
-    public function rewriteKeeping(callable $keep): bool
+    public function rewriteKeeping(callable $keep, int $to, int $lines): bool
     {
-        $lines = '';
+        $kept = '';
         $count = 0;
 
         fseek($this->handle, $this->head);
 
-        for ($at = $this->head; $at < $this->end; $at += mb_strlen($line, '8bit')) {
+        for ($at = $this->head; $at < $to; $at += mb_strlen($line, '8bit')) {
             $line = fgets($this->handle);
 
             if (! is_string($line)) {
@@ -342,12 +405,13 @@ final class SpoolFile
             $envelope = self::decodeEnvelope($line);
 
             if ($envelope !== null && $keep($envelope)) {
-                $lines .= $line;
+                $kept .= $line;
                 $count++;
             }
         }
 
-        return $this->replaceWith(static fn (self $copy): bool => $copy->append($lines, $count));
+        return $this->replaceWith(fn (self $copy): bool => $copy->append($kept, $count)
+            && ($to >= $this->end || $copy->appendFrom($this, $this->end, $this->count - $lines, from: $to)));
     }
 
     /**
@@ -364,6 +428,15 @@ final class SpoolFile
         }
 
         $this->replaceWith(fn (self $copy): bool => $copy->appendFrom($this, $this->end, $this->count));
+    }
+
+    /**
+     * Make a queue a batch: the header has to be on disk first, because a batch
+     * is read by it alone. False when the file is as it was.
+     */
+    public function becomeBatch(string $path): bool
+    {
+        return $this->lock() && $this->writeHeader() && $this->moveTo($path);
     }
 
     /**
@@ -386,17 +459,36 @@ final class SpoolFile
     }
 
     /**
-     * Delete the file, or empty it when it cannot be deleted.
+     * Delete the file, or empty it when it cannot be deleted. When something
+     * else on the host removed it, its path can belong to another file by now.
      */
     public function delete(): bool
     {
+        if (! $this->isInPlace()) {
+            return true;
+        }
+
         JsonFile::delete($this->path.'.tmp');
 
         return JsonFile::delete($this->path)
             || Quietly::call(fn (): bool => ftruncate($this->handle, 0)) === true;
     }
 
-    private static function load(string $path, string $mode, bool $writable = true, bool $locked = false): ?self
+    /**
+     * @param  resource  $handle
+     */
+    private static function leadsTo(string $path, mixed $handle): bool
+    {
+        clearstatcache(true, $path);
+
+        $there = Quietly::call(static fn (): array|false => stat($path));
+        $here = fstat($handle);
+
+        // Without inode numbers, a path that is still there has to do.
+        return is_array($there) && is_array($here) && ($here['ino'] === 0 || $here['ino'] === $there['ino']);
+    }
+
+    private static function load(string $path, string $mode, bool $writable = true, bool $isBatch = false): ?self
     {
         $handle = Quietly::call(static fn (): mixed => fopen($path, $mode));
 
@@ -406,19 +498,19 @@ final class SpoolFile
 
         $file = new self($path, $handle, $writable);
 
-        if ($locked && ! $file->lock()) {
+        if ($isBatch && ! $file->lock()) {
             $file->close();
 
             return null;
         }
 
-        $file->readHeader();
+        $file->readHeader($isBatch);
 
         return $file;
     }
 
     /**
-     * @return array{generation: string, head: int, end: int, count: int, cut_from: ?string}|null
+     * @return array{generation: string, head: int, end: int, count: int, cut_from: ?string, joined: ?string}|null
      */
     private static function decodeHeader(string $start): ?array
     {
@@ -441,6 +533,7 @@ final class SpoolFile
             'end' => $header['end'],
             'count' => $header['count'],
             'cut_from' => is_string($header['cut_from'] ?? null) ? $header['cut_from'] : null,
+            'joined' => is_string($header['joined'] ?? null) ? $header['joined'] : null,
         ];
     }
 
@@ -470,6 +563,10 @@ final class SpoolFile
      */
     private function replaceWith(callable $fill): bool
     {
+        if (! $this->isInPlace()) {
+            return false;
+        }
+
         $copy = self::create($this->path.'.tmp');
 
         if ($copy !== null && $fill($copy) && $copy->moveTo($this->path)) {
@@ -484,7 +581,7 @@ final class SpoolFile
     /**
      * Read the header, and bring it in line with a file it does not match.
      */
-    private function readHeader(): void
+    private function readHeader(bool $isBatch): void
     {
         $size = fstat($this->handle)['size'] ?? 0;
         $header = self::decodeHeader((string) Quietly::call(fn (): string|false => stream_get_contents($this->handle, self::HEADER_BYTES, 0)));
@@ -494,6 +591,7 @@ final class SpoolFile
         $this->end = $header['end'] ?? self::HEADER_BYTES;
         $this->count = $header['count'] ?? 0;
         $this->cutFrom = $header['cut_from'] ?? null;
+        $this->joined = $header['joined'] ?? null;
 
         if ($header !== null && $size === $this->end) {
             return;
@@ -506,7 +604,10 @@ final class SpoolFile
             $this->count = 0;
         }
 
-        $this->countLinesPastTheEnd();
+        // Of a batch with a header, the lines past the end are a copy.
+        if (! $isBatch || $header === null || $size < $header['end']) {
+            $this->countLinesPastTheEnd();
+        }
 
         if ($this->writable) {
             Quietly::call(fn (): bool => ftruncate($this->handle, $this->end));
@@ -537,20 +638,19 @@ final class SpoolFile
      */
     private function accept(mixed $written, int $length, int $count): bool
     {
-        if ($written !== $length) {
-            Quietly::call(fn (): bool => ftruncate($this->handle, $this->end));
-
-            return false;
-        }
-
-        $this->end += $length;
+        [$end, $this->end] = [$this->end, $this->end + $length];
         $this->count += $count;
 
-        // The lines are on disk, so a header that could not be written is put
-        // right by whoever opens the file next.
-        $this->writeHeader();
+        if ($written === $length && $this->writeHeader()) {
+            return true;
+        }
 
-        return true;
+        $this->end = $end;
+        $this->count -= $count;
+
+        Quietly::call(fn (): bool => ftruncate($this->handle, $this->end));
+
+        return false;
     }
 
     private function writeHeader(): bool
@@ -562,6 +662,7 @@ final class SpoolFile
             'end' => $this->end,
             'count' => $this->count,
             'cut_from' => $this->cutFrom,
+            'joined' => $this->joined,
         ]), self::HEADER_BYTES - 1, encoding: '8bit')."\n";
 
         fseek($this->handle, 0);

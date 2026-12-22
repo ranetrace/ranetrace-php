@@ -31,7 +31,8 @@ use Ranetrace\Php\Support\Uuid;
  * - `errors.batch-{number}.jsonl`: a batch that was taken. While it is being
  *   sent, its sender holds a lock on the file itself. A batch nobody holds is
  *   one that was not delivered, or one whose sender died, and it goes out
- *   again before anything else.
+ *   again before anything else. When several wait, the next run first brings
+ *   them together in the oldest one.
  * - `errors.backlog`: what an older release left in `errors.json`, one JSON
  *   array that has to be decoded whole. It is moved here, from this directory
  *   or from the default one of those releases, and rewritten once.
@@ -59,7 +60,14 @@ use Ranetrace\Php\Support\Uuid;
  *    are copied to the batch, and the one write that moves the start of the
  *    queue is what takes them out of it. The batch says where in the queue it
  *    was cut from, so when the queue still starts there that write never
- *    came: the copy is thrown away and the queue has the items.
+ *    came: the copy is thrown away and the queue has the items. Batches are
+ *    brought together the same way, the other way around: the one write that
+ *    adds the items also says which file they came from, so that file is thrown
+ *    away when it is still there.
+ * 4. A run takes from one file, and from a queue only when no batch waits. A
+ *    batch that fails again is then the same batch again, so however long the
+ *    API is away, there are no more files than processes that sent at the same
+ *    time, and a capture, which has to count them, stays cheap.
  *
  * What is left is a process killed between the API's answer and `settle()`:
  * that batch is sent again. The worst case is a duplicate rather than a silent
@@ -95,9 +103,9 @@ final class FileBuffer implements BufferInterface
 
     /**
      * The batches this object took and has not settled, per type, with the ids
-     * it handed out. `whole` is false when the file holds items it did not.
+     * it handed out. Those are in the first `lines` of the file, up to `to`.
      *
-     * @var array<string, list<array{file: SpoolFile, ids: array<string, true>, whole: bool}>>
+     * @var array<string, list<array{file: SpoolFile, ids: array<string, true>, to: int, lines: int}>>
      */
     private array $taken = [];
 
@@ -217,21 +225,12 @@ final class FileBuffer implements BufferInterface
 
             $waiting = self::countIn($files);
             $taken = [];
-            $bytes = 0;
 
-            // A leftover batch seldom fills a request, so what is behind it
-            // comes along, as a batch of its own.
-            foreach ($files as $file) {
-                $read = $file->read($limit - count($taken), $maxBytes === null ? null : $maxBytes - $bytes, evenOversize: $taken === []);
+            // Only a file that turns out to hold nothing is passed over.
+            foreach ($this->withBatchesTogether($type, $files) as $file) {
+                $taken = $this->takeFrom($type, $file, $limit, $maxBytes);
 
-                if (! $this->moveOut($type, $file, $read)) {
-                    break;
-                }
-
-                $taken = [...$taken, ...$read['envelopes']];
-                $bytes += $read['bytes'];
-
-                if (! $read['complete'] || count($taken) >= $limit) {
+                if ($taken !== []) {
                     break;
                 }
             }
@@ -264,15 +263,17 @@ final class FileBuffer implements BufferInterface
 
         $back = array_fill_keys(array_column($undelivered, 'id'), true);
 
-        foreach ($batches as ['file' => $file, 'ids' => $ids, 'whole' => $whole]) {
+        foreach ($batches as ['file' => $file, 'ids' => $ids, 'to' => $to, 'lines' => $lines]) {
             $returned = count(array_intersect_key($ids, $back));
 
-            if ($returned === 0 && $whole) {
-                if (! $file->delete()) {
-                    $this->log->error('Could not remove a delivered batch, it is sent again', ['type' => $type, 'count' => count($ids)]);
-                }
-            } elseif ($returned < count($ids) && ! $file->rewriteKeeping(
-                static fn (array $envelope): bool => isset($back[$envelope['id']]) || ! isset($ids[$envelope['id']]),
+            if ($returned > 0 && ! $file->isInPlace()) {
+                $this->log->error('A batch was removed by something else while it was being sent, its undelivered items are lost', ['type' => $type, 'count' => $returned]);
+            } elseif ($returned === 0 && ! $file->discardUpTo($to, $lines)) {
+                $this->log->error('Could not remove a delivered batch, it is sent again', ['type' => $type, 'count' => count($ids)]);
+            } elseif ($returned > 0 && $returned < count($ids) && ! $file->rewriteKeeping(
+                static fn (array $envelope): bool => isset($back[$envelope['id']]),
+                $to,
+                $lines,
             )) {
                 $this->log->error('Could not take the delivered items out of a batch, all of it is sent again', ['type' => $type, 'count' => count($ids)]);
             }
@@ -332,8 +333,11 @@ final class FileBuffer implements BufferInterface
             return false;
         }
 
-        return $this->batchFiles($type) === []
-            || $this->look($type, fn (): bool => $this->waitingFiles($type, onlyLook: true) === []);
+        return $this->batchFiles($type) === [] || $this->look($type, function () use ($type): bool {
+            $files = $this->waitingFiles($type, onlyLook: true);
+
+            return $files !== null && self::countIn($files) === 0;
+        });
     }
 
     public function types(): array
@@ -570,9 +574,9 @@ final class FileBuffer implements BufferInterface
      * type's lock. The batches in it are locked by this process until they are
      * closed or let go; the ones another process is sending are left out.
      *
-     * A batch that was cut from the place where the queue still starts was
-     * never taken out of the queue. It is deleted here, before anything moves
-     * that start.
+     * A batch can be a copy that a killed process left: its items were not taken
+     * out of the queue yet, or they are in an older batch already. It is deleted
+     * here, before anything moves the start of a file, which is what tells.
      *
      * @param  bool  $onlyLook  Whether to leave every file as it is.
      * @return list<SpoolFile>|null Null when the directory cannot be listed, so nobody knows which batches there are.
@@ -587,28 +591,27 @@ final class FileBuffer implements BufferInterface
 
         $open = $onlyLook ? SpoolFile::inspect(...) : SpoolFile::open(...);
         $queues = $this->queues($type, $onlyLook);
-        $starts = array_map(static fn (SpoolFile $file): string => $file->position(), $queues);
-
         $own = array_map(static fn (array $batch): string => $batch['file']->path(), $this->taken[$type] ?? []);
-        $batches = [];
 
-        foreach (array_diff($paths, $own) as $path) {
-            // Locked before anything of it is read or put right.
-            $batch = $open($path, locked: true);
+        // Locked before anything of it is read or put right.
+        $batches = array_values(array_filter(array_map(
+            static fn (string $path): ?SpoolFile => $open($path, isBatch: true),
+            array_diff($paths, $own),
+        )));
 
-            if ($batch === null) {
+        $positions = array_map(static fn (SpoolFile $file): string => $file->position(), [...$batches, ...$queues]);
+        $joined = array_map(static fn (SpoolFile $batch): ?string => $batch->joined(), $batches);
+
+        foreach ($batches as $index => $batch) {
+            if (! in_array($batch->cutFrom(), $positions, true) && ! in_array($batch->position(), $joined, true)) {
                 continue;
             }
 
-            if (in_array($batch->cutFrom(), $starts, true)) {
-                if (! $onlyLook) {
-                    $batch->delete();
-                }
-
-                continue;
+            if (! $onlyLook) {
+                $batch->delete();
             }
 
-            $batches[] = $batch;
+            unset($batches[$index]);
         }
 
         return [...$batches, ...$queues];
@@ -638,18 +641,49 @@ final class FileBuffer implements BufferInterface
     }
 
     /**
-     * Move what was read of a waiting file into a batch this process holds.
-     * Must be called under the type's lock.
+     * The same files with every batch that waits brought together in the oldest
+     * one. Must be called under the type's lock.
      *
-     * @param  array{envelopes: list<Envelope>, bytes: int, to: int, lines: int, unreadable: int, complete: bool, failed: bool}  $read
-     * @return bool False when the items are still where they were, and may not be handed out.
+     * @param  list<SpoolFile>  $files  From {@see waitingFiles()}.
+     * @return list<SpoolFile>
      */
-    private function moveOut(string $type, SpoolFile $file, array $read): bool
+    private function withBatchesTogether(string $type, array $files): array
     {
+        $oldest = array_shift($files);
+
+        if ($oldest === null) {
+            return [];
+        }
+
+        while (isset($files[0]) && $this->isBatchFile($type, $files[0]->path())) {
+            if (! $oldest->join($files[0])) {
+                $this->log->error('Could not bring the waiting batches together, they are sent one by one', ['type' => $type]);
+
+                break;
+            }
+
+            // One that stays is known as a copy by where the oldest one says
+            // its last items came from, so nothing may be added after them.
+            if (! array_shift($files)->delete()) {
+                break;
+            }
+        }
+
+        return [$oldest, ...$files];
+    }
+
+    /**
+     * Take the first items of a waiting file, and leave them in a batch this
+     * process holds. Must be called under the type's lock.
+     *
+     * @return list<Envelope> Empty when the file holds none, and when they are still where they were.
+     */
+    private function takeFrom(string $type, SpoolFile $file, int $limit, ?int $maxBytes): array
+    {
+        $read = $file->read($limit, $maxBytes);
+
         if ($read['failed']) {
             $this->log->error('Could not read the buffer file, items left in place', ['type' => $type]);
-
-            return false;
         }
 
         if ($read['unreadable'] > 0) {
@@ -657,7 +691,11 @@ final class FileBuffer implements BufferInterface
         }
 
         if ($read['envelopes'] === []) {
-            return $read['complete'] && $file->delete();
+            if ($read['complete']) {
+                $file->delete();
+            }
+
+            return [];
         }
 
         $batch = $file;
@@ -666,7 +704,7 @@ final class FileBuffer implements BufferInterface
             $path = $this->freeBatchFile($type);
 
             $batch = $read['complete']
-                ? ($file->lock() && $file->moveTo($path) ? $file : null)
+                ? ($file->becomeBatch($path) ? $file : null)
                 : $this->copyToBatch($file, $path, $read['to'], $read['lines']);
         }
 
@@ -676,16 +714,17 @@ final class FileBuffer implements BufferInterface
             // nothing loses nothing.
             $this->log->error('Could not persist buffer after take, items left in place', ['type' => $type]);
 
-            return false;
+            return [];
         }
 
         $this->taken[$type][] = [
             'file' => $batch,
             'ids' => array_fill_keys(array_column($read['envelopes'], 'id'), true),
-            'whole' => $read['complete'] || $batch !== $file,
+            'to' => $batch === $file ? $read['to'] : $batch->end(),
+            'lines' => $read['lines'],
         ];
 
-        return true;
+        return $read['envelopes'];
     }
 
     private function copyToBatch(SpoolFile $queue, string $path, int $to, int $lines): ?SpoolFile

@@ -80,10 +80,12 @@ it('sends what waits in the folder of an earlier release once, and leaves its pa
         $ranetrace->flush();
         $ranetrace->flush();
 
-        echo json_encode(array_column($http->payload()['errors'], 'message')), count($http->requests);
+        foreach ($http->requests as $index => $request) {
+            echo json_encode(array_column($http->payload($index)['errors'], 'message'));
+        }
         PHP);
 
-    expect($run['stdout'])->toBe('[false,1]["captured before the upgrade","captured after it"]1')
+    expect($run['stdout'])->toBe('[false,1]["captured before the upgrade"]["captured after it"]')
         ->and(is_file($old.'/errors.json'))->toBeFalse();
 });
 

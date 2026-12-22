@@ -207,6 +207,24 @@ it('keeps the capture time of an item that was taken and put back', function ():
     expect($buffer->oldestTimestamp('errors'))->toBe($capturedAt);
 });
 
+/**
+ * The numbers of the items one take hands out.
+ *
+ * @return list<int>
+ */
+function takeNumbers(FileBuffer $buffer, int $limit = 1000): array
+{
+    return array_column(array_column($buffer->take('errors', $limit), 'data'), 'number');
+}
+
+/**
+ * @return list<string>
+ */
+function batchesIn(string $directory): array
+{
+    return array_map(basename(...), glob($directory.'/errors.batch-*') ?: []);
+}
+
 it('puts returned items back at the head, unchanged and in the order given', function (): void {
     $buffer = fileBuffer(tempDirectory());
     $buffer->addItems('errors', [['message' => 'one'], ['message' => 'two']]);
@@ -215,10 +233,8 @@ it('puts returned items back at the head, unchanged and in the order given', fun
     $buffer->addItem('errors', ['message' => 'captured meanwhile']);
     $buffer->settle('errors', $taken);
 
-    $drained = $buffer->take('errors', 10);
-
-    expect(array_slice($drained, 0, 2))->toBe($taken)
-        ->and($drained[2]['data'])->toBe(['message' => 'captured meanwhile']);
+    expect($buffer->take('errors', 10))->toBe($taken)
+        ->and(array_column($buffer->take('errors', 10), 'data'))->toBe([['message' => 'captured meanwhile']]);
 });
 
 it('drops returned items first when putting them back overflows the buffer', function (): void {
@@ -230,11 +246,9 @@ it('drops returned items first when putting them back overflows the buffer', fun
     $buffer->addItems('errors', [['message' => 'three'], ['message' => 'four']]);
     $buffer->settle('errors', $taken);
 
-    expect(array_column($buffer->take('errors', 10), 'data'))->toBe([
-        ['message' => 'two'],
-        ['message' => 'three'],
-        ['message' => 'four'],
-    ])->and(internalLogContents($directory))->toContain('"type":"errors","dropped":1,"max":3');
+    expect(array_column($buffer->take('errors', 10), 'data'))->toBe([['message' => 'two']])
+        ->and(array_column($buffer->take('errors', 10), 'data'))->toBe([['message' => 'three'], ['message' => 'four']])
+        ->and(internalLogContents($directory))->toContain('"type":"errors","dropped":1,"max":3');
 });
 
 /**
@@ -299,7 +313,8 @@ it('puts back only the items named, in the order they were taken', function (): 
     $buffer->settle('errors', [$taken[2], $taken[0]]);
 
     expect($buffer->count('errors'))->toBe(3)
-        ->and(array_column(array_column($buffer->take('errors', 10), 'data'), 'number'))->toBe([1, 3, 4]);
+        ->and(takeNumbers($buffer))->toBe([1, 3])
+        ->and(takeNumbers($buffer))->toBe([4]);
 });
 
 it('keeps the rest of a returned batch when only its head is taken again', function (): void {
@@ -322,14 +337,93 @@ it('stops taking at the byte limit, but never takes nothing', function (): void 
         ->and($buffer->take('errors', 10, 2_500))->toHaveCount(2);
 });
 
-it('takes no more than the byte limit over a returned batch and what is behind it', function (): void {
-    $buffer = fileBuffer(tempDirectory());
-    $buffer->addItem('errors', ['message' => str_repeat('a', 1_500)]);
-    $buffer->settle('errors', $buffer->take('errors', 10));
-    $buffer->addItem('errors', ['message' => str_repeat('b', 1_500)]);
+/**
+ * A batch that comes back takes nothing of the queue along when it is sent
+ * again. Otherwise every failed run would leave one more file, which every
+ * capture then has to open.
+ */
+it('keeps one batch however many runs fail, and sends everything once they succeed', function (): void {
+    $directory = tempDirectory();
+    $buffer = fileBuffer($directory);
 
-    expect($buffer->take('errors', 10, 2_500))->toHaveCount(1)
-        ->and($buffer->count('errors'))->toBe(1);
+    foreach (range(1, 20) as $number) {
+        $buffer->addItem('errors', ['number' => $number]);
+        $buffer->settle('errors', $buffer->take('errors', 1000));
+    }
+
+    expect(batchesIn($directory))->toBe(['errors.batch-0000000001.jsonl'])
+        ->and($buffer->count('errors'))->toBe(20)
+        ->and(takeNumbers($buffer))->toBe([1]);
+
+    $buffer->settle('errors');
+
+    expect(takeNumbers($buffer))->toBe(range(2, 20));
+});
+
+it('brings the batches that several processes left together, oldest first', function (): void {
+    $directory = tempDirectory();
+
+    foreach ([0, 10, 20, 30] as $wave) {
+        $senders = [];
+
+        foreach (range(1, 5) as $sender) {
+            $senders[$sender] = fileBuffer($directory);
+            $senders[$sender]->addItem('errors', ['number' => $wave + $sender]);
+            $taken[$sender] = $senders[$sender]->take('errors', 1000);
+        }
+
+        foreach ($senders as $sender => $buffer) {
+            $buffer->settle('errors', $taken[$sender]);
+        }
+
+        expect(count(batchesIn($directory)))->toBeLessThanOrEqual(5);
+    }
+
+    $buffer = fileBuffer($directory);
+    $all = [];
+
+    expect($buffer->count('errors'))->toBe(20);
+
+    while (($numbers = takeNumbers($buffer, 7)) !== []) {
+        $all = [...$all, ...$numbers];
+        $buffer->settle('errors');
+    }
+
+    expect($all)->toHaveCount(20)
+        ->and(array_unique($all))->toHaveCount(20)
+        ->and(array_slice($all, 0, 5))->toBe([1, 2, 3, 4, 5])
+        ->and(glob($directory.'/errors.*'))->toBe([$directory.'/errors.lock']);
+});
+
+it('returns only what was undelivered of a batch it did not hand out whole', function (): void {
+    $directory = tempDirectory();
+    $buffer = fileBuffer($directory);
+    $buffer->addItems('errors', array_map(static fn (int $number): array => ['number' => $number], range(1, 6)));
+    $buffer->settle('errors', $buffer->take('errors', 1000));
+
+    $taken = $buffer->take('errors', 4);
+    $buffer->settle('errors', [$taken[1], $taken[3]]);
+
+    expect($buffer->count('errors'))->toBe(4)
+        ->and(takeNumbers($buffer))->toBe([2, 4, 5, 6]);
+});
+
+it('drops the oldest of the batches that wait before anything of the queue', function (): void {
+    $directory = tempDirectory();
+    $config = ['batch' => ['max_buffer_size' => 4]];
+    [$first, $second] = [fileBuffer($directory, $config), fileBuffer($directory, $config)];
+    $first->addItems('errors', [['number' => 1], ['number' => 2]]);
+    $ofFirst = $first->take('errors', 10);
+    $second->addItems('errors', [['number' => 3], ['number' => 4]]);
+    $ofSecond = $second->take('errors', 10);
+    $first->settle('errors', $ofFirst);
+    $second->settle('errors', $ofSecond);
+
+    $first->addItems('errors', [['number' => 5], ['number' => 6], ['number' => 7]]);
+
+    expect($first->count('errors'))->toBe(4)
+        ->and(takeNumbers($first))->toBe([4])
+        ->and(takeNumbers($first))->toBe([5, 6, 7]);
 });
 
 it('puts a batch back when another process holds the lock', function (): void {
@@ -382,6 +476,113 @@ it('holds an item once when a take was cut short halfway', function (array $capt
     'then a take' => [[], [1, 2, 3]],
     'then a capture that drops the oldest item, and a take' => [[4], [2, 3, 4]],
 ]);
+
+/**
+ * Two batches that wait: items 1 and 2, and items 3 and 4.
+ */
+function twoWaitingBatches(string $directory): void
+{
+    [$first, $second] = [fileBuffer($directory), fileBuffer($directory)];
+    $first->addItems('errors', [['number' => 1], ['number' => 2]]);
+    $ofFirst = $first->take('errors', 10);
+    $second->addItems('errors', [['number' => 3], ['number' => 4]]);
+    $ofSecond = $second->take('errors', 10);
+    $first->settle('errors', $ofFirst);
+    $second->settle('errors', $ofSecond);
+}
+
+it('holds an item once when batches were being brought together', function (Closure $cutShort): void {
+    $directory = tempDirectory();
+    twoWaitingBatches($directory);
+    $cutShort(...array_map(static fn (string $name): string => $directory.'/'.$name, batchesIn($directory)));
+
+    $buffer = fileBuffer($directory);
+
+    expect($buffer->count('errors'))->toBe(4)
+        ->and(takeNumbers($buffer))->toBe([1, 2, 3, 4]);
+
+    $buffer->settle('errors');
+
+    expect($buffer->isEmpty('errors'))->toBeTrue()
+        ->and(batchesIn($directory))->toBe([]);
+})->with([
+    'and the process was killed halfway a line' => [function (string $first, string $second): void {
+        file_put_contents($first, mb_substr((string) file_get_contents($second), 256, 90), FILE_APPEND);
+    }],
+    'and the process was killed after the lines' => [function (string $first, string $second): void {
+        file_put_contents($first, mb_substr((string) file_get_contents($second), 256), FILE_APPEND);
+    }],
+    'and the process was killed before it removed the second' => [function (string $first, string $second): void {
+        SpoolFile::open($first, isBatch: true)->join(SpoolFile::open($second, isBatch: true));
+    }],
+]);
+
+/**
+ * Something else on the host cleans up, and the next batch can get the name of
+ * the one that went.
+ */
+it('leaves a batch of another process alone when its own was removed', function (Closure $settle): void {
+    $directory = tempDirectory();
+    [$first, $second] = [fileBuffer($directory), fileBuffer($directory)];
+    $first->addItems('errors', [['number' => 1], ['number' => 2]]);
+    $taken = $first->take('errors', 10);
+    unlink($directory.'/errors.batch-0000000001.jsonl');
+
+    $second->addItem('errors', ['number' => 3]);
+    $ofSecond = $second->take('errors', 10);
+    $settle($first, $taken);
+    $second->settle('errors', $ofSecond);
+
+    expect(takeNumbers($second))->toBe([3]);
+})->with([
+    'after a delivery' => [function (FileBuffer $buffer, array $taken): void {
+        $buffer->settle('errors');
+    }],
+    'after a delivery of a part' => [function (FileBuffer $buffer, array $taken): void {
+        $buffer->settle('errors', [$taken[1]]);
+    }],
+    'after a failure' => [function (FileBuffer $buffer, array $taken): void {
+        $buffer->settle('errors', $taken);
+    }],
+]);
+
+it('takes what is behind a batch that holds no item', function (): void {
+    $directory = tempDirectory();
+    $buffer = fileBuffer($directory);
+    $buffer->addItem('errors', ['number' => 1]);
+    $buffer->settle('errors', $buffer->take('errors', 10));
+    $buffer->addItem('errors', ['number' => 2]);
+    file_put_contents($directory.'/errors.batch-0000000001.jsonl', '');
+
+    expect(takeNumbers($buffer))->toBe([2])
+        ->and($buffer->count('errors'))->toBe(0);
+});
+
+/**
+ * A take was cut short halfway, and the copy it left was still locked when the
+ * next process took all of the queue: the system lets go of the locks of a
+ * killed process one by one.
+ */
+it('loses nothing when the queue became a batch while a copy of its head was still there', function (): void {
+    $directory = tempDirectory();
+    $buffer = fileBuffer($directory);
+    $buffer->addItems('errors', [['number' => 1], ['number' => 2], ['number' => 3]]);
+    $queue = SpoolFile::open($directory.'/errors.jsonl');
+    $copy = SpoolFile::create($directory.'/errors.batch-0000000001.jsonl', cutFrom: $queue->position());
+    $copy->lock();
+    $copy->appendFrom($queue, $queue->read(2)['to'], 2);
+    $buffer->settle('errors', $buffer->take('errors', 10));
+    $copy->close();
+
+    expect(takeNumbers($buffer))->toBe([1, 2, 3]);
+});
+
+it('calls a buffer empty when its only batch holds no item', function (): void {
+    $directory = tempDirectory();
+    file_put_contents($directory.'/errors.batch-0000000001.jsonl', '');
+
+    expect(fileBuffer($directory)->isEmpty('errors'))->toBeTrue();
+});
 
 it('loses only the line that was cut short when an add was killed', function (string $tail, array $expected): void {
     $directory = tempDirectory();

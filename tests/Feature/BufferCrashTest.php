@@ -120,7 +120,12 @@ it('sends the batch of a process that was killed while sending, first and unchan
     });
 
     $buffer = crashBuffer($directory);
-    $taken = $buffer->take('errors', 5000);
+    $taken = [];
+
+    while (($batch = $buffer->take('errors', 5000)) !== []) {
+        array_push($taken, ...$batch);
+        $buffer->settle('errors');
+    }
 
     expect(array_slice($taken, 0, $captured))->toBe($envelopes)
         ->and($taken)->toHaveCount($captured + 1)
