@@ -54,6 +54,10 @@
 
     let breadcrumbs = [];
 
+    // The page's own fetch, before the wrapper below records its requests as
+    // breadcrumbs. The script's reports go through this one and leave none.
+    const originalFetch = window.fetch;
+
     // Error deduplication
     const sentErrors = new Set();
     const ERROR_CACHE_SIZE = 50;
@@ -357,7 +361,7 @@
     }
 
     function post(body, keepalive) {
-        return fetch(config.endpoint, {
+        return originalFetch.call(window, config.endpoint, {
             method: 'POST',
             headers: relayHeaders(),
             body: body,
@@ -571,9 +575,7 @@
     /**
      * Track fetch requests
      */
-    if (window.fetch) {
-        const originalFetch = window.fetch;
-
+    if (originalFetch) {
         window.fetch = function() {
             // A Request carries both, and the options go over it
             const [input, options] = arguments;

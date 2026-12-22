@@ -6,7 +6,7 @@
     "command": "esbuild resources/js/error-tracker.js --minify --target=es2020 --charset=utf8 --legal-comments=none --log-level=warning --outfile=resources/js/error-tracker.min.js",
     "rebuild_with": "composer build-js",
     "sha256": {
-        "error-tracker.js": "6702caacdde55242e3c0f588965c59f5cc6760c013377ff4d62aed3f366f0c22",
-        "error-tracker.min.js": "bf1cbfddbd43bf800276d343cd6e884aa9256b92b29127a910fa102359aa441d"
+        "error-tracker.js": "7e321b1c87458c7644e393e2fa0e8c493b379bc9a39241de5192c12c8f8cbd24",
+        "error-tracker.min.js": "a5c657ba97f0c38ebcf609fe01d00f93c08289bde657e78136ea2cd0e8403a68"
     }
 }

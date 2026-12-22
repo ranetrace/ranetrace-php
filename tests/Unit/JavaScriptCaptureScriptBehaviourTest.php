@@ -504,7 +504,7 @@ test('what happened before a navigation stays with the page after it', function 
         ['target' => 'window', 'message' => 'Uncaught Error: new'],
     ]);
 
-    $breadcrumbs = array_filter($page['reports'][1]['breadcrumbs'], fn (array $breadcrumb): bool => $breadcrumb['category'] !== 'http');
+    $breadcrumbs = $page['reports'][1]['breadcrumbs'];
 
     expect(array_column($page['reports'], 'message'))->toBe(['Uncaught Error: seen before', 'Uncaught Error: new'])
         ->and(array_column($breadcrumbs, 'message'))->toBe(['Page loaded', 'Paid', 'Page loaded'])
@@ -706,3 +706,16 @@ test('a request is recorded with its address and method, however it was describe
     'a Request' => ['new Request("https://shop.test/api/cart", { method: "POST" })', ['method' => 'POST', 'url' => 'https://shop.test/api/cart']],
     'a Request with options over it' => ['new Request("https://shop.test/api/cart", { method: "POST" }), { method: "DELETE" }', ['method' => 'DELETE', 'url' => 'https://shop.test/api/cart']],
 ]);
+
+/**
+ * With the script's own requests among them, a page that reports a few errors has
+ * no room left for what the visitor did.
+ */
+test('sending a report leaves no breadcrumb', function (): void {
+    $reports = reportsPostedFor([
+        ['target' => 'window', 'message' => 'Uncaught Error: first'],
+        ['target' => 'window', 'message' => 'Uncaught Error: second'],
+    ]);
+
+    expect(array_column($reports[1]['breadcrumbs'], 'message'))->toBe(['Page loaded']);
+});
