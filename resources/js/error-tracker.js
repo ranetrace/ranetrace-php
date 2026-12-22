@@ -575,9 +575,10 @@
         const originalFetch = window.fetch;
 
         window.fetch = function() {
-            const url = arguments[0];
-            const options = arguments[1] || {};
-            const method = options.method || 'GET';
+            // A Request carries both, and the options go over it
+            const [input, options] = arguments;
+            const url = textOf(input, 'url') || attempt(() => String(input));
+            const method = textOf(options, 'method') || textOf(input, 'method') || 'GET';
 
             return originalFetch.apply(this, arguments)
                 .then(function(response) {

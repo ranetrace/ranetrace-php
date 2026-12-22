@@ -690,3 +690,19 @@ test('a console error carries the stack of the first error among its arguments',
     'the first of two' => ['"Failed:", 402, at("at pay"), at("at retry")', 'at pay'],
     'none' => ['"Failed:", { status: 402 }', ''],
 ]);
+
+test('a request is recorded with its address and method, however it was described to fetch', function (string $arguments, array $recorded): void {
+    $page = pageAfter([
+        ['run' => "fetch({$arguments});"],
+        ['run' => 'Ranetrace.captureError(new Error("Payment failed"));'],
+    ]);
+
+    expect($page['reports'][0]['breadcrumbs'][1]['data'])->toBe([...$recorded, 'status' => 200]);
+})->with([
+    'an address' => ['"/api/cart"', ['method' => 'GET', 'url' => '/api/cart']],
+    'an address and options' => ['"/api/cart", { method: "PUT" }', ['method' => 'PUT', 'url' => '/api/cart']],
+    'null options' => ['"/api/cart", null', ['method' => 'GET', 'url' => '/api/cart']],
+    'a URL object' => ['new URL("https://shop.test/api/cart?page=2")', ['method' => 'GET', 'url' => 'https://shop.test/api/cart?page=2']],
+    'a Request' => ['new Request("https://shop.test/api/cart", { method: "POST" })', ['method' => 'POST', 'url' => 'https://shop.test/api/cart']],
+    'a Request with options over it' => ['new Request("https://shop.test/api/cart", { method: "POST" }), { method: "DELETE" }', ['method' => 'DELETE', 'url' => 'https://shop.test/api/cart']],
+]);
