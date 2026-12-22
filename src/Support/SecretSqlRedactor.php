@@ -27,8 +27,8 @@ use UnexpectedValueException;
  *
  * Every scan goes over the text once: a closing bracket that ends nothing is
  * passed over with the ones right after it, and a search that reached the end
- * of the text without a find is not repeated. {@see SecretTextRedactor::matchAt()}
- * says why a pattern read at one offset starts with `(*NO_START_OPT)`. Every
+ * of the text without a find is not repeated. {@see Pcre::matchAt()} says
+ * why a pattern read at one offset starts with `(*NO_START_OPT)`. Every
  * method throws UnexpectedValueException when PCRE gives up.
  *
  * @internal
@@ -146,7 +146,7 @@ final class SecretSqlRedactor
         $offset = 0;
         $end = -1;
 
-        while (($matches = $this->match(self::KEY_DETAIL, $text, $offset)) !== null) {
+        while (($matches = Pcre::match(self::KEY_DETAIL, $text, $offset)) !== null) {
             $start = $matches[0][1] + mb_strlen($matches[0][0], '8bit');
             $redacted .= mb_substr($text, $offset, $start - $offset, '8bit');
             $offset = $start;
@@ -157,7 +157,7 @@ final class SecretSqlRedactor
             }
 
             if ($end !== null && $end < $start) {
-                $end = $this->match(self::KEY_DETAIL_END, $text, $start)[0][1] ?? null;
+                $end = Pcre::match(self::KEY_DETAIL_END, $text, $start)[0][1] ?? null;
             }
 
             if ($end === null && $readsCode) {
@@ -184,9 +184,7 @@ final class SecretSqlRedactor
      */
     private function keyDetailColumns(string $columns): array
     {
-        if (preg_match_all('~(?:[^(),]++|\('.self::NESTED_BRACKETS.'\))++~', $columns, $matches) === false) {
-            throw new UnexpectedValueException(preg_last_error_msg());
-        }
+        $matches = Pcre::matchAll('~(?:[^(),]++|\('.self::NESTED_BRACKETS.'\))++~', $columns);
 
         return array_map(static fn (string $column): string => mb_trim($column, ' "\\', '8bit'), $matches[0]);
     }
@@ -203,7 +201,7 @@ final class SecretSqlRedactor
         $redacted = '';
         $offset = 0;
 
-        while (($matches = $this->match($readsCode ? self::SOURCE_INSERT : self::INSERT, $text, $offset)) !== null) {
+        while (($matches = Pcre::match($readsCode ? self::SOURCE_INSERT : self::INSERT, $text, $offset)) !== null) {
             [$statement, $start] = $matches[0];
             $valuesStart = $start + mb_strlen($statement, '8bit');
             $columns = isset($matches[2])
@@ -211,7 +209,7 @@ final class SecretSqlRedactor
                 : null;
 
             // Rows of placeholders hold nothing, whatever the text goes on with.
-            $valuesStart += mb_strlen($this->matchAt('/(*NO_START_OPT)\G(?:\((?:\s*+'.self::UNNAMED_PLACEHOLDER.'\s*+,?+)++\)\s*+(?:,\s*+)?+)++/', $text, $valuesStart), '8bit');
+            $valuesStart += mb_strlen(Pcre::matchAt('/(*NO_START_OPT)\G(?:\((?:\s*+'.self::UNNAMED_PLACEHOLDER.'\s*+,?+)++\)\s*+(?:,\s*+)?+)++/', $text, $valuesStart), '8bit');
 
             $redacted .= mb_substr($text, $offset, $valuesStart - $offset, '8bit');
             $offset = $valuesStart;
@@ -258,9 +256,9 @@ final class SecretSqlRedactor
             $nextRow = '';
 
             if ($endsRow) {
-                $nextRow = $this->matchAt('/(*NO_START_OPT)\G\)\s*+,\s*+\(/', $text, $position);
+                $nextRow = Pcre::matchAt('/(*NO_START_OPT)\G\)\s*+,\s*+\(/', $text, $position);
 
-                if ($nextRow === '' && $this->matchAt($end, $text, $position) === '') {
+                if ($nextRow === '' && Pcre::matchAt($end, $text, $position) === '') {
                     $position += strspn($text, ')', $position);
 
                     continue;
@@ -313,7 +311,7 @@ final class SecretSqlRedactor
                 $redacted .= ($index === 0 ? '(' : ',').$this->redactValue($value, $columns === null ? null : ($columns[$index] ?? ''), readsCode: true);
             }
 
-            $nextRow = $this->matchAt('/(*NO_START_OPT)\G\)'.self::SOURCE_GAP.','.self::SOURCE_GAP.'(?=\()/', $text, $end);
+            $nextRow = Pcre::matchAt('/(*NO_START_OPT)\G\)'.self::SOURCE_GAP.','.self::SOURCE_GAP.'(?=\()/', $text, $end);
 
             if ($nextRow === '') {
                 return [
@@ -368,7 +366,7 @@ final class SecretSqlRedactor
                 ')' => -1,
                 default => 0,
             };
-            $literal = str_contains('"\'\\', $character) ? $this->matchAt(self::SOURCE_LITERAL, $text, $position) : '';
+            $literal = str_contains('"\'\\', $character) ? Pcre::matchAt(self::SOURCE_LITERAL, $text, $position) : '';
             $position += max(1, mb_strlen($literal, '8bit'));
         }
     }
@@ -405,10 +403,10 @@ final class SecretSqlRedactor
 
         if ($bare === ''
             || ($column === null
-                ? $this->matchAt('/\G[:@][A-Za-z_]\w*+$/D', $bare, 0) !== ''
+                ? Pcre::matchAt('/\G[:@][A-Za-z_]\w*+$/D', $bare, 0) !== ''
                 : ! $this->names->matches($column) || $this->names->isWrittenTokenCount($column, $bare))
             || ($readsCode
-                ? in_array($bare, [':'.$column, '@'.$column], true) || $this->matchAt('/\G(?:\?|\$\d{1,3}+)$/D', $bare, 0) !== '' || $this->isVariable($bare)
+                ? in_array($bare, [':'.$column, '@'.$column], true) || Pcre::matchAt('/\G(?:\?|\$\d{1,3}+)$/D', $bare, 0) !== '' || $this->isVariable($bare)
                 : $this->holdsOnlyPlaceholders($bare, $column ?? ''))) {
             return $value;
         }
@@ -436,7 +434,7 @@ final class SecretSqlRedactor
      */
     private function afterQuoted(string $text, int $offset): int
     {
-        $quoted = $this->matchAt('/(*NO_START_OPT)\G\s*+(["\'])(?:[^\\\\"\']++|\\\\.|\1\1|(?!\1)["\'])*+\1(?=\s*+[,)])/s', $text, $offset);
+        $quoted = Pcre::matchAt('/(*NO_START_OPT)\G\s*+(["\'])(?:[^\\\\"\']++|\\\\.|\1\1|(?!\1)["\'])*+\1(?=\s*+[,)])/s', $text, $offset);
 
         return $offset + mb_strlen($quoted, '8bit');
     }
@@ -452,7 +450,7 @@ final class SecretSqlRedactor
         $offset = 0;
         $endsAhead = true;
 
-        while (($matches = $this->match('~(?<![\w$])in\s*+\(~i', $text, $offset)) !== null) {
+        while (($matches = Pcre::match('~(?<![\w$])in\s*+\(~i', $text, $offset)) !== null) {
             [$opening, $start] = $matches[0];
             $listStart = $start + mb_strlen($opening, '8bit');
             $redacted .= mb_substr($text, $offset, $listStart - $offset, '8bit');
@@ -462,7 +460,7 @@ final class SecretSqlRedactor
 
             // A subquery holds no values itself, and its end is not looked for,
             // because one can stand in another to any depth.
-            if ($column === null || $this->matchAt('/(*NO_START_OPT)\G\s*+select\b/i', $text, $listStart) !== '') {
+            if ($column === null || Pcre::matchAt('/(*NO_START_OPT)\G\s*+select\b/i', $text, $listStart) !== '') {
                 continue;
             }
 
@@ -552,7 +550,7 @@ final class SecretSqlRedactor
                 return null;
             }
 
-            if ($this->matchAt('/(*NO_START_OPT)\G\)++\s*+(?:'.self::CONDITION_END.')/iD', $text, $position) !== '') {
+            if (Pcre::matchAt('/(*NO_START_OPT)\G\)++\s*+(?:'.self::CONDITION_END.')/iD', $text, $position) !== '') {
                 return $position;
             }
 
@@ -575,7 +573,7 @@ final class SecretSqlRedactor
         }
 
         return $readsCode
-            ? $this->matchAt('/\G(?:(?:\?|[$:@]\w++)\s*+(?:,\s*+|$))++$/D', $list, 0) !== '' || $this->isVariable($list)
+            ? Pcre::matchAt('/\G(?:(?:\?|[$:@]\w++)\s*+(?:,\s*+|$))++$/D', $list, 0) !== '' || $this->isVariable($list)
             : $this->holdsOnlyPlaceholders($list, $column);
     }
 
@@ -590,13 +588,11 @@ final class SecretSqlRedactor
      */
     private function holdsOnlyPlaceholders(string $list, string $column): bool
     {
-        if ($this->matchAt('/\G(?:(?:'.self::UNNAMED_PLACEHOLDER.'|[:@]\w++)\s*+(?:,\s*+|$))++$/D', $list, 0) === '') {
+        if (Pcre::matchAt('/\G(?:(?:'.self::UNNAMED_PLACEHOLDER.'|[:@]\w++)\s*+(?:,\s*+|$))++$/D', $list, 0) === '') {
             return false;
         }
 
-        if (preg_match_all('/[:@](?!p\d++(?!\w))\K\w++/i', $list, $names) === false) {
-            throw new UnexpectedValueException(preg_last_error_msg());
-        }
+        $names = Pcre::matchAll('/[:@](?!p\d++(?!\w))\K\w++/i', $list);
 
         // Behind its table, `"t"."token"`, the quotes of the two parts are in it.
         $column = mb_trim(mb_substr($column, (int) mb_strrpos('.'.$column, '.', encoding: '8bit'), null, '8bit'), "\"'`[]\\", '8bit');
@@ -612,7 +608,7 @@ final class SecretSqlRedactor
      */
     private function isVariable(string $code): bool
     {
-        return $this->matchAt('/\G\{?+\$[A-Za-z_]\w*+(?:->\w++|\[["\']?+\w++["\']?+\])*+\}?+$/D', $code, 0) !== '';
+        return Pcre::matchAt('/\G\{?+\$[A-Za-z_]\w*+(?:->\w++|\[["\']?+\w++["\']?+\])*+\}?+$/D', $code, 0) !== '';
     }
 
     /**
@@ -652,31 +648,5 @@ final class SecretSqlRedactor
         }
 
         return $end;
-    }
-
-    /**
-     * @return array<int|string, array{0: string, 1: int}>|null
-     *
-     * @throws UnexpectedValueException when PCRE gives up
-     */
-    private function match(string $pattern, string $text, int $offset): ?array
-    {
-        $found = preg_match($pattern, $text, $matches, PREG_OFFSET_CAPTURE, $offset);
-
-        if ($found === false) {
-            throw new UnexpectedValueException(preg_last_error_msg());
-        }
-
-        return $found === 1 ? $matches : null;
-    }
-
-    /**
-     * What $pattern matches at $offset, where `\G` anchors it, or `''`.
-     *
-     * @throws UnexpectedValueException when PCRE gives up
-     */
-    private function matchAt(string $pattern, string $text, int $offset): string
-    {
-        return $this->match($pattern, $text, $offset)[0][0] ?? '';
     }
 }

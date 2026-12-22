@@ -78,7 +78,7 @@ final readonly class SecretMarkupRedactor
     public function redact(string $text, bool $readsCode): string
     {
         // Most lines of source hold no input, and one look is cheaper than three.
-        if (preg_match('~input[\s/]~i', $text) !== 0) {
+        if (Pcre::match('~input[\s/]~i', $text) !== null) {
             foreach (self::ANGLE_BRACKETS as $opening => $closing) {
                 $text = $this->redactInputs($text, $opening, $closing, $readsCode);
             }
@@ -100,17 +100,12 @@ final readonly class SecretMarkupRedactor
     private function redactInputs(string $text, string $opening, string $closing, bool $readsCode): string
     {
         $isEscaped = $opening !== '<';
-        $redacted = preg_replace_callback(
+
+        return Pcre::replaceCallback(
             $isEscaped ? $this->escapedInputPattern($opening, $closing) : self::INPUT,
             fn (array $input): string => $input[1].$this->redactInputValue($input[2], $isEscaped ? self::ESCAPED_ATTRIBUTE : self::ATTRIBUTE, $readsCode),
             $text,
         );
-
-        if ($redacted === null) {
-            throw new UnexpectedValueException(preg_last_error_msg());
-        }
-
-        return $redacted;
     }
 
     /**
@@ -132,10 +127,7 @@ final readonly class SecretMarkupRedactor
      */
     private function redactInputValue(string $attributes, string $attribute, bool $readsCode): string
     {
-        if (preg_match_all($attribute, $attributes, $matches, PREG_SET_ORDER | PREG_OFFSET_CAPTURE | PREG_UNMATCHED_AS_NULL) === false) {
-            throw new UnexpectedValueException(preg_last_error_msg());
-        }
-
+        $matches = Pcre::matchAll($attribute, $attributes, PREG_SET_ORDER | PREG_OFFSET_CAPTURE | PREG_UNMATCHED_AS_NULL);
         $names = ['name' => '', 'id' => ''];
         $values = [];
 
@@ -183,20 +175,17 @@ final readonly class SecretMarkupRedactor
      */
     private function redactedCode(string $value): ?string
     {
-        $found = preg_match('/^(?:\{\{[^{}]*+\}\}|\{!![^{}]*!!\}|(["\'])\s*+\.[^"\']*\.\s*+\1)$/D', $value, $matches);
-        $redacted = preg_replace('/(["\'])(?:(?!\1)[^\\\\]|\\\\.)++\1/s', '$1'.SecretScrubber::REDACTION.'$1', $value, -1, $literals);
+        $code = Pcre::match('/^(?:\{\{[^{}]*+\}\}|\{!![^{}]*!!\}|(["\'])\s*+\.[^"\']*\.\s*+\1)$/D', $value);
 
-        if ($found === false || $redacted === null) {
-            throw new UnexpectedValueException(preg_last_error_msg());
-        }
-
-        if ($found === 0) {
+        if ($code === null) {
             return null;
         }
 
-        if (isset($matches[1])) {
+        if (isset($code[1])) {
             return $value;
         }
+
+        $redacted = Pcre::replace(['/(["\'])(?:(?!\1)[^\\\\]|\\\\.)++\1/s' => '$1'.SecretScrubber::REDACTION.'$1'], $value, $literals);
 
         return mb_substr_count($redacted, '"', '8bit') + mb_substr_count($redacted, "'", '8bit') === 2 * $literals ? $redacted : null;
     }
@@ -244,9 +233,7 @@ final readonly class SecretMarkupRedactor
     {
         $attributes = '\s(?:(?!'.$opening.'|'.$closing.')[^<>])*+';
 
-        if (preg_match_all('~'.$opening.'(\\\\?+/)?+([a-z_][\w.\-:]*+)('.$attributes.'|/)?+'.$closing.'~i', $text, $tags, PREG_SET_ORDER | PREG_OFFSET_CAPTURE) === false) {
-            throw new UnexpectedValueException(preg_last_error_msg());
-        }
+        $tags = Pcre::matchAll('~'.$opening.'(\\\\?+/)?+([a-z_][\w.\-:]*+)('.$attributes.'|/)?+'.$closing.'~i', $text, PREG_SET_ORDER | PREG_OFFSET_CAPTURE);
 
         $elements = [];
         $open = [];

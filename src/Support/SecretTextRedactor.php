@@ -750,7 +750,7 @@ final class SecretTextRedactor
 
             if ($first === 'END') {
                 // A last line glued to its marker, not prose that names one.
-                if ($this->matchAt('/\G\s*+[A-Za-z0-9+\/]++={0,2}+-----END/', $value, 0) !== '') {
+                if (Pcre::matchAt('/\G\s*+[A-Za-z0-9+\/]++={0,2}+-----END/', $value, 0) !== '') {
                     $body[] = $index;
                 }
 
@@ -821,17 +821,11 @@ final class SecretTextRedactor
      */
     private function redactEncodedPairs(string $text): string
     {
-        $redacted = preg_replace_callback(
+        return Pcre::replaceCallback(
             '~(?<![^\s"\'`<>\\\\&?#])[^\s"\'`<>\\\\&?#%]*+%[0-9A-Fa-f]{2}[^\s"\'`<>\\\\&?#]*+~',
             fn (array $matches): string => $this->redactQueryPair($matches[0]),
             $text,
         );
-
-        if ($redacted === null) {
-            throw new UnexpectedValueException(preg_last_error_msg());
-        }
-
-        return $redacted;
     }
 
     /**
@@ -847,7 +841,7 @@ final class SecretTextRedactor
      */
     private function tokenCountAt(string $anchor, string $text, int $offset): ?array
     {
-        $nameStart = mb_strlen($this->matchAt('/\G(?:["\'`]|'.self::UNICODE_QUOTE.')/i', $anchor, 0), '8bit');
+        $nameStart = mb_strlen(Pcre::matchAt('/\G(?:["\'`]|'.self::UNICODE_QUOTE.')/i', $anchor, 0), '8bit');
         $name = mb_substr($anchor, $nameStart, strspn($anchor, self::NAME_CHARACTERS.'.-', $nameStart), '8bit');
 
         if ($this->names->nameTokenDetails($name)) {
@@ -858,7 +852,7 @@ final class SecretTextRedactor
             return null;
         }
 
-        $count = $this->matchAt('/\G(?:'.SensitiveNames::COUNT.'|[1-9]\d{0,2}+(?:_\d{3}){1,3}+)(?=[\s"\',;&)\]}]|[.:!?](?:\s|$)|$)/', $text, $offset);
+        $count = Pcre::matchAt('/\G(?:'.SensitiveNames::COUNT.'|[1-9]\d{0,2}+(?:_\d{3}){1,3}+)(?=[\s"\',;&)\]}]|[.:!?](?:\s|$)|$)/', $text, $offset);
 
         return $count === '' ? null : [$count, $offset + mb_strlen($count, '8bit'), null];
     }
@@ -875,7 +869,7 @@ final class SecretTextRedactor
     private function tokenDetailsAt(string $text, int $offset): ?array
     {
         $quote = '(?:\\\\*+["\']|'.self::ENTITY_QUOTE.'|\\\\++'.self::UNICODE_QUOTE.')';
-        $details = $this->matchAt(
+        $details = Pcre::matchAt(
             '/(*NO_START_OPT)\G[{\[]\s*+(?:'.$quote.'[\w.\-]++'.$quote.'\s*+(?::|=>)\s*+'.SensitiveNames::COUNT.'\s*+(?:,\s*+|(?=[}\]]))){0,'.self::MAX_TOKEN_DETAILS.'}+[}\]]/i',
             $text,
             $offset,
@@ -885,9 +879,7 @@ final class SecretTextRedactor
             return null;
         }
 
-        if (preg_match_all('/'.$quote.'([\w.\-]++)/i', $details, $names) === false) {
-            throw new UnexpectedValueException(preg_last_error_msg());
-        }
+        $names = Pcre::matchAll('/'.$quote.'([\w.\-]++)/i', $details);
 
         return array_all($names[1], $this->names->nameTokenDetail(...)) ? [$details, $offset + mb_strlen($details, '8bit'), null] : null;
     }
@@ -908,7 +900,7 @@ final class SecretTextRedactor
      */
     private function redactValuesInLine(string $text): string
     {
-        return $this->replaceMatches([
+        return Pcre::replace([
             self::URL_PASSWORD => '${1}'.SecretScrubber::REDACTION.'@',
             self::PREFIXED_TOKEN => SecretScrubber::REDACTION,
             self::TELEGRAM_BOT_TOKEN => '${1}${2}'.SecretScrubber::REDACTION,
@@ -922,7 +914,7 @@ final class SecretTextRedactor
      */
     private function redactPrivateKeys(string $text): string
     {
-        return $this->replaceMatches([self::PRIVATE_KEY => SecretScrubber::REDACTION], $text);
+        return Pcre::replace([self::PRIVATE_KEY => SecretScrubber::REDACTION], $text);
     }
 
     /**
@@ -930,25 +922,7 @@ final class SecretTextRedactor
      */
     private function redactPasswordHashes(string $text): string
     {
-        return $this->replaceMatches([self::PASSWORD_HASH => SecretScrubber::REDACTION], $text);
-    }
-
-    /**
-     * $text with every match of each pattern replaced, in the order given.
-     *
-     * @param  array<non-empty-string, string>  $replacements  Pattern => replacement.
-     *
-     * @throws UnexpectedValueException when PCRE gives up
-     */
-    private function replaceMatches(array $replacements, string $text): string
-    {
-        $replaced = preg_replace(array_keys($replacements), array_values($replacements), $text);
-
-        if ($replaced === null) {
-            throw new UnexpectedValueException(preg_last_error_msg());
-        }
-
-        return $replaced;
+        return Pcre::replace([self::PASSWORD_HASH => SecretScrubber::REDACTION], $text);
     }
 
     /**
@@ -975,13 +949,8 @@ final class SecretTextRedactor
     {
         $limit = self::MAX_SKIPPED_COMMENT;
         $between = '(?:\s++|(?://|#)[^\n]{0,'.$limit.'}+(?=\n|$)|/\*(?:[^*]|\*(?!/)){0,'.$limit.'}+\*/)++';
-        $found = preg_match('~(?<![\w$])extends'.$between.'\\\\?+(?:pdo|mysqli)(?![\w\\\\])~i', implode("\n", $lines));
 
-        if ($found === false) {
-            throw new UnexpectedValueException(preg_last_error_msg());
-        }
-
-        return $found === 1;
+        return Pcre::match('~(?<![\w$])extends'.$between.'\\\\?+(?:pdo|mysqli)(?![\w\\\\])~i', implode("\n", $lines)) !== null;
     }
 
     /**
@@ -1038,7 +1007,7 @@ final class SecretTextRedactor
             }
 
             $fallback = $carried['kind'] === self::CARRIED_FALLBACK
-                ? $this->matchAt('/\G(?:\?\?=?+|\?:)[ \t]*+/', $text, $offset)
+                ? Pcre::matchAt('/\G(?:\?\?=?+|\?:)[ \t]*+/', $text, $offset)
                 : '';
             $scrubbed .= $fallback;
             $offset += mb_strlen($fallback, '8bit');
@@ -1057,22 +1026,18 @@ final class SecretTextRedactor
         }
 
         while ($offset < $length) {
-            $found = preg_match($this->anchorPattern(), $text, $matches, PREG_OFFSET_CAPTURE | PREG_UNMATCHED_AS_NULL, $offset);
+            $matches = Pcre::match($this->anchorPattern(), $text, $offset);
 
-            if ($found === false) {
-                throw new UnexpectedValueException(preg_last_error_msg());
-            }
-
-            if ($found === 0) {
+            if ($matches === null) {
                 break;
             }
 
-            $anchorEnd = $matches[0][1] + mb_strlen((string) $matches[0][0], '8bit');
+            $anchorEnd = $matches[0][1] + mb_strlen($matches[0][0], '8bit');
             $value = match (true) {
                 ($matches['call'][1] ?? -1) >= 0 => $this->redactCallValue($text, $anchorEnd, $readsCode),
                 ($matches['comma'][1] ?? -1) >= 0 => $this->redactNextArgument($text, $matches[0][1], $anchorEnd),
-                default => $this->redactAuthorizationValue((string) $matches[0][0], $text, $anchorEnd, $readsCode)
-                    ?? $this->tokenCountAt((string) $matches[0][0], $text, $anchorEnd)
+                default => $this->redactAuthorizationValue($matches[0][0], $text, $anchorEnd, $readsCode)
+                    ?? $this->tokenCountAt($matches[0][0], $text, $anchorEnd)
                     ?? $this->redactValue($text, $anchorEnd, $readsCode),
             };
 
@@ -1277,7 +1242,7 @@ final class SecretTextRedactor
             return [SecretScrubber::REDACTION, $dumpedEnd, null];
         }
 
-        $scheme = $this->matchAt('/\G(?:bearer|basic|digest)\s++(?![,;&)\]}]|$)/i', $text, $offset);
+        $scheme = Pcre::matchAt('/\G(?:bearer|basic|digest)\s++(?![,;&)\]}]|$)/i', $text, $offset);
         $start = $offset + mb_strlen($scheme, '8bit');
         $first = $text[$start] ?? '';
 
@@ -1311,7 +1276,7 @@ final class SecretTextRedactor
             return $end === $start ? null : [$scheme.SecretScrubber::REDACTION, $end, null];
         }
 
-        $heredoc = $this->matchAt('/\G<<<[ \t]*+(["\']?)[A-Za-z_]\w*+\1/', $text, $start);
+        $heredoc = Pcre::matchAt('/\G<<<[ \t]*+(["\']?)[A-Za-z_]\w*+\1/', $text, $start);
 
         if ($heredoc !== '') {
             return [$scheme.$heredoc, $start + mb_strlen($heredoc, '8bit'), null];
@@ -1349,7 +1314,7 @@ final class SecretTextRedactor
      */
     private function redactNextArgument(string $text, int $keyOffset, int $offset): ?array
     {
-        $operator = $this->matchAt(self::COMPARISON_OPERATOR, $text, $offset);
+        $operator = Pcre::matchAt(self::COMPARISON_OPERATOR, $text, $offset);
         $start = $offset + mb_strlen($operator, '8bit');
 
         if (in_array($text[$start] ?? '', ['"', "'"], true)) {
@@ -1357,7 +1322,7 @@ final class SecretTextRedactor
         } else {
             $insideCall = $this->isWhereArgument($text, $keyOffset);
 
-            if ((! $insideCall && $operator === '') || $this->matchAt('/\G(?:static\s++)?+(?:fn|function)\b/i', $text, $start) !== '') {
+            if ((! $insideCall && $operator === '') || Pcre::matchAt('/\G(?:static\s++)?+(?:fn|function)\b/i', $text, $start) !== '') {
                 return null;
             }
 
@@ -1383,7 +1348,7 @@ final class SecretTextRedactor
         $nameEnd = $this->blanksBefore($text, $bracketEnd - 1);
         $nameStart = max(0, $nameEnd - self::MAX_WHERE_CALL);
 
-        return $this->matchAt(self::WHERE_CALL, mb_substr($text, $nameStart, $nameEnd - $nameStart, '8bit'), 0) !== '';
+        return Pcre::matchAt(self::WHERE_CALL, mb_substr($text, $nameStart, $nameEnd - $nameStart, '8bit'), 0) !== '';
     }
 
     /**
@@ -1413,11 +1378,11 @@ final class SecretTextRedactor
     {
         $key = $readsCode ? '/authorization["\'`]?+:\s*+$/i' : '/authorization["\'`]?+(?:'.self::PROPERTY_VISIBILITY.'|[\])]*+)\s*+[:=>]++\s*+$/i';
 
-        if ($this->matchAt($key, $anchor, 0) === '') {
+        if (Pcre::matchAt($key, $anchor, 0) === '') {
             return null;
         }
 
-        $digest = $this->matchAt('/\Gdigest[ \t]++(?=[\w\-]++[ \t]*+=)/i', $text, $offset);
+        $digest = Pcre::matchAt('/\Gdigest[ \t]++(?=[\w\-]++[ \t]*+=)/i', $text, $offset);
 
         if ($digest !== '') {
             return [$digest.SecretScrubber::REDACTION, $this->digestParametersEnd($text, $offset + mb_strlen($digest, '8bit')), null];
@@ -1428,7 +1393,7 @@ final class SecretTextRedactor
         }
 
         $credential = $readsCode ? '(?=[\w+\/%])' : '(?![\s"\'`,;&)\]}]|$)';
-        $scheme = $this->matchAt('/\G(?!(?:bearer|basic|digest)\s)[a-z][\w.\-]*+[ \t]++'.$credential.'/i', $text, $offset);
+        $scheme = Pcre::matchAt('/\G(?!(?:bearer|basic|digest)\s)[a-z][\w.\-]*+[ \t]++'.$credential.'/i', $text, $offset);
 
         if ($scheme === '') {
             return null;
@@ -1442,7 +1407,7 @@ final class SecretTextRedactor
             $end = $closed ? $bodyEnd + 1 : $bodyEnd;
         }
 
-        $parameters = $this->matchAt(self::AUTHORIZATION_PARAMETERS, $text, $start);
+        $parameters = Pcre::matchAt(self::AUTHORIZATION_PARAMETERS, $text, $start);
 
         return [SecretScrubber::REDACTION, max($end, $start + mb_strlen($parameters, '8bit')), null];
     }
@@ -1522,7 +1487,7 @@ final class SecretTextRedactor
      */
     private function dumpedStringEnd(string $text, int $offset): ?int
     {
-        $opening = $this->matchAt('/(*NO_START_OPT)\Gstring\(\d{1,9}+\) "/', $text, $offset);
+        $opening = Pcre::matchAt('/(*NO_START_OPT)\Gstring\(\d{1,9}+\) "/', $text, $offset);
 
         if ($opening === '') {
             return null;
@@ -1552,7 +1517,7 @@ final class SecretTextRedactor
      */
     private function proseValueEnd(string $text, int $offset): int
     {
-        $position = $offset + mb_strlen($this->matchAt('/\Gnew\s++(?=\\\\?+[A-Za-z_][\w\\\\]*+\()/i', $text, $offset), '8bit');
+        $position = $offset + mb_strlen(Pcre::matchAt('/\Gnew\s++(?=\\\\?+[A-Za-z_][\w\\\\]*+\()/i', $text, $offset), '8bit');
 
         while (true) {
             $position += strcspn($text, self::BARE_VALUE_STOPS.'([{', $position);
@@ -1638,7 +1603,7 @@ final class SecretTextRedactor
     {
         $name = '[A-Za-z_\x80-\xff][\w\x80-\xff]*+';
 
-        return $this->matchAt(
+        return Pcre::matchAt(
             '/\G[@!]?+(?:\$[A-Za-z_\x80-\xff{$]|[\[({]|#\[|(?:new|clone|fn|function|static|match)(?=[\s(])'
             .'|\\\\?'.$name.'(?:[\\\\.]'.$name.')*+(?:\(|::|\??->))/i',
             $text,
@@ -1660,7 +1625,7 @@ final class SecretTextRedactor
     {
         $name = '[A-Za-z_\x80-\xff][\w\x80-\xff]*+';
 
-        return $this->matchAt(
+        return Pcre::matchAt(
             '/\G[@!]?+\\\\?'.$name.'(?:[\\\\.]'.$name.')*+(?=[ \t]++(?:\(|::|\??->))/',
             $text,
             $offset,
@@ -1691,7 +1656,7 @@ final class SecretTextRedactor
             return [$code, $end, $open];
         }
 
-        $fallback = $this->matchAt('/(*NO_START_OPT)\G\)[ \t]*+(?:\?\?(?!=)|\?:)[ \t]*+/', $text, $end);
+        $fallback = Pcre::matchAt('/(*NO_START_OPT)\G\)[ \t]*+(?:\?\?(?!=)|\?:)[ \t]*+/', $text, $end);
 
         if ($fallback !== '') {
             $after = $end + mb_strlen($fallback, '8bit');
@@ -1700,7 +1665,7 @@ final class SecretTextRedactor
             return $value === null ? [$code.$fallback, $after, null] : [$code.$fallback.$value[0], $value[1], $value[2]];
         }
 
-        $lineEnd = $this->matchAt('/\G\)[ \t]*+$/', $text, $end);
+        $lineEnd = Pcre::matchAt('/\G\)[ \t]*+$/', $text, $end);
 
         return $lineEnd === ''
             ? [$code, $end, null]
@@ -1997,7 +1962,7 @@ final class SecretTextRedactor
     private function redactEscapedValue(string $text, int $offset): ?array
     {
         $backslashes = strspn($text, '\\', $offset);
-        $quote = $this->matchAt('/\G(?:["\']|'.self::UNICODE_QUOTE.')/i', $text, $offset + $backslashes);
+        $quote = Pcre::matchAt('/\G(?:["\']|'.self::UNICODE_QUOTE.')/i', $text, $offset + $backslashes);
 
         if ($backslashes === 0 || $quote === '') {
             return null;
@@ -2026,16 +1991,16 @@ final class SecretTextRedactor
      */
     private function redactEntityQuotedValue(string $text, int $offset): ?array
     {
-        $quote = $this->matchAt('/(*NO_START_OPT)\G'.self::ENTITY_QUOTE.'/i', $text, $offset);
+        $quote = Pcre::matchAt('/(*NO_START_OPT)\G'.self::ENTITY_QUOTE.'/i', $text, $offset);
 
         if ($quote === '') {
             return null;
         }
 
         $from = $offset + mb_strlen($quote, '8bit');
-        $body = $this->matchAt('/(*NO_START_OPT)\G(?:[^&"\\\\\r\n]++|\\\\[^\r\n]|&(?!'.mb_substr($quote, 1, null, '8bit').'))++/i', $text, $from);
+        $body = Pcre::matchAt('/(*NO_START_OPT)\G(?:[^&"\\\\\r\n]++|\\\\[^\r\n]|&(?!'.mb_substr($quote, 1, null, '8bit').'))++/i', $text, $from);
         $end = $from + mb_strlen($body, '8bit');
-        $closingQuote = $this->matchAt('/\G'.$quote.'/i', $text, $end);
+        $closingQuote = Pcre::matchAt('/\G'.$quote.'/i', $text, $end);
 
         return [
             $quote.($body === '' ? '' : SecretScrubber::REDACTION).$closingQuote,
@@ -2152,13 +2117,7 @@ final class SecretTextRedactor
     private function valueCarriedOver(string $line): ?array
     {
         foreach ([self::CARRIED_VALUE, self::CARRIED_FALLBACK] as $kind) {
-            $found = preg_match($this->carryPatterns()[$kind], $line);
-
-            if ($found === false) {
-                throw new UnexpectedValueException(preg_last_error_msg());
-            }
-
-            if ($found === 1) {
+            if (Pcre::match($this->carryPatterns()[$kind], $line) !== null) {
                 return ['kind' => $kind, 'depth' => 0, 'quote' => null];
             }
         }
@@ -2232,13 +2191,7 @@ final class SecretTextRedactor
                 continue;
             }
 
-            $found = preg_match($this->carryPatterns()['heredoc'], $line, $matches);
-
-            if ($found === false) {
-                throw new UnexpectedValueException(preg_last_error_msg());
-            }
-
-            $closing = $found === 1 ? $matches['marker'] : $this->fallbackHeredocMarker($line, $lineBefore);
+            $closing = Pcre::match($this->carryPatterns()['heredoc'], $line)['marker'][0] ?? $this->fallbackHeredocMarker($line, $lineBefore);
         }
 
         return $lines;
@@ -2257,18 +2210,9 @@ final class SecretTextRedactor
      */
     private function fallbackHeredocMarker(string $line, string $lineBefore): ?string
     {
-        $found = preg_match(
-            '/(?:\?\?|\?:)[ \t]*+<<<[ \t]*+(["\']?)(?<marker>[A-Za-z_]\w*+)\1\s*+$/',
-            $line,
-            $matches,
-            PREG_OFFSET_CAPTURE,
-        );
+        $matches = Pcre::match('/(?:\?\?|\?:)[ \t]*+<<<[ \t]*+(["\']?)(?<marker>[A-Za-z_]\w*+)\1\s*+$/', $line);
 
-        if ($found === false) {
-            throw new UnexpectedValueException(preg_last_error_msg());
-        }
-
-        if ($found === 0) {
+        if ($matches === null) {
             return null;
         }
 
@@ -2313,9 +2257,7 @@ final class SecretTextRedactor
         $insideKey = null;
 
         foreach ($lines as $index => $line) {
-            if (preg_match_all($marker, $line, $markers[$index], PREG_SET_ORDER | PREG_OFFSET_CAPTURE) === false) {
-                throw new UnexpectedValueException(preg_last_error_msg());
-            }
+            $markers[$index] = Pcre::matchAll($marker, $line, PREG_SET_ORDER | PREG_OFFSET_CAPTURE);
 
             if ($insideKey === null && $markers[$index] !== []) {
                 $insideKey = $markers[$index][0]['kind'][0] === 'END';
@@ -2366,9 +2308,7 @@ final class SecretTextRedactor
             return [null, null];
         }
 
-        if (preg_match_all('/-----(BEGIN|END)'.self::PRIVATE_KEY_LABEL.'(\s*+$)?+/D', $value, $markers, PREG_SET_ORDER) === false) {
-            throw new UnexpectedValueException(preg_last_error_msg());
-        }
+        $markers = Pcre::matchAll('/-----(BEGIN|END)'.self::PRIVATE_KEY_LABEL.'(\s*+$)?+/D', $value, PREG_SET_ORDER);
 
         if ($markers === []) {
             return [null, null];
@@ -2404,7 +2344,7 @@ final class SecretTextRedactor
      */
     private function isKeyBodyElement(mixed $value): bool
     {
-        return is_string($value) && $this->matchAt('/\G\s*+[A-Za-z0-9+\/]++={0,2}+\s*+$/D', $value, 0) !== '';
+        return is_string($value) && Pcre::matchAt('/\G\s*+[A-Za-z0-9+\/]++={0,2}+\s*+$/D', $value, 0) !== '';
     }
 
     /**
@@ -2421,7 +2361,7 @@ final class SecretTextRedactor
             return false;
         }
 
-        return $this->matchAt('/\G[A-Za-z0-9+\/]++={0,2}+$/', $body, 0) !== ''
+        return Pcre::matchAt('/\G[A-Za-z0-9+\/]++={0,2}+$/', $body, 0) !== ''
             && strpbrk($body, '0123456789') !== false
             && strpbrk($body, 'ABCDEFGHIJKLMNOPQRSTUVWXYZ') !== false
             && strpbrk($body, 'abcdefghijklmnopqrstuvwxyz') !== false;
@@ -2477,25 +2417,5 @@ final class SecretTextRedactor
             mb_substr($segment, $start, $end - $start, '8bit'),
             mb_substr($segment, $end, null, '8bit'),
         ];
-    }
-
-    /**
-     * What $pattern matches at $offset, where `\G` anchors it, or `''`.
-     *
-     * A pattern with a literal that every match needs after its first one
-     * starts with `(*NO_START_OPT)`. Otherwise PCRE2's JIT first looks for
-     * that literal from $offset to the end of $text, on every call.
-     *
-     * @throws UnexpectedValueException when PCRE gives up
-     */
-    private function matchAt(string $pattern, string $text, int $offset): string
-    {
-        $found = preg_match($pattern, $text, $matches, 0, $offset);
-
-        if ($found === false) {
-            throw new UnexpectedValueException(preg_last_error_msg());
-        }
-
-        return $found === 1 ? $matches[0] : '';
     }
 }
