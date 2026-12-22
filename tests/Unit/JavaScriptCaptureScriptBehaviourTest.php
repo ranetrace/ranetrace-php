@@ -476,14 +476,51 @@ test('every field is cut to what the relay accepts', function (): void {
         ->and($report['message'])->toEndWith(StringLimit::SUFFIX)
         ->and(mb_strlen($report['stack']))->toBe(ErrorItemBuilder::MAX_STACK_LENGTH)
         ->and($report['stack'])->toEndWith(StringLimit::SUFFIX)
-        ->and(mb_strlen($report['url']))->toBe(ErrorItemBuilder::MAX_URL_LENGTH)
-        ->and($report['url'])->toEndWith(StringLimit::SUFFIX)
+        ->and($report['url'])->toBe('https://shop.test/'.StringLimit::SUFFIX)
         ->and(mb_strlen($report['type']))->toBe(ErrorItemBuilder::MAX_TYPE_LENGTH)
-        ->and(mb_strlen($report['filename']))->toBe(ErrorItemBuilder::MAX_FILENAME_LENGTH)
+        ->and($report['filename'])->toBe('https://shop.test/')
         ->and(mb_strlen($breadcrumb['message']))->toBe(ErrorItemBuilder::MAX_BREADCRUMB_MESSAGE_LENGTH)
         ->and($breadcrumb['message'])->toEndWith(StringLimit::SUFFIX)
         ->and(mb_strlen($breadcrumb['category']))->toBe(ErrorItemBuilder::MAX_BREADCRUMB_CATEGORY_LENGTH)
         ->and(relayStatusFor($report))->toBe(200);
+});
+
+/**
+ * The relay redacts a secret by its whole shape, so the first part of one that a
+ * cut leaves would be sent as it is.
+ */
+test('the word that a cut falls in is left out', function (string $text, string $sent): void {
+    $page = pageRunning(
+        'const text = '.json_encode($text, JSON_THROW_ON_ERROR).'; const error = new Error("Broken"); error.stack = text.padStart(10000 - 2000 + text.length, "at line\\n");'
+        .'location.href = "https://shop.test/?q=" + text; Ranetrace.addBreadcrumb("cart", text);'
+        .'dispatchEvent(new Event("error", { target: window, message: text, filename: "", lineno: 1, colno: 1, error }));'
+    );
+
+    expect($page['reports'][0]['message'])->toBe($sent.StringLimit::SUFFIX)
+        ->and(implode('', array_map(fn (string $field): string => $page['reports'][0][$field], ['stack', 'url'])).$page['reports'][0]['breadcrumbs'][1]['message'])->not->toContain('S3cr3t')
+        ->and(relayStatusFor($page['reports'][0]))->toBe(200);
+})->with([
+    'a password in a url' => [str_repeat('word ', 395).'https://jane:S3cr3tS3cr3tS3cr3t@shop.test/ failed', str_repeat('word ', 395)],
+    'an access token' => [str_repeat('word ', 395).'ghp_S3cr3t'.str_repeat('a', 30).' failed', str_repeat('word ', 395)],
+    'a word behind a quote' => [str_repeat('word ', 394).'key "S3cr3t'.str_repeat('a', 30).'"', str_repeat('word ', 394).'key "'],
+    'a part of a long url' => ['https://shop.test/'.str_repeat('a/', 975).'reset/S3cr3t'.str_repeat('a', 58), 'https://shop.test/'.str_repeat('a/', 975).'reset/'],
+    'a parameter of a long url' => ['https://shop.test/?'.str_repeat('a=b&', 485).'key=S3cr3t'.str_repeat('a', 58), 'https://shop.test/?'.str_repeat('a=b&', 485).'key='],
+    'a token longer than half of the text' => ['Refused: S3cr3t'.str_repeat('a', 3_000), 'Refused: '],
+]);
+
+test('a cut between two words leaves both', function (): void {
+    $text = str_repeat('x', 1_000).' '.str_repeat('y', 1_000 - 1 - mb_strlen(StringLimit::SUFFIX));
+
+    expect(reportsPostedFor([['target' => 'window', 'message' => $text.' and more words behind it']])[0]['message'])->toBe($text.StringLimit::SUFFIX);
+});
+
+test('the text of a click leaves out the word it is cut in', function (): void {
+    $page = pageRunning(<<<'JS'
+        document.dispatchEvent(new Event('click', { target: new Element('BUTTON', {}, 'Copy the key of this shop: ghp_S3cr3tS3cr3tS3cr3tS3cr3tS3cr3t') }));
+        Ranetrace.captureError(new Error('Payment failed'));
+        JS);
+
+    expect($page['reports'][0]['breadcrumbs'][1]['data']['text'])->toBe('Copy the key of this shop: ');
 });
 
 test('a field at its limit is sent whole', function (): void {

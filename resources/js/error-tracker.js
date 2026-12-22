@@ -197,6 +197,36 @@
     }
 
     /**
+     * cut() for text that can hold a secret. It leaves out the word the cut falls
+     * in. The server recognizes a password in a URL, a hash or an access token
+     * by the whole of it, so the first part of one would stay readable.
+     *
+     * When that would cost more than half of the text, as in a long URL, only
+     * the last part of the word goes. One word without parts is cut as it is,
+     * so that a text is never cut to nothing.
+     */
+    function cutText(text, maxLength, suffix = '') {
+        if (text.length <= maxLength) {
+            return text;
+        }
+
+        const end = maxLength - suffix.length;
+        const startBehind = delimiters => {
+            let start = end;
+
+            while (start > 0 && !delimiters.includes(text[end]) && !delimiters.includes(text[start - 1])) {
+                start--;
+            }
+
+            return start;
+        };
+        const word = startBehind(' \t\r\n"\'`<>');
+        const part = startBehind('/?&#=,;|()[]{}');
+
+        return text.slice(0, (word < end / 2 && part > word ? part : word) || end) + suffix;
+    }
+
+    /**
      * Whether the value can be read as an error. One from an iframe is not an
      * instance of this page's Error, so its message or stack tells.
      */
@@ -235,7 +265,7 @@
         breadcrumbs.push({
             timestamp: new Date().toISOString(),
             category: cut(describeOr('custom', category), MAX_BREADCRUMB_CATEGORY_LENGTH),
-            message: cut(describeOr('(no message)', message), MAX_BREADCRUMB_MESSAGE_LENGTH, SUFFIX),
+            message: cutText(describeOr('(no message)', message), MAX_BREADCRUMB_MESSAGE_LENGTH, SUFFIX),
             data: toDetails(data)
         });
 
@@ -356,15 +386,15 @@
             return;
         }
 
-        errorData.message = cut(errorData.message, MAX_MESSAGE_LENGTH, SUFFIX);
-        errorData.stack = cut(errorData.stack, MAX_STACK_LENGTH, SUFFIX);
+        errorData.message = cutText(errorData.message, MAX_MESSAGE_LENGTH, SUFFIX);
+        errorData.stack = cutText(errorData.stack, MAX_STACK_LENGTH, SUFFIX);
         errorData.type = cut(errorData.type, MAX_TYPE_LENGTH);
-        errorData.filename = cut(errorData.filename, MAX_FILENAME_LENGTH);
+        errorData.filename = cutText(errorData.filename, MAX_FILENAME_LENGTH);
 
         // Add breadcrumbs and browser info
         errorData.breadcrumbs = [...breadcrumbs];
         errorData.browser_info = getBrowserInfo();
-        errorData.url = cut(window.location.href, MAX_URL_LENGTH, SUFFIX);
+        errorData.url = cutText(window.location.href, MAX_URL_LENGTH, SUFFIX);
         errorData.timestamp = new Date().toISOString();
 
         const { body, keepalive } = trimToFit(errorData);
@@ -546,7 +576,7 @@
             tag: textOf(target, 'tagName').toLowerCase() || 'unknown',
             id: attributeOf(target, 'id'),
             class: attributeOf(target, 'class'),
-            text: textOf(target, 'textContent').substring(0, 50)
+            text: cutText(textOf(target, 'textContent'), 50)
         });
     }, true);
 
