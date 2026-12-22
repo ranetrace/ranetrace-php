@@ -110,6 +110,16 @@ test('it handles resources', function (): void {
     fclose($resource);
 });
 
+test('a resource that is closed by the time it is captured is named, and costs nothing beside it', function (): void {
+    $resource = fopen('php://memory', 'r');
+    fclose($resource);
+
+    $sanitized = DataSanitizer::sanitizeForSerialization(['order' => 1, 'file' => $resource]);
+
+    expect($sanitized)->toBe(['order' => 1, 'file' => '[Resource: closed]'])
+        ->and(json_encode($sanitized))->not->toBeFalse();
+});
+
 test('it preserves primitive values', function (): void {
     expect(DataSanitizer::sanitizeForSerialization('string'))->toBe('string')
         ->and(DataSanitizer::sanitizeForSerialization(123))->toBe(123)

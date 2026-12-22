@@ -96,6 +96,12 @@ final class DataSanitizer
             return '[Resource: '.get_resource_type($data).']';
         }
 
+        // A closed handle is no resource to is_resource(), and one that is
+        // passed through makes JSON refuse everything around it.
+        if (gettype($data) === 'resource (closed)') {
+            return '[Resource: closed]';
+        }
+
         if (is_float($data) && ! is_finite($data)) {
             return self::spellNonFinite($data);
         }
