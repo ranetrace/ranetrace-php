@@ -226,6 +226,12 @@ final class SecretTextRedactor
     ];
 
     /**
+     * The most counts {@see tokenDetailsAt()} reads. PCRE runs out of memory
+     * on a list without an end, which would cost the whole string.
+     */
+    private const int MAX_TOKEN_DETAILS = 50;
+
+    /**
      * The longest comment {@see declaresCredentialSubclass()} skips between
      * `extends` and a class name.
      */
@@ -854,7 +860,7 @@ final class SecretTextRedactor
     /**
      * The details of a token count at $offset, `{"cached_tokens":0}`, and the
      * offset just past them, or null when they hold anything but counts under
-     * names of their own. An object inside one is not read.
+     * names of their own, or too many. An object inside one is not read.
      *
      * @return array{0: string, 1: int, 2: null}|null
      *
@@ -864,7 +870,7 @@ final class SecretTextRedactor
     {
         $quote = '(?:\\\\*+["\']|'.self::ENTITY_QUOTE.'|\\\\++'.self::UNICODE_QUOTE.')';
         $details = $this->matchAt(
-            '/(*NO_START_OPT)\G[{\[]\s*+(?:'.$quote.'[\w.\-]++'.$quote.'\s*+(?::|=>)\s*+'.SensitiveNames::COUNT.'\s*+(?:,\s*+|(?=[}\]])))*+[}\]]/i',
+            '/(*NO_START_OPT)\G[{\[]\s*+(?:'.$quote.'[\w.\-]++'.$quote.'\s*+(?::|=>)\s*+'.SensitiveNames::COUNT.'\s*+(?:,\s*+|(?=[}\]]))){0,'.self::MAX_TOKEN_DETAILS.'}+[}\]]/i',
             $text,
             $offset,
         );

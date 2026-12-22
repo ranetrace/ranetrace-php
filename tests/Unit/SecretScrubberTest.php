@@ -247,6 +247,7 @@ test('the details of a token count are redacted in text when they hold anything 
     'a list of numbers' => ['{"prompt_tokens_details":[123456],"id":7}', '{"prompt_tokens_details":[REDACTED],"id":7}'],
     'a number longer than a count' => ['{"prompt_tokens_details":{"a":1234567890123},"id":7}', '{"prompt_tokens_details":[REDACTED],"id":7}'],
     'an object inside it' => ['{"prompt_tokens_details":{"cached":{"a":1}},"id":7}', '{"prompt_tokens_details":[REDACTED],"id":7}'],
+    'more counts than such details hold' => ['{"prompt_tokens_details":{'.str_repeat('"a":1,', 100_000).'"b":2},"id":7}', '{"prompt_tokens_details":[REDACTED],"id":7}'],
     'an object cut short' => ['{"prompt_tokens_details":{"cached_tokens":0,"us', '{"prompt_tokens_details":[REDACTED]'],
 ]);
 
