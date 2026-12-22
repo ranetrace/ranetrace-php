@@ -506,17 +506,17 @@ final class SecretScrubber implements Scrubber
     /**
      * Redact the sensitive parameters of a URL fragment that is query-shaped,
      * or of what follows its first `?` when that is. Any other fragment comes
-     * back as it was.
+     * back as it was. One whose shape is not known is scrubbed.
      */
     private function scrubFragment(string $fragment): string
     {
-        if ($this->isQueryShaped($fragment)) {
+        if ($this->isQueryShaped($fragment) !== false) {
             return $this->scrubQuery($fragment);
         }
 
         [$route, $query] = array_pad(explode('?', $fragment, 2), 2, '');
 
-        return $this->isQueryShaped($query)
+        return $this->isQueryShaped($query) !== false
             ? $route.'?'.$this->scrubQuery($query)
             : $fragment;
     }
@@ -526,14 +526,20 @@ final class SecretScrubber implements Scrubber
      * is safe to rewrite. One pair is enough: a part beside it can be empty or
      * a key alone, as in `token=x&debug` and `token=x&`. Used for the query of a
      * relative reference and for a fragment, both of which are free-form until
-     * proven otherwise. A string PCRE gives up on counts as one, so that it is
-     * read pair by pair rather than sent as it is.
+     * proven otherwise. Null when PCRE gives up, which every caller has to
+     * read as the answer that redacts the most.
      */
-    private function isQueryShaped(string $value): bool
+    private function isQueryShaped(string $value): ?bool
     {
         $part = '(?:['.self::URL_KEY_CHARS.']++(?:=['.self::URL_VALUE_CHARS.']*+)?+)?+';
 
-        return str_contains($value, '=') && preg_match('#^'.$part.'(?:&'.$part.')*+$#D', $value) !== 0;
+        if (! str_contains($value, '=')) {
+            return false;
+        }
+
+        $found = preg_match('#^'.$part.'(?:&'.$part.')*+$#D', $value);
+
+        return $found === false ? null : $found === 1;
     }
 
     /**
@@ -767,15 +773,19 @@ final class SecretScrubber implements Scrubber
      * A string value that starts with `$key=`, which is how a pair ends up
      * inside another (`?utm_campaign=password=x`). When all of it is a query
      * string, it is scrubbed as one. Otherwise everything after the key is its
-     * value.
+     * value. When PCRE gives up on the difference, a sensitive key loses
+     * everything after it, since its value can hold an `&`, and behind any
+     * other key the pairs are scrubbed.
      */
     private function scrubPairs(string $value, string $key): string
     {
-        if ($this->isQueryShaped($value)) {
-            return $this->scrubQuery($value);
+        $isQuery = $this->isQueryShaped($value);
+
+        if ($isQuery !== true && $this->names()->matches(urldecode($key))) {
+            return $key.'='.self::REDACTION;
         }
 
-        return $this->names()->matches(urldecode($key)) ? $key.'='.self::REDACTION : $value;
+        return $isQuery === false ? $value : $this->scrubQuery($value);
     }
 
     /**
@@ -820,7 +830,7 @@ final class SecretScrubber implements Scrubber
             return true;
         }
 
-        return $this->isQueryShaped($query);
+        return $this->isQueryShaped($query) !== false;
     }
 
     /**

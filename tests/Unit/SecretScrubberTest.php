@@ -2611,6 +2611,22 @@ test('a query is scrubbed when PCRE gives up on its shape', function (): void {
     ]);
 });
 
+test('a value that starts with a sensitive key is redacted whole when PCRE gives up on its shape', function (): void {
+    $scrubber = scrubber();
+    $query = 'password=x'.str_repeat('&a=1', 400);
+
+    try {
+        ini_set('pcre.backtrack_limit', '1000');
+
+        $scrubbed = $scrubber->scrubDeep('password=S3c&r3t'.str_repeat('&a', 400).' and more');
+    } finally {
+        ini_restore('pcre.backtrack_limit');
+    }
+
+    expect($scrubbed)->toBe('password=[REDACTED]')
+        ->and($scrubber->scrubDeep($query))->toBe('password=[REDACTED]'.str_repeat('&a=1', 400));
+});
+
 test('a relative url is scrubbed when PCRE gives up on its path', function (): void {
     $scrubber = scrubber();
 
