@@ -1285,6 +1285,74 @@ test('the list behind a sensitive column and in is redacted', function (string $
     'prose' => ['Unexpected token in (line 12)', 'Unexpected token in (line 12)'],
 ]);
 
+test('a value that a condition compares a sensitive column with is redacted', function (string $condition, string $expected): void {
+    expect(scrubber()->scrubString("select * from t where {$condition} and id = 1"))->toBe("select * from t where {$expected} and id = 1");
+})->with([
+    'like' => ['`token` like S3cr3t', '`token` like [REDACTED]'],
+    'not like, a pattern with blanks' => ['`token` NOT LIKE %S3 cr3t%', '`token` NOT LIKE [REDACTED]'],
+    'like, with a cast as laravel writes it for postgres' => ['"token"::text ilike S3cr3t', '"token"::text ilike [REDACTED]'],
+    'a regular expression' => ['token regexp S3cr3t', 'token regexp [REDACTED]'],
+    'a regular expression of postgres' => ['"token" ~* S3cr3t', '"token" ~* [REDACTED]'],
+    'not equal' => ['`users`.`token` <> S3cr3t', '`users`.`token` <> [REDACTED]'],
+    'larger, without blanks' => ["token>'S3cr3t'", "token>'[REDACTED]'"],
+    'smaller, in brackets' => ['(t.token <= S3cr3t or a = 1)', '(t.token <= [REDACTED] or a = 1)'],
+    'equal or null' => ['[token] <=> S3cr3t', '[token] <=> [REDACTED]'],
+    'between' => ['`token` between S3cr3t and 0th3r', '`token` between [REDACTED] and [REDACTED]'],
+    'a call around the column' => ['lower(token) = S3cr3t', 'lower(token) = [REDACTED]'],
+    'a call around the column and one around the value' => ["lower(`t`.`token`) != lower('S3cr3t')", 'lower(`t`.`token`) != lower([REDACTED])'],
+    'a call around the column of a list' => ['trim(lower(token)) in (S3cr3t, 0th3r)', 'trim(lower(token)) in ([REDACTED])'],
+    'a collation' => ['token collate utf8mb4_bin = S3cr3t', 'token collate utf8mb4_bin = [REDACTED]'],
+    'a key of a json column' => ['"meta"->>\'token\' like S3cr3t', '"meta"->>\'token\' like [REDACTED]'],
+    'a key of a json column in mysql' => ['json_unquote(json_extract(`meta`, \'$."token"\')) = S3cr3t', 'json_unquote(json_extract(`meta`, \'$."token"\')) = [REDACTED]'],
+    'a tuple' => ['(`email`, `token`) in ((a@b.test, S3cr3t), (c@d.test, 0th3r))', '(`email`, `token`) in ([REDACTED]))'],
+    'a full text search' => ['match (`token`) against (S3cr3t in boolean mode)', 'match (`token`) against ([REDACTED])'],
+    'signs and names written for html' => ['&quot;token&quot; &lt;&gt; S3cr3t', '&quot;token&quot; &lt;&gt; [REDACTED]'],
+    'a value that holds signs and brackets' => ['`token` <> S3<>cr3t like (x),y', '`token` <> [REDACTED]'],
+    'a value that holds its own quote' => ["`token` like 'S3'cr3t'", "`token` like '[REDACTED]'"],
+    'a value like a placeholder' => ['`token` like :S3cr3t', '`token` like [REDACTED]'],
+]);
+
+test('the value that is compared ends where the text around the statement goes on', function (string $text, string $expected): void {
+    expect(scrubber()->scrubString($text))->toBe($expected);
+})->with([
+    'at the end of a message of laravel' => ['failed (Connection: mysql, SQL: select * from `t` where `token` like S3 cr3t)', 'failed (Connection: mysql, SQL: select * from `t` where `token` like [REDACTED])'],
+    'before the place it was thrown' => ['(SQL: select 1 where `token` like S3cr3t) in /app/Foo.php:12', '(SQL: select 1 where `token` like [REDACTED]) in /app/Foo.php:12'],
+    'in json' => ['{"sql":"select 1 where `token` like S3cr3t","id":1}', '{"sql":"select 1 where `token` like [REDACTED]","id":1}'],
+    'in quotes in json' => ['{"sql":"select 1 where \"token\" like \'S3cr3t\'","id":1}', '{"sql":"select 1 where \"token\" like \'[REDACTED]\'","id":1}'],
+    'over lines' => ["select 1\nwhere `token`\n    like S3cr3t\nlimit 1", "select 1\nwhere `token`\n    like [REDACTED]\nlimit 1"],
+]);
+
+test('a comparison that holds no secret is left', function (string $text): void {
+    expect(scrubber()->scrubString($text))->toBe($text)
+        ->and(scrubSourceLine($text))->toBe($text);
+})->with([
+    'placeholders' => ['where `token` <> ? and `token` like :token and lower(token) = lower(?) and `token` between $1 and $2'],
+    'a tuple of placeholders' => ['where (`email`, `token`) in ((?, ?), (?, ?)) limit 1'],
+    'another column' => ['where `a`.`token` <> `b`.`token` and lower(a.token) = b.token'],
+    'null and an empty string' => ["where `token` <> '' and token like null"],
+    'a number of tokens' => ['where `total_tokens` > 500 and prompt_tokens >= 10'],
+    'a count' => ['having count(token) > 5 and length(token) < 64'],
+    'a subquery' => ['where (select count(*) from `tokens` where `t`.`id` = `tokens`.`t_id`) >= 2'],
+    'another column in a statement about tokens' => ['select * from `tokens` where `email` like a@b.test and `id` > 5'],
+    'markup' => ['where <input type="password"> is <b>shown</b>'],
+    'a subscript' => ['where $used[$token] <= $limit'],
+    'prose' => ['where the next token is > 5 characters long, or like this one'],
+]);
+
+test('scrubSource redacts the literal that a sensitive column is compared with', function (string $line, string $expected): void {
+    expect(scrubSourceLine($line))->toBe($expected);
+})->with([
+    'like' => ["->whereRaw(\"token like 'S3cr3t%'\")", "->whereRaw(\"token like '[REDACTED]'\")"],
+    'a call around the column' => ["->whereRaw(\"lower(token) = 'S3cr3t'\")", "->whereRaw(\"lower(token) = '[REDACTED]'\")"],
+    'calls around both' => ["where lower(token) = lower('S3cr3t')", 'where lower(token) = lower([REDACTED])'],
+    'escaped quotes' => ['\'where token <> \\\'S3cr3t\\\'\'', '\'where token <> \\\'[REDACTED]\\\'\''],
+    'a doubled quote' => ["where token <> 'S3''cr3t'", "where token <> '[REDACTED]'"],
+    'a tuple' => ["->whereRaw(\"(email, token) in (('a', 'S3cr3t'))\")", '->whereRaw("(email, token) in ([REDACTED])")'],
+    'a variable' => ['"where token like \'%{$term}%\' and token <> \'$x\'"', '"where token like \'%{$term}%\' and token <> \'$x\'"'],
+    'a variable that is joined' => ['"where token like \'" . $term . "\'"', '"where token like \'" . $term . "\'"'],
+    'code' => ['if ($a and $token > 5 && (token < limit))', 'if ($a and $token > 5 && (token < limit))'],
+]);
+
 test('a value that holds what follows a list is redacted with the rest of the list', function (string $value): void {
     expect(scrubber()->scrubString("select * from t where token in ({$value}) and id = 1"))->toBe('select * from t where token in ([REDACTED]) and id = 1')
         ->and(scrubber()->scrubString("failed (Connection: x, SQL: select * from t where (token in (1, {$value}) or id = 1) limit 1)"))->not->toContain('S3cr3t');
@@ -2923,6 +2991,36 @@ test('scrubString stays linear on long runs of word characters', function (Closu
         fn (int $scale): array => [
             '`token` in ('.str_repeat(':token_0, @p0, ', 2_500 * $scale).':S3cr3t)',
             '`token` in ([REDACTED])',
+        ],
+    ],
+    'comparisons with an open quote' => [
+        fn (int $scale): array => [
+            'where '.str_repeat("token like 'x ", 2_500 * $scale).'x',
+            'where token like [REDACTED]',
+        ],
+    ],
+    'comparisons with an open bracket' => [
+        fn (int $scale): array => [
+            'where '.str_repeat("token <> (x\n", 2_500 * $scale),
+            'where token <> ([REDACTED]',
+        ],
+    ],
+    'comparisons behind closing brackets' => [
+        fn (int $scale): array => [
+            'where '.str_repeat(') < ', 5_000 * $scale),
+            'where '.str_repeat(') < ', 5_000 * $scale),
+        ],
+    ],
+    'comparisons of placeholders' => [
+        fn (int $scale): array => [
+            'where '.str_repeat('token > ? and ', 1_500 * $scale).'token > S3cr3t',
+            'where '.str_repeat('token > ? and ', 1_500 * $scale).'token > [REDACTED]',
+        ],
+    ],
+    'comparisons with a list and a loose bracket' => [
+        fn (int $scale): array => [
+            'where '.str_repeat('token in (x) y ', 1_500 * $scale).')',
+            'where token in ([REDACTED])',
         ],
     ],
     'postgres details that never end' => [

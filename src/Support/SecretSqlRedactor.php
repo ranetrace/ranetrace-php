@@ -9,7 +9,8 @@ use UnexpectedValueException;
 /**
  * Redacts the values an SQL statement keeps away from the name of their
  * column: the `values` of an insert, where the names are in a list of their
- * own, and the list of an `in`. So does the detail Postgres adds to a failed
+ * own, the list of an `in`, and what a condition compares a column with other
+ * than by a plain `=`. So does the detail Postgres adds to a failed
  * constraint, `Key (user_id, token)=(5, abc) already exists.`
  * {@see SecretTextRedactor} reads the `=` of an update or a where itself.
  *
@@ -82,6 +83,29 @@ final class SecretSqlRedactor
     private const array CONDITION_WORDS = ['where', 'and', 'or', 'xor', 'on', 'not', 'having', 'when', 'then', 'else', 'select', 'distinct', 'by', 'binary'];
 
     /**
+     * What a condition compares by, in a statement that has one in front of
+     * it ({@see CONDITION}). A sign is none as part of another, `->` or `=>`.
+     */
+    private const string COMPARISON = '~(?<![\w$])(?:[ir]?like|regexp(?:\s++binary\b)?+|similar\s++to|sounds\s++like|is\s++(?:not\s++)?+distinct\s++from|(?<between>between)|against(?=\s*+\())(?![\w.])'
+        .'|(?<![-=<>!:&|?*+/\~%^])(?:<=>|<>|<=|>=|[<>]|&lt;(?:=?&gt;|=)?|&gt;=?|(?<=[)\'\s])(?<equals>!?=))(?![=>]|&gt;)|(?<=\s)!?\~\~?\*?(?=\s)~i';
+
+    /** What a statement has before the first condition in it. */
+    private const string CONDITION = '~(?<![\w$])(?:where|having|join|case)(?!\w)~i';
+
+    /**
+     * What follows a value without quotes, which can hold blanks itself. A
+     * double quote is that of the JSON string the statement is in.
+     */
+    private const string VALUE_END = '~\s*+(?:$|[\r\n]|;(?:\s|$)|(?<=\s)(?:and|or|xor|&&|\|\||order|group|having|limit|offset|union|for|returning|on|fetch|where|when|then|else|end|as|asc|desc|escape|collate|(?:inner|left|right|cross)\s++join)(?!\w)'
+        .'|(?<=\s)(?:\(Connection:|'.self::TEXT_AFTER.')|\\\\*+"(?:$|,\s*+\\\\*+"|[}\]]))~iD';
+
+    /**
+     * How far before a comparison its column is looked for when that is a
+     * call, a tuple or the key of a JSON column.
+     */
+    private const int COLUMN_REACH = 256;
+
+    /**
      * What an exception's text goes on with after the message: the place it
      * was thrown (`in /app/Foo.php:12`) or its trace.
      */
@@ -115,7 +139,10 @@ final class SecretSqlRedactor
      */
     public function redact(string $text): string
     {
-        return $this->redactConditions($this->redactInserts($this->redactKeyDetails($text, readsCode: false), readsCode: false), readsCode: false);
+        return $this->redactComparisons(
+            $this->redactConditions($this->redactInserts($this->redactKeyDetails($text, readsCode: false), readsCode: false), readsCode: false),
+            readsCode: false,
+        );
     }
 
     /**
@@ -131,7 +158,10 @@ final class SecretSqlRedactor
     public function redactLines(array $lines): array
     {
         $text = implode("\n", array_map(fn (string $line): string => $this->redactKeyDetails($line, readsCode: true), $lines));
-        $redacted = explode("\n", $this->redactConditions($this->redactInserts($text, readsCode: true), readsCode: true));
+        $redacted = explode("\n", $this->redactComparisons(
+            $this->redactConditions($this->redactInserts($text, readsCode: true), readsCode: true),
+            readsCode: true,
+        ));
 
         return array_map(static function (string $line) use (&$redacted): string {
             return implode("\n", array_splice($redacted, 0, mb_substr_count($line, "\n", '8bit') + 1));
@@ -459,8 +489,7 @@ final class SecretSqlRedactor
     {
         $redacted = '';
         $offset = 0;
-        $endsAhead = true;
-        $looseBracket = null;
+        $brackets = null;
 
         while (($matches = Pcre::match('~(?<![\w$])in\s*+\(~i', $text, $offset)) !== null) {
             [$opening, $start] = $matches[0];
@@ -468,7 +497,7 @@ final class SecretSqlRedactor
             $redacted .= mb_substr($text, $offset, $listStart - $offset, '8bit');
             $offset = $listStart;
 
-            $column = $this->sensitiveColumnBefore($text, $start);
+            $column = $this->sensitiveColumnBefore($text, $start)[0] ?? null;
 
             // A subquery holds no values itself, and its end is not looked for,
             // because one can stand in another to any depth.
@@ -476,16 +505,9 @@ final class SecretSqlRedactor
                 continue;
             }
 
-            if ($readsCode) {
-                $end = $this->sourceList($text, $listStart)[1] ?? mb_strlen($text, '8bit');
-            } else {
-                $end = $endsAhead ? $this->conditionEnd($text, $listStart) : null;
-                $endsAhead = $end !== null;
-                $looseBracket ??= $this->lastLooseBracket($text);
-                $end = $end === null ? null : max($end, $looseBracket);
-                $end ??= $listStart + strcspn($text, ')', $listStart);
-            }
-
+            $end = $readsCode
+                ? $this->sourceList($text, $listStart)[1] ?? mb_strlen($text, '8bit')
+                : $this->listEnd($text, $listStart, $brackets);
             $list = mb_substr($text, $listStart, $end - $listStart, '8bit');
 
             if ($this->holdsNoValue($list, $column, $readsCode)) {
@@ -500,12 +522,212 @@ final class SecretSqlRedactor
     }
 
     /**
-     * The sensitive column the `in` at $offset follows, or null when it
-     * follows none: a name in the quotes a database puts around one, or a bare
-     * one right behind a word or a sign of a condition, a bracket or the quote
-     * a condition starts with, since `token in (` is ordinary prose as well.
+     * What a condition compares a sensitive column with: one value, both of a
+     * `between`, or the list behind a tuple. A plain `=` or `!=` behind the
+     * bare name of a column is left to {@see SecretTextRedactor}.
+     *
+     * Outside source nothing is read before the first word that starts a
+     * condition. In source only a literal is a value.
+     *
+     * @throws UnexpectedValueException when PCRE gives up
      */
-    private function sensitiveColumnBefore(string $text, int $offset): ?string
+    private function redactComparisons(string $text, bool $readsCode): string
+    {
+        $search = $readsCode ? 0 : Pcre::match(self::CONDITION, $text)[0][1] ?? null;
+
+        if ($search === null) {
+            return $text;
+        }
+
+        $redacted = '';
+        $offset = 0;
+        $quotes = ['"' => true, "'" => true];
+        $brackets = null;
+        $name = 0;
+
+        while (($name = $this->sensitiveNameFrom($text, $name, $search - self::COLUMN_REACH)) !== null
+            && ($matches = Pcre::match(self::COMPARISON, $text, max($search, $name))) !== null) {
+            [$operator, $start] = $matches[0];
+            $search = $start + mb_strlen($operator, '8bit');
+            $isEquals = ($matches['equals'][1] ?? -1) >= 0;
+            [$column, $isPlain] = $this->sensitiveColumnBefore($text, $start, $readsCode ? '"\'' : '') ?? [null, false];
+
+            if ($column === null || ($isPlain && $isEquals)) {
+                continue;
+            }
+
+            $values = ($matches['between'][1] ?? -1) >= 0 ? 2 : 1;
+
+            while ($values > 0) {
+                $search += strspn($text, " \t\r\n", $search);
+                [$valueStart, $valueEnd] = $readsCode
+                    ? $this->sourceComparedValue($text, $search, $column)
+                    : $this->comparedValue($text, $search, $column, $quotes, $brackets);
+
+                if ($valueEnd > $valueStart) {
+                    $redacted .= mb_substr($text, $offset, $valueStart - $offset, '8bit')
+                        .$this->placeholder(mb_substr($text, $valueStart, $valueEnd - $valueStart, '8bit'), $readsCode);
+                    $offset = $valueEnd;
+                }
+
+                $search = $valueEnd;
+                $and = Pcre::matchAt('/(*NO_START_OPT)\G\\\\?["\']?\s++and\s/i', $text, $search);
+                $search += mb_strlen($and, '8bit');
+                $values = $and === '' ? 0 : $values - 1;
+            }
+        }
+
+        return $redacted.mb_substr($text, $offset, null, '8bit');
+    }
+
+    /**
+     * The offset of the first sensitive word in $text from $offset on, when
+     * the one at $found is before that. Null when there is none, so that a
+     * text full of signs is not read sign by sign where no column can be.
+     *
+     * @throws UnexpectedValueException when PCRE gives up
+     */
+    private function sensitiveNameFrom(string $text, int $found, int $offset): ?int
+    {
+        if ($found > 0 && $found >= $offset) {
+            return $found;
+        }
+
+        $fragments = implode('|', array_map(static fn (string $fragment): string => preg_quote($fragment, '~'), $this->names->fragments));
+
+        return Pcre::match("~{$fragments}~i", $text, max(0, $offset))[0][1] ?? null;
+    }
+
+    /**
+     * Where the value at $offset outside source starts and ends, without the
+     * quotes or the brackets around it. Both are the same offset, the one to
+     * go on at, when nothing is to be redacted: a placeholder, another column,
+     * a subquery, `null` or a number of tokens.
+     *
+     * A value without quotes can hold a blank, a comma or a bracket, so it
+     * goes on to what follows a value in a statement. $quotes says which
+     * quotes still end something further on, so that no search to the end of
+     * the text is repeated, and $brackets is what {@see listEnd()} keeps.
+     *
+     * @param  array<string, bool>  $quotes
+     * @param  array{endsAhead: bool, loose: int}|null  $brackets
+     * @return array{0: int, 1: int}
+     *
+     * @throws UnexpectedValueException when PCRE gives up
+     */
+    private function comparedValue(string $text, int $offset, string $column, array &$quotes, ?array &$brackets): array
+    {
+        $call = Pcre::matchAt('/(*NO_START_OPT)\G(?:(?:lower|upper|trim|concat|cast|convert|hex|unhex|any|all|some)\s*+)?+\(/i', $text, $offset);
+
+        if ($call !== '') {
+            $start = $offset + mb_strlen($call, '8bit');
+
+            if (Pcre::matchAt('/(*NO_START_OPT)\G\s*+select\b/i', $text, $start) !== '') {
+                return [$start, $start];
+            }
+
+            $end = $this->listEnd($text, $start, $brackets);
+
+            return $this->holdsNoValue(mb_substr($text, $start, $end - $start, '8bit'), $column, readsCode: false) ? [$start, $start] : [$start, $end];
+        }
+
+        $word = mb_rtrim(mb_substr($text, $offset, strcspn($text, " \t\r\n;", $offset), '8bit'), ',)]}"\'\\.', '8bit');
+        $end = $offset + mb_strlen($word, '8bit');
+
+        if ($word === ''
+            || $this->holdsOnlyPlaceholders(Pcre::replace(['/::\w++$/D' => ''], $word), $column)
+            || $this->names->isWrittenTokenCount($column, $word)
+            || Pcre::matchAt('/\G(?:null|true|false|(?:`[\w\-]++`\.)*+`[\w\-]++`?|(?:"[\w\-]++"\.)++"[\w\-]++|(?:\[\w++\]\.)++\[\w++|(?:\w++\.)++'.preg_quote($column, '/').')$/iD', $word, 0) !== '') {
+            return [$end, $end];
+        }
+
+        $quote = Pcre::matchAt('/(*NO_START_OPT)\G\\\\*+["\']/', $text, $offset);
+
+        if ($quote !== '' && $quotes[$quote[-1]]) {
+            $start = $offset + mb_strlen($quote, '8bit');
+            $quotePattern = preg_quote($quote, '/');
+
+            // A binding is not escaped, so a quote right before another one or a letter is part of it.
+            $string = Pcre::matchAt("/(*NO_START_OPT)\\G(?:(?!{$quotePattern}).|{$quotePattern}(?:{$quotePattern}|(?=\\w)))*+{$quotePattern}/s", $text, $start);
+
+            if ($string !== '') {
+                return [$start, $start + mb_strlen($string, '8bit') - mb_strlen($quote, '8bit')];
+            }
+
+            $quotes[$quote[-1]] = false;
+        }
+
+        $end = Pcre::match(self::VALUE_END, $text, $offset + 1)[0][1] ?? mb_strlen($text, '8bit');
+
+        return [$offset, $offset + mb_strlen(mb_rtrim(mb_substr($text, $offset, $end - $offset, '8bit'), ',)]}"\'\\.', '8bit'), '8bit')];
+    }
+
+    /**
+     * {@see comparedValue()} in source, where a value is a literal that holds
+     * more than a variable, or the brackets of a call with one in them.
+     *
+     * @return array{0: int, 1: int}
+     *
+     * @throws UnexpectedValueException when PCRE gives up
+     */
+    private function sourceComparedValue(string $text, int $offset, string $column): array
+    {
+        $call = Pcre::matchAt('/(*NO_START_OPT)\G(?:[a-z]\w*+)?+\(/i', $text, $offset);
+
+        if ($call !== '') {
+            $start = $offset + mb_strlen($call, '8bit');
+            $end = $this->sourceList($text, $start)[1] ?? $start;
+            $list = mb_substr($text, $start, $end - $start, '8bit');
+
+            return strpbrk($list, '"\'') === false || $this->holdsNoValue($list, $column, readsCode: true) ? [$start, $start] : [$start, $end];
+        }
+
+        $literal = Pcre::matchAt(self::SOURCE_LITERAL, $text, $offset);
+
+        // A quote that is doubled is part of the literal.
+        while ($literal !== '' && ($text[$offset + mb_strlen($literal, '8bit')] ?? '') === $literal[0] && ($more = Pcre::matchAt(self::SOURCE_LITERAL, $text, $offset + mb_strlen($literal, '8bit'))) !== '') {
+            $literal .= $more;
+        }
+
+        $quote = ($literal[0] ?? '') === '\\' ? 2 : 1;
+        $start = $offset + $quote;
+        $end = $offset + mb_strlen($literal, '8bit') - $quote;
+
+        if ($end <= $start) {
+            return [$offset, $offset];
+        }
+
+        $content = mb_substr($text, $start, $end - $start, '8bit');
+
+        // Of a variable joined to the statement, `'" . $token . "'`, the quotes look like a literal.
+        $isCode = Pcre::matchAt('/(*NO_START_OPT)\G["\']?\s*+[.+]\s/', $content, 0) !== ''
+            || Pcre::matchAt('/\G[?%_\s]++$/D', $content, 0) !== ''
+            || $this->isVariable(mb_trim($content, '%_', '8bit'));
+
+        return [$isCode ? $end : $start, $end];
+    }
+
+    /**
+     * The sensitive column that ends right before $offset, where a comparison
+     * starts, and whether nothing but its name is there. Null when there is
+     * none.
+     *
+     * A name counts in the quotes a database puts around one, as a key of a
+     * JSON column (`"meta"->>'token'`), and bare behind a word or a sign of a
+     * condition, a bracket or the quote a condition starts with, since
+     * `token in (` is ordinary prose as well. A call or a tuple there counts
+     * when it holds a sensitive name.
+     *
+     * $signs is null for a list. Where one value is compared, code
+     * (`(token > limit)`) and markup (`type="password">`) look the same, so
+     * there a bare name has to be behind a word or one of $signs, and a double
+     * quote may not follow a `=`: see {@see isCodeInQuotes()}.
+     *
+     * @return array{0: string, 1: bool}|null
+     *
+     * @throws UnexpectedValueException when PCRE gives up
+     */
+    private function sensitiveColumnBefore(string $text, int $offset, ?string $signs = null): ?array
     {
         $end = $this->blanksBefore($text, $offset);
 
@@ -513,10 +735,31 @@ final class SecretSqlRedactor
             $end = $this->blanksBefore($text, $end - 3);
         }
 
-        $quoted = $end > 0 && str_contains('"`]', $text[$end - 1]);
+        if ($end === 0 || Pcre::matchAt('/\G[\w)"\'`\];]/', $text, $end - 1) === '') {
+            return null;
+        }
+
+        $before = mb_substr($text, max(0, $end - self::COLUMN_REACH), min($end, self::COLUMN_REACH), '8bit');
+        $suffix = str_contains($before, '::') || mb_stripos($before, 'collate', encoding: '8bit') !== false
+                    ? Pcre::match('/(?:::\w++(?:\s++varying)?+(?:\(\d++\))?+|\scollate\s++["\w.\-]++)$/Di', $before)[0][0] ?? ''
+            : '';
+        $end = $this->blanksBefore($text, $end - mb_strlen($suffix, '8bit'));
+
+        if ($end > 0 && $text[$end - 1] === ')') {
+            return $this->sensitiveCallBefore($text, $end, $signs);
+        }
+
+        if ($end > 0 && $text[$end - 1] === "'") {
+            $key = Pcre::match('/->>?\s*+\\\\*+\'([^\',\r\n]++)\'\s*+$/D', mb_substr($before, 0, mb_strlen($before, '8bit') - mb_strlen($suffix, '8bit'), '8bit'))[1][0] ?? '';
+
+            return $this->names->matches($key) ? [mb_trim($key, '$."\\', '8bit'), false] : null;
+        }
+
+        $entity = $end > 0 && $text[$end - 1] === ';' ? Pcre::match('/&(?:quot|#0*+34|#x0*+22|#0*+96|#x0*+60);\s*+$/Di', $before)[0][0] ?? '' : '';
+        $quoted = $entity !== '' || ($end > 0 && str_contains('"`]', $text[$end - 1]));
 
         if ($quoted) {
-            $end--;
+            $end -= max(1, mb_strlen(mb_rtrim($entity, " \t\r\n", '8bit'), '8bit'));
 
             while ($end > 0 && $text[$end - 1] === '\\') {
                 $end--;
@@ -526,24 +769,116 @@ final class SecretSqlRedactor
         $start = $this->wordStart($text, $end);
         $column = mb_substr($text, $start, $end - $start, '8bit');
 
-        if (! $this->names->matches($column)) {
+        if ($signs !== null) {
+            $column = mb_substr($column, (int) mb_strrpos('.'.$column, '.', encoding: '8bit'), null, '8bit');
+        }
+
+        if (! $this->names->matches($column)
+            || ($quoted ? $signs !== null && $this->isCodeInQuotes($text, $start, $offset) : ! $this->isBehindCondition($text, $start, $signs))) {
             return null;
         }
 
-        if ($quoted) {
-            return $column;
+        return [$column, $suffix === ''];
+    }
+
+    /**
+     * {@see sensitiveColumnBefore()} for a call or a tuple whose `)` is right
+     * before $end. A call that counts something gives a number, a subquery
+     * holds no column that is compared, and a `Key (token)=(…)` is read by
+     * {@see redactKeyDetails()}.
+     *
+     * @return array{0: string, 1: bool}|null
+     *
+     * @throws UnexpectedValueException when PCRE gives up
+     */
+    private function sensitiveCallBefore(string $text, int $end, ?string $signs): ?array
+    {
+        // Read backwards, so the bracket that is open last comes first.
+        $before = strrev(mb_substr($text, max(0, $end - self::COLUMN_REACH), min($end, self::COLUMN_REACH), '8bit'));
+        $brackets = Pcre::matchAt('/(*NO_START_OPT)\G(\)(?:[^()]++|(?1))*+\()/', $before, 0);
+
+        if ($brackets === '') {
+            return null;
         }
 
-        $before = $this->blanksBefore($text, $start);
+        $content = mb_substr(strrev($brackets), 1, -1, '8bit');
+        $start = $end - mb_strlen($brackets, '8bit');
+        $nameEnd = $this->blanksBefore($text, $start);
+        $nameStart = $this->wordStart($text, $nameEnd);
+        $name = mb_strtolower(mb_substr($text, $nameStart, $nameEnd - $nameStart, '8bit'), '8bit');
 
-        if ($before > 0 && str_contains('("\'&|!', $text[$before - 1])) {
-            return $column;
+        if (Pcre::matchAt('/(*NO_START_OPT)\G\s*+select\b/i', $content, 0) !== ''
+            || Pcre::matchAt('/\G(?:count|sum|avg|key|\w*length)$/D', $name, 0) !== ''
+            || (! in_array($name, self::CONDITION_WORDS, true) && ! $this->isBehindCondition($text, $nameStart, $signs))) {
+            return null;
+        }
+
+        $column = array_find(Pcre::matchAll('/\w++(?!\s*+\()/', $content)[0], $this->names->matches(...));
+
+        return $column === null ? null : [$column, false];
+    }
+
+    /**
+     * Whether what starts at $offset is right behind a word of a condition or
+     * one of $signs, as {@see sensitiveColumnBefore()} asks it of a bare name.
+     */
+    private function isBehindCondition(string $text, int $offset, ?string $signs): bool
+    {
+        $before = $this->blanksBefore($text, $offset);
+
+        while ($signs !== null && $before > 0 && $text[$before - 1] === '(') {
+            $before = $this->blanksBefore($text, $before - 1);
+        }
+
+        if ($before > 0 && str_contains($signs ?? '("\'&|!', $text[$before - 1])) {
+            return true;
         }
 
         $wordStart = $this->wordStart($text, $before);
-        $word = mb_strtolower(mb_substr($text, $wordStart, $before - $wordStart, '8bit'), '8bit');
 
-        return in_array($word, self::CONDITION_WORDS, true) ? $column : null;
+        return in_array(mb_strtolower(mb_substr($text, $wordStart, $before - $wordStart, '8bit'), '8bit'), self::CONDITION_WORDS, true);
+    }
+
+    /**
+     * Whether the name at $offset, behind its opening quote, is no column but
+     * the value of an attribute (`type="password">`) or the variable of a
+     * subscript (`$used[$token] < 5`). $comparison is where the comparison
+     * starts.
+     */
+    private function isCodeInQuotes(string $text, int $offset, int $comparison): bool
+    {
+        $quote = $text[$comparison - 1];
+
+        if (($quote === '"' && $text[$comparison] === '>') || ($offset > 0 && $text[$offset - 1] === '$')) {
+            return true;
+        }
+
+        while ($offset > 0 && str_contains('"\\', $text[$offset - 1])) {
+            $offset--;
+        }
+
+        return $offset > 0 && $text[$offset - 1] === '=';
+    }
+
+    /**
+     * Where the list of values at $offset ends outside source: at the `)`
+     * that is followed by what ends one, or else at the first one, unless a
+     * loose one comes later. $state is null for the first list of a text and
+     * keeps what does not have to be looked for again for the next one.
+     *
+     * @param  array{endsAhead: bool, loose: int}|null  $state
+     *
+     * @param-out array{endsAhead: bool, loose: int}  $state
+     *
+     * @throws UnexpectedValueException when PCRE gives up
+     */
+    private function listEnd(string $text, int $offset, ?array &$state): int
+    {
+        $state ??= ['endsAhead' => true, 'loose' => $this->lastLooseBracket($text)];
+        $end = $state['endsAhead'] ? $this->conditionEnd($text, $offset) : null;
+        $state['endsAhead'] = $end !== null;
+
+        return max($end ?? $offset + strcspn($text, ')', $offset), $state['loose']);
     }
 
     /**
@@ -600,14 +935,14 @@ final class SecretSqlRedactor
     }
 
     /**
-     * Whether the `in` list of $column holds only placeholders, which in
-     * source have any name, or in source a variable.
+     * Whether the list of $column, a list of lists behind a tuple, holds only
+     * placeholders, which in source have any name, or in source a variable.
      *
      * @throws UnexpectedValueException when PCRE gives up
      */
     private function holdsNoValue(string $list, string $column, bool $readsCode): bool
     {
-        $list = mb_trim($list, " \t\r\n", '8bit');
+        $list = mb_trim(strtr($list, '()', '  '), " \t\r\n", '8bit');
 
         if ($list === '') {
             return true;
