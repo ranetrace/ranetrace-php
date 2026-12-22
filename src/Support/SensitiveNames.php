@@ -22,14 +22,21 @@ final readonly class SensitiveNames
      * @param  list<string>  $fragments  The sensitive key fragments, lower case.
      */
     public function __construct(
-        private array $fragments,
+        public array $fragments,
     ) {}
 
     public function matches(string $name): bool
     {
         $name = mb_strtolower($name, encoding: 'UTF-8');
 
-        return array_any($this->fragments, static fn (string $fragment): bool => str_contains($name, $fragment));
+        // A plain loop, since this runs for every key of captured data.
+        foreach ($this->fragments as $fragment) {
+            if (str_contains($name, $fragment)) {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     /**

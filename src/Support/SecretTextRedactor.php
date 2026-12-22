@@ -572,19 +572,13 @@ final class SecretTextRedactor
      */
     private bool $scrubbingComment = false;
 
-    private readonly SensitiveNames $names;
-
     private readonly SecretSqlRedactor $sql;
 
     private readonly SecretMarkupRedactor $markup;
 
-    /**
-     * @param  list<string>  $fragments  The sensitive key fragments, lower case.
-     */
     public function __construct(
-        private readonly array $fragments,
+        private readonly SensitiveNames $names,
     ) {
-        $this->names = new SensitiveNames($fragments);
         $this->sql = new SecretSqlRedactor($this->names);
         $this->markup = new SecretMarkupRedactor($this->names);
     }
@@ -1148,7 +1142,7 @@ final class SecretTextRedactor
     {
         $alternation = implode('|', array_map(
             static fn (string $fragment): string => preg_quote($fragment, '/'),
-            $this->fragments
+            $this->names->fragments
         ));
 
         return [

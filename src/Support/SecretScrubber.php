@@ -123,7 +123,7 @@ final class SecretScrubber implements Scrubber
      * Built-in fragments merged with the user-configured extensions, resolved
      * once per instance.
      *
-     * @var array<int, string>|null
+     * @var list<string>|null
      */
     private ?array $fragments = null;
 
@@ -162,7 +162,7 @@ final class SecretScrubber implements Scrubber
             return $data;
         }
 
-        return $this->scrubArray($data, $this->sensitiveFragments());
+        return $this->scrubArray($data);
     }
 
     /**
@@ -262,15 +262,9 @@ final class SecretScrubber implements Scrubber
      */
     public function isSensitiveRouteParameter(string $name, ?string $bindingField = null): bool
     {
-        $fragments = [...$this->sensitiveFragments(), ...self::ROUTE_PARAMETER_KEYS];
+        $names = new SensitiveNames([...$this->sensitiveFragments(), ...self::ROUTE_PARAMETER_KEYS]);
 
-        if ($this->isSensitive($name, $fragments)) {
-            return true;
-        }
-
-        return $bindingField !== null
-            && $bindingField !== ''
-            && $this->isSensitive($bindingField, $fragments);
+        return $names->matches($name) || $names->matches($bindingField ?? '');
     }
 
     /**
@@ -578,13 +572,12 @@ final class SecretScrubber implements Scrubber
 
     /**
      * @param  array<array-key, mixed>  $data
-     * @param  array<int, string>  $fragments
      * @return array<array-key, mixed>
      */
-    private function scrubArray(array $data, array $fragments): array
+    private function scrubArray(array $data): array
     {
         foreach ($data as $key => $value) {
-            if (is_string($key) && $this->isSensitive($key, $fragments)) {
+            if (is_string($key) && $this->names()->matches($key)) {
                 if ($this->names()->isTokenCount($key, $value)) {
                     continue;
                 }
@@ -597,7 +590,7 @@ final class SecretScrubber implements Scrubber
             }
 
             if (is_array($value)) {
-                $data[$key] = $this->scrubArray($value, $fragments);
+                $data[$key] = $this->scrubArray($value);
             }
         }
 
@@ -869,22 +862,6 @@ final class SecretScrubber implements Scrubber
         return is_array($resolved) ? $resolved : [];
     }
 
-    /**
-     * @param  array<int, string>  $fragments
-     */
-    private function isSensitive(string $key, array $fragments): bool
-    {
-        $haystack = mb_strtolower($key, encoding: 'UTF-8');
-
-        foreach ($fragments as $fragment) {
-            if (str_contains($haystack, $fragment)) {
-                return true;
-            }
-        }
-
-        return false;
-    }
-
     private function names(): SensitiveNames
     {
         return $this->names ??= new SensitiveNames($this->sensitiveFragments());
@@ -892,11 +869,11 @@ final class SecretScrubber implements Scrubber
 
     private function textRedactor(): SecretTextRedactor
     {
-        return $this->textRedactor ??= new SecretTextRedactor($this->sensitiveFragments());
+        return $this->textRedactor ??= new SecretTextRedactor($this->names());
     }
 
     /**
-     * @return array<int, string>
+     * @return list<string>
      */
     private function sensitiveFragments(): array
     {
