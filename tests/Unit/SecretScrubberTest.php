@@ -1260,6 +1260,14 @@ test('the list behind a sensitive column and in is redacted', function (string $
     'followed by something else' => ['`token` in (abc) was refused', '`token` in ([REDACTED]) was refused'],
     'placeholders' => ['where `token` in (?, ?)', 'where `token` in (?, ?)'],
     'a subquery' => ["where `token` in (select `id` from `x` where `secret` in ('a'))", 'where `token` in (select `id` from `x` where `secret` in ([REDACTED]))'],
+    'behind not' => ['where not token in (abc) and 1', 'where not token in ([REDACTED]) and 1'],
+    'behind having' => ['group by token having token in (abc, d)ef) limit 1', 'group by token having token in ([REDACTED]) limit 1'],
+    'behind when' => ['select CASE WHEN token IN (abc, d)ef) THEN 1 else 2 end', 'select CASE WHEN token IN ([REDACTED]) THEN 1 else 2 end'],
+    'behind xor' => ['where a = 1 XOR token in (abc)', 'where a = 1 XOR token in ([REDACTED])'],
+    'behind a sign' => ['where a = 1 && token in (abc) || !token in (def)', 'where a = 1 && token in ([REDACTED]) || !token in ([REDACTED])'],
+    'as a column' => ['select token in (abc) as found, 1 from t', 'select token in ([REDACTED]) as found, 1 from t'],
+    'as an order' => ['order by token not in (abc) desc', 'order by token not in ([REDACTED]) desc'],
+    'behind binary' => ['where binary token in (abc)', 'where binary token in ([REDACTED])'],
     'prose' => ['Unexpected token in (line 12)', 'Unexpected token in (line 12)'],
 ]);
 

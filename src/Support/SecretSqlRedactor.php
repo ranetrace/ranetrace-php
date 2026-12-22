@@ -72,7 +72,13 @@ final class SecretSqlRedactor
     private const string INSERT_END = '$|;\s*+(?:$|select\b)|returning\b|(?:as\s++\S++\s++)?+on\s++(?:duplicate|conflict)\b|'.self::TEXT_AFTER;
 
     /** What follows the `)` of an `in` list, as {@see INSERT_END} does. */
-    private const string CONDITION_END = '$|;|(?:and|or|order|group|having|limit|offset|union|for|returning|on|fetch)\b|\\\\?["\'`](?:$|[\s,;.)\]}])|'.self::TEXT_AFTER;
+    private const string CONDITION_END = '$|;|&&|\|\||(?:and|or|order|group|having|limit|offset|union|for|returning|on|fetch|xor|then|else|end|as|asc|desc)\b|\\\\?["\'`](?:$|[\s,;.)\]}])|'.self::TEXT_AFTER;
+
+    /**
+     * The words a condition, or a column that is one, can come right after in
+     * a statement.
+     */
+    private const array CONDITION_WORDS = ['where', 'and', 'or', 'xor', 'on', 'not', 'having', 'when', 'then', 'else', 'select', 'distinct', 'by', 'binary'];
 
     /**
      * What an exception's text goes on with after the message: the place it
@@ -492,8 +498,8 @@ final class SecretSqlRedactor
     /**
      * The sensitive column the `in` at $offset follows, or null when it
      * follows none: a name in the quotes a database puts around one, or a bare
-     * one right behind a word of a condition, a bracket or the quote a
-     * condition starts with, since `token in (` is ordinary prose as well.
+     * one right behind a word or a sign of a condition, a bracket or the quote
+     * a condition starts with, since `token in (` is ordinary prose as well.
      */
     private function sensitiveColumnBefore(string $text, int $offset): ?string
     {
@@ -526,14 +532,14 @@ final class SecretSqlRedactor
 
         $before = $this->blanksBefore($text, $start);
 
-        if ($before > 0 && str_contains('("\'', $text[$before - 1])) {
+        if ($before > 0 && str_contains('("\'&|!', $text[$before - 1])) {
             return $column;
         }
 
         $wordStart = $this->wordStart($text, $before);
         $word = mb_strtolower(mb_substr($text, $wordStart, $before - $wordStart, '8bit'), '8bit');
 
-        return in_array($word, ['where', 'and', 'or', 'on'], true) ? $column : null;
+        return in_array($word, self::CONDITION_WORDS, true) ? $column : null;
     }
 
     /**
