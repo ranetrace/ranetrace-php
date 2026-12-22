@@ -667,6 +667,51 @@ test('it reports a fatal error the process died on, which no exception handler e
         ->and($payload['line'])->toBe(88);
 });
 
+/**
+ * PHP hands over the stack of a fatal from 8.5 on, and only while
+ * `fatal_error_backtraces` is on. The stack at the time of reporting is the
+ * SDK's own shutdown function, which says nothing about the crash.
+ */
+test('a fatal error PHP gives no stack for is sent without one', function (): void {
+    $buffer = new ArrayBuffer;
+    $reporter = errorReporter($buffer);
+    $reporter->setServerContext([], isConsole: true);
+
+    $reporter->reportFatalError(['type' => E_ERROR, 'message' => 'Maximum execution time of 30 seconds exceeded', 'file' => '/app/src/Importer.php', 'line' => 88]);
+
+    $payload = $buffer->payloads('errors')[0];
+
+    expect(array_keys($payload))->toBe(errorPayloadKeys())
+        ->and($payload['trace'])->toBe('')
+        ->and($payload['frames'])->toBeNull()
+        ->and($payload['frames_omitted'])->toBeNull();
+});
+
+test('a fatal error is sent with the stack PHP gives for it, without the argument values', function (): void {
+    $buffer = new ArrayBuffer;
+    $reporter = errorReporter($buffer, ['project_root' => '/app']);
+    $reporter->setServerContext([], isConsole: true);
+
+    $reporter->reportFatalError([
+        'type' => E_ERROR,
+        'message' => 'Maximum execution time of 30 seconds exceeded',
+        'file' => '/app/src/Importer.php',
+        'line' => 88,
+        'trace' => [
+            ['file' => '/app/src/Importer.php', 'line' => 40, 'function' => 'connect', 'class' => 'App\\Importer', 'type' => '->', 'object' => new stdClass, 'args' => ['live-credential']],
+            ['file' => '/app/public/index.php', 'line' => 12, 'function' => 'run', 'class' => 'App\\Importer', 'type' => '::', 'args' => [42]],
+        ],
+    ]);
+
+    $payload = $buffer->payloads('errors')[0];
+
+    expect($payload['trace'])->toBe("#0 src/Importer.php(40): App\\Importer->connect()\n#1 public/index.php(12): App\\Importer::run()\n#2 {main}")
+        ->and(array_column($payload['frames'], 'function'))->toBe(['connect', 'run'])
+        ->and(array_column($payload['frames'], 'file'))->toBe(['src/Importer.php', 'public/index.php'])
+        ->and($payload['frames_omitted'])->toBe(0)
+        ->and(json_encode($payload))->not->toContain('live-credential');
+});
+
 test('it leaves non-fatal errors and a clean shutdown alone', function (?array $error): void {
     $buffer = new ArrayBuffer;
     $reporter = errorReporter($buffer);
