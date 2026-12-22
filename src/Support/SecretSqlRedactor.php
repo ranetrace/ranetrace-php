@@ -41,7 +41,7 @@ final class SecretSqlRedactor
      * What follows the last `)` of an insert's values, brackets of the text
      * around the statement included.
      */
-    private const string INSERT_END = '$|;\s*+(?:$|select\b)|returning\b|on\s++(?:duplicate|conflict)\b|'.self::TEXT_AFTER;
+    private const string INSERT_END = '$|;\s*+(?:$|select\b)|returning\b|(?:as\s++\S++\s++)?+on\s++(?:duplicate|conflict)\b|'.self::TEXT_AFTER;
 
     /** What follows the `)` of an `in` list, as {@see INSERT_END} does. */
     private const string CONDITION_END = '$|;|(?:and|or|order|group|having|limit|offset|union|for|returning|on|fetch)\b|\\\\?["\'`](?:$|[\s,;.)\]}])|'.self::TEXT_AFTER;
@@ -79,10 +79,13 @@ final class SecretSqlRedactor
             $valuesStart = $start + mb_strlen($statement, '8bit');
             $columns = array_map(static fn (string $column): string => mb_trim($column, " \t\r\n\"'`[]\\", '8bit'), explode(',', $matches[1][0]));
 
+            // Rows of placeholders hold nothing, whatever the text goes on with.
+            $valuesStart += mb_strlen($this->matchAt('/(*NO_START_OPT)\G(?:\((?:\s*+(?:\?|\$\d{1,3}+)\s*+,?+)++\)\s*+(?:,\s*+)?+)++/', $text, $valuesStart), '8bit');
+
             $redacted .= mb_substr($text, $offset, $valuesStart - $offset, '8bit');
             $offset = $valuesStart;
 
-            if (array_any($columns, $this->names->matches(...))) {
+            if (($text[$offset] ?? '') === '(' && array_any($columns, $this->names->matches(...))) {
                 [$values, $offset] = $this->redactRows($text, $valuesStart, $columns, $this->quoteBefore($text, $start), $readsCode);
                 $redacted .= $values;
             }

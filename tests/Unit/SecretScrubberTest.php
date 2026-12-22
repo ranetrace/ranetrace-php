@@ -287,6 +287,7 @@ test('it keeps a token count in text and in source', function (string $text): vo
     'an environment name' => ['MAX_TOKENS=4096'],
     'a header' => ['x-ratelimit-remaining-tokens: 149984'],
     'a named count' => ['token_count=7 usage.tokenCount=8'],
+    'a number with separators' => ["'max_tokens' => 128_000,"],
     'a comparison and a fallback' => ['if ($maxTokens === 4096 || ($outputTokens ?? 1024)) {'],
 ]);
 
@@ -899,6 +900,14 @@ test('the value of a sensitive column in an insert is redacted by its position',
     'several rows' => [
         'insert ignore into `users` (`password`, `email`) values (S3cr3t, a@b.test), (0th3r, c@d.test) on duplicate key update `email` = values(`email`)',
         'insert ignore into `users` (`password`, `email`) values ([REDACTED], a@b.test), ([REDACTED], c@d.test) on duplicate key update `email` = values(`email`)',
+    ],
+    'an upsert with an alias' => [
+        'insert into `users` (`email`, `password`) values (a@b.test, S3cr3t) as `laravel_upsert_alias` on duplicate key update `email` = 1',
+        'insert into `users` (`email`, `password`) values (a@b.test, [REDACTED]) as `laravel_upsert_alias` on duplicate key update `email` = 1',
+    ],
+    'placeholders, with other text after them' => [
+        'insert into `users` (`email`, `password`) values (?, ?), (?, ?) took 5 ms',
+        'insert into `users` (`email`, `password`) values (?, ?), (?, ?) took 5 ms',
     ],
     'quoted values, one with a comma and a bracket' => [
         "INSERT INTO users (name, password, city) VALUES ('Bob, (Jr)', 'S3''cr,3t)', 'Oss');",

@@ -801,7 +801,7 @@ final class SecretTextRedactor
      * The token count at $offset and the offset just past it, when $anchor is
      * the key and separator of one, or null. See {@see SensitiveNames::isTokenCount()}. The
      * number has to end where a value does, or at the punctuation that ends a
-     * sentence, so `4096abc` and `4096.abc` are not one.
+     * sentence, so `4096abc` and `4096.abc` are not one. `128_000` is how source writes it.
      *
      * @return array{0: string, 1: int, 2: null}|null
      *
@@ -816,7 +816,7 @@ final class SecretTextRedactor
             return null;
         }
 
-        $count = $this->matchAt('/\G'.SensitiveNames::COUNT.'(?=[\s"\',;&)\]}]|[.:!?](?:\s|$)|$)/', $text, $offset);
+        $count = $this->matchAt('/\G(?:'.SensitiveNames::COUNT.'|[1-9]\d{0,2}+(?:_\d{3}){1,3}+)(?=[\s"\',;&)\]}]|[.:!?](?:\s|$)|$)/', $text, $offset);
 
         return $count === '' ? null : [$count, $offset + mb_strlen($count, '8bit'), null];
     }
