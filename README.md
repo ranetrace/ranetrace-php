@@ -18,7 +18,7 @@ Using Laravel? Install [ranetrace/ranetrace-laravel](https://github.com/ranetrac
 | Errors: uncaught exceptions, fatal errors and the exceptions you report, with stack frames and the source lines around them | On | `RANETRACE_ERRORS_ENABLED` | [PHP error tracking](https://ranetrace.com/docs/php-error-tracking) |
 | Events: the moments that matter to you, such as a sale or a sign-up | On | `RANETRACE_EVENTS_ENABLED` | [PHP event tracking](https://ranetrace.com/docs/php-event-tracking) |
 | Logs: a Monolog handler for your own logger, `notice` and up | Off | `RANETRACE_LOGGING_ENABLED` | [PHP centralized logging](https://ranetrace.com/docs/php-centralized-logging) |
-| JavaScript errors: the errors in your visitors' browsers, with breadcrumbs, through a relay you mount | Off | `RANETRACE_JAVASCRIPT_ERRORS_ENABLED` | [PHP JavaScript errors](https://ranetrace.com/docs/php-javascript-errors) |
+| JavaScript errors: the errors in your visitors' browsers, with breadcrumbs, through a relay you mount | Off | `RANETRACE_JAVASCRIPT_ERRORS_ENABLED` | [JavaScript error tracking with the PHP SDK](https://ranetrace.com/docs/php-javascript-errors) |
 
 Nothing is captured until `RANETRACE_KEY` is set. `RANETRACE_ENABLED` is the master switch over every feature and defaults to `true`. Every setting can be passed to `Ranetrace::init()` as a config key. Each key falls back to its `RANETRACE_*` environment variable, then to its default, apart from `user_resolver` and `javascript_errors.ignored_errors`, which are set in code only.
 
