@@ -91,6 +91,50 @@ test('the text of an exception that was made a string before it was logged is sc
 });
 
 /**
+ * PHP's text of an exception holds the arguments of every call in its trace.
+ * `Log::error($exception)` hands over that text as the message.
+ */
+test('an exception in a log record brings no values passed to functions', function (): void {
+    $previous = ini_set('zend.exception_ignore_args', '0');
+
+    try {
+        (static function (string $pin): void {
+            try {
+                (static fn (string $code) => throw new LogicException('Wrong code'))($pin);
+            } catch (LogicException $exception) {
+                throw new RuntimeException('Login failed', 0, $exception);
+            }
+        })('hunter2');
+    } catch (RuntimeException $exception) {
+        $ownForm = new class($exception) extends RuntimeException
+        {
+            public function __construct(Throwable $previous)
+            {
+                parent::__construct('Own form', 0, $previous);
+            }
+
+            /** @return array<string, mixed> */
+            public function toArray(): array
+            {
+                return ['trace' => $this->getPrevious()?->getTraceAsString()];
+            }
+        };
+
+        $item = logItem(['exception' => $exception, 'errors' => [$ownForm]], ['last' => $exception], message: (string) $exception);
+    } finally {
+        ini_set('zend.exception_ignore_args', (string) $previous);
+    }
+
+    expect((string) $exception)->toContain("('hunter2')")
+        ->and((string) json_encode($item))->not->toContain('hunter2')
+        ->and($item['message'])->toStartWith('LogicException: Wrong code in ')
+        ->and($item['message'])->toContain("\n\nNext RuntimeException: Login failed in ")
+        ->and($item['context']['exception'])->toBe($item['message'])
+        ->and($item['context']['errors'][0]['trace'])->toStartWith('#0 ')
+        ->and($item['extra']['last'])->toBe($item['message']);
+});
+
+/**
  * A failed job is logged with its exception, and the string form of an
  * exception holds its message, its trace and those of every exception before
  * it.

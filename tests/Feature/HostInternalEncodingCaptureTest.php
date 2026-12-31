@@ -15,8 +15,8 @@ use Ranetrace\Php\Tests\Doubles\FakeHttpClient;
 
 /**
  * One item of each type, captured and sent while the host's internal encoding
- * is $encoding, without the fields that differ from run to run: the ids, the
- * times, and the text trace, which spells out this function's argument.
+ * is $encoding, without the fields that differ from run to run: the ids and
+ * the times.
  *
  * @return array<string, list<array<string, mixed>>>
  */
@@ -62,7 +62,7 @@ function itemsCapturedUnder(string $encoding): array
     foreach (array_keys($http->requests) as $index) {
         foreach ($http->payload($index) as $type => $sent) {
             foreach ($sent as $item) {
-                unset($item['id'], $item['timestamp'], $item['time'], $item['trace']);
+                unset($item['id'], $item['timestamp'], $item['time']);
                 $items[$type][] = $item;
             }
         }

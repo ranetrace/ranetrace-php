@@ -17,6 +17,7 @@ use Ranetrace\Php\Support\Scrubber;
 use Ranetrace\Php\Support\SecretScrubber;
 use Ranetrace\Php\Support\SensitiveNames;
 use Ranetrace\Php\Support\StringLimit;
+use Ranetrace\Php\Support\TraceText;
 use Ranetrace\Php\Support\UserId;
 use Ranetrace\Php\Support\UserResolver;
 use Ranetrace\Php\Support\Utf8;
@@ -54,9 +55,9 @@ use Throwable;
  * previous exception is part of its item and carries no id of its own.
  *
  * `frames` is the trace as structured frames, `previous` the chain of previous
- * exceptions, nearest first. A frame never carries `args`: the trace's `args`
- * key is not read at all, because with `zend.exception_ignore_args` off a
- * frame's arguments are live values, objects holding credentials among them.
+ * exceptions, nearest first. Neither a frame nor the text in `trace` carries
+ * the values a function was called with ({@see TraceText}): they are live
+ * values, objects holding credentials among them.
  * What a frame does carry is a few scrubbed source lines when it is in the
  * application's own code, so source lines leave the host by default; the
  * `errors.capture_source` switch turns every source line off, the item's
@@ -99,6 +100,14 @@ final class PayloadBuilder
     private const int MAX_MESSAGE_LENGTH = 10_000;
 
     private const int MAX_TRACE_LENGTH = 5_000;
+
+    /**
+     * How many frames of a trace are written as text. A line of it takes more
+     * than ten characters, so this many always fill {@see MAX_TRACE_LENGTH}.
+     * A recursion that ran out of stack leaves tens of thousands of frames,
+     * and a copy of them all can take the memory the report needs.
+     */
+    private const int MAX_TRACE_TEXT_FRAMES = 500;
 
     private const int MAX_FILE_PATH_LENGTH = 500;
 
@@ -295,8 +304,8 @@ final class PayloadBuilder
         // The message and the trace are secret-scrubbed BEFORE truncation, so a
         // secret cannot survive by being split across the length boundary. An
         // exception message can embed key=value secrets (PDO connection
-        // strings, "invalid api_key=…"), and getTraceAsString() can carry them
-        // in argument values.
+        // strings, "invalid api_key=…"), and the trace names files, and
+        // classes and functions the host can declare at runtime.
         return [
             'id' => Uuid::v4(),
             'message' => StringLimit::cutWithSuffix($this->freeText($throwable->getMessage()), self::MAX_MESSAGE_LENGTH),
@@ -304,7 +313,7 @@ final class PayloadBuilder
             'line' => $line,
             'type' => (string) $this->codeName($throwable::class, self::MAX_TYPE_LENGTH),
             'environment' => EnvironmentName::fromConfig($this->config->get('environment'), $this->log),
-            'trace' => StringLimit::cutWithSuffix($this->freeText($throwable->getTraceAsString()), self::MAX_TRACE_LENGTH),
+            'trace' => StringLimit::cutWithSuffix($this->freeText(TraceText::of($throwable, self::MAX_TRACE_TEXT_FRAMES)), self::MAX_TRACE_LENGTH),
             'headers' => $isConsole ? null : $this->headers($context),
             'context' => $source,
             'highlight_line' => $highlightLine,
@@ -1169,15 +1178,15 @@ final class PayloadBuilder
 
     /**
      * A free-form text from the throwable or the host as it may leave: the
-     * project root taken off the paths in it, made valid UTF-8, then
-     * secret-scrubbed. The root goes first, from the text as it was written,
-     * so a root holding invalid bytes still matches the text that shares them,
-     * and nothing the scrubber puts in can come between the root and the path
-     * under it.
+     * arguments taken out of a trace PHP wrote into it, the project root taken
+     * off the paths in it, made valid UTF-8, then secret-scrubbed. The root
+     * goes before the repair, so a root holding invalid bytes still matches
+     * the text that shares them, and before the scrub, so nothing the scrubber
+     * puts in can come between the root and the path under it.
      */
     private function freeText(string $text): string
     {
-        return $this->scrubber->scrubString(Utf8::repair($this->projectRoot->strip($text)));
+        return $this->scrubber->scrubString(Utf8::repair($this->projectRoot->strip(TraceText::withoutArguments($text))));
     }
 
     private function nameConfig(string $dotKey, int $maxLength): ?string

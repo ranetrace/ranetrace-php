@@ -7,6 +7,7 @@ use Ranetrace\Php\Errors\FrameMapper;
 use Ranetrace\Php\Errors\PayloadBuilder;
 use Ranetrace\Php\Errors\SourceReader;
 use Ranetrace\Php\Support\StringLimit;
+use Ranetrace\Php\Tests\Contract\DescriptorValidator;
 
 /**
  * The structured frames, their source lines and the previous-exception chain,
@@ -185,6 +186,78 @@ test('no argument value or args key reaches the payload, even when an argument h
     } finally {
         ini_set('zend.exception_ignore_args', (string) $previous);
     }
+});
+
+/**
+ * PHP writes the arguments of each call into its own text of a trace, and
+ * into its text of an exception, which a message can hold. The value is
+ * spelled backwards here, because the source lines of this file are sent.
+ */
+test('no text of an error holds the values passed to functions', function (): void {
+    $previous = ini_set('zend.exception_ignore_args', '0');
+
+    try {
+        $root = frameProject();
+        $login = require writeProjectFile($root, 'app/Login.php', <<<'PHP'
+            <?php
+
+            return static function (string $pin): void {
+                try {
+                    (static fn (string $code) => throw new LogicException('Wrong code'))($pin);
+                } catch (LogicException $exception) {
+                    throw new class('Login failed: '.$exception, 0, new RuntimeException('Wrapped '.$exception, 0, $exception)) extends RuntimeException
+                    {
+                        public function context(): array
+                        {
+                            return ['cause' => $this->getPrevious()];
+                        }
+                    };
+                }
+            };
+
+            PHP);
+
+        try {
+            $login(strrev('2retnuh'));
+        } catch (RuntimeException $exception) {
+            $payload = framePayload(frameBuilder($root), $exception);
+        }
+
+        expect($exception->getTraceAsString())->toContain("('".strrev('2retnuh')."')")
+            ->and($payload['trace'])->toContain('::{closure:app/Login.php:3}()')
+            ->and($payload['message'])->toStartWith("Login failed: LogicException: Wrong code in app/Login.php:5\nStack trace:\n#0 app/Login.php(5): ")
+            ->and($payload['previous'][0]['message'])->toContain('#0 app/Login.php(5): ')
+            ->and($payload['exception_context']['cause'])->toStartWith('LogicException: Wrong code in app/Login.php:5')
+            ->and((string) json_encode($payload))->not->toContain(strrev('2retnuh'));
+    } finally {
+        ini_set('zend.exception_ignore_args', (string) $previous);
+    }
+});
+
+/**
+ * The text is cut at 5,000 characters, so it is made from the first frames
+ * only, and what is left of it must not show that.
+ */
+test('the text of a very long trace is the start of the whole text', function (): void {
+    $exception = new RuntimeException('Too deep');
+    $deepTrace = array_fill(0, 2_000, ['file' => '/a', 'line' => 1, 'function' => 'f', 'args' => ['hunter2']]);
+    (new ReflectionProperty(Exception::class, 'trace'))->setValue($exception, $deepTrace);
+    $whole = implode("\n", array_map(static fn (int $position): string => "#{$position} /a(1): f()", array_keys($deepTrace)));
+
+    expect(framePayload(errorBuilder(), $exception)['trace'])->toBe(StringLimit::cutWithSuffix($whole, 5_000));
+});
+
+test('a trace with an anonymous class and a file name in another encoding is sent as text the backend takes', function (): void {
+    $exception = new RuntimeException('Rebuilt');
+    (new ReflectionProperty(Exception::class, 'trace'))->setValue($exception, [
+        ['file' => "/srv/app/caf\xE9.php", 'line' => 3, 'function' => 'run', 'class' => "class@anonymous\0/srv/app/a.php:3$0", 'type' => '->', 'args' => [strrev('2retnuh')."\xE9"]],
+    ]);
+
+    $payload = framePayload(errorBuilder(['project_root' => '/srv/app']), $exception);
+
+    expect($payload['trace'])->toBe("#0 caf\u{FFFD}.php(3): class@anonymous->run()\n#1 {main}")
+        ->and(json_encode($payload, JSON_THROW_ON_ERROR))->not->toContain(strrev('2retnuh'))
+        ->and(DescriptorValidator::violationsOfEmitted('errors', $payload))->toBe([]);
 });
 
 test('a vendor frame is recognised with forward and back slashes on either side', function (string $root, string $file, bool $isVendor): void {
@@ -376,10 +449,8 @@ test('a previous exception message is scrubbed and capped like the item message'
 /**
  * A notification channel wraps the exception of its HTTP client, whose
  * message holds the request URL, and the path of a Telegram Bot API URL
- * holds the bot token. With `zend.exception_ignore_args` off the URL is an
- * argument in the text trace as well, as much of it as
- * `zend.exception_string_param_max_len` lets through: 15 characters by
- * default, none with PHP's production settings, and the whole URL here.
+ * holds the bot token. The URL is an argument of the call as well, which PHP
+ * keeps whole here.
  */
 test('a telegram bot token in a request url reaches no part of the report', function (): void {
     $previous = ini_set('zend.exception_ignore_args', '0');
@@ -407,7 +478,7 @@ test('a telegram bot token in a request url reaches no part of the report', func
 
         expect($payload['message'])->toBe('The communication with Telegram failed. `Client error: `POST https://api.telegram.org/bot[REDACTED]/sendMessage` resulted in a `401 Unauthorized` response`')
             ->and($payload['previous'][0]['message'])->toBe('cURL error 28: Operation timed out for https://api.telegram.org/bot[REDACTED]/sendMessage')
-            ->and($payload['trace'])->toContain("('https://api.telegram.org/bot[REDACTED]/sendMessage')")
+            ->and($payload['trace'])->toContain('::{closure:app/Notify.php:3}()')
             ->and((string) json_encode($payload))->not->toContain($secret);
     } finally {
         ini_set('zend.exception_ignore_args', (string) $previous);

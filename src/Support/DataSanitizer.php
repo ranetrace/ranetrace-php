@@ -73,8 +73,9 @@ final class DataSanitizer
      * keeps what it has, gets one marker in place of its next value and loses
      * the rest. An object that is not opened yet is replaced by the marker.
      *
-     * $scrubText is called with every string a throwable turns into. The text
-     * of one holds its message, where a secret stands in the middle of a
+     * A trace in what a throwable turns into has no arguments in it, see
+     * {@see TraceText}. $scrubText is then called with every string of it. The
+     * text of one holds its message, where a secret stands in the middle of a
      * sentence or a statement, and once it is a string like any other nothing
      * says so.
      *
@@ -105,7 +106,15 @@ final class DataSanitizer
         if (is_object($data)) {
             $sanitized = self::sanitizeObject($data, $depth, $valuesLeft, $scrubText);
 
-            return $data instanceof Throwable && $scrubText !== null ? self::mapStrings($sanitized, $scrubText) : $sanitized;
+            if (! $data instanceof Throwable) {
+                return $sanitized;
+            }
+
+            return self::mapStrings($sanitized, static function (string $text) use ($data, $scrubText): string {
+                $text = TraceText::withoutArgumentsOf($data, $text);
+
+                return $scrubText === null ? $text : $scrubText($text);
+            });
         }
 
         // For resources and other non-serializable types.

@@ -204,8 +204,8 @@ final class ErrorReporter
     }
 
     /**
-     * A stack as PHP gives it, without the values the calls were made with:
-     * they can hold credentials, and the text form of a stack shows them.
+     * A stack as PHP gives it, without the values the calls were made with,
+     * which can hold credentials.
      *
      * @param  array<int, array<string, mixed>>  $trace
      * @return array<int, array<string, mixed>>

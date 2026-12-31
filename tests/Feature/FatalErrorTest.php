@@ -89,3 +89,19 @@ test('an E_USER_ERROR that the error handler of the host takes is not reported',
 
     expect($errors)->toBe([]);
 });
+
+/*
+ * PHP writes the whole text of the exception, its trace with the arguments
+ * included, into the message of the fatal error. The value is spelled
+ * backwards, because the source lines of the script are sent.
+ */
+test('an exception that no handler takes brings no values passed to functions', function (): void {
+    $errors = errorsOfDyingProcess(<<<'PHP'
+        set_exception_handler(null);
+        (static function (string $pin): void { throw new RuntimeException('Wrong code'); })(strrev('2retnuh'));
+        PHP);
+
+    expect($errors)->toHaveCount(1)
+        ->and($errors[0]['message'])->toMatch('/^Uncaught RuntimeException: Wrong code in import\.php:(\d+)\nStack trace:\n#0 import\.php\(\1\): \{closure:import\.php:\1\}\(\)\n#1 \{main\}\n  thrown$/D')
+        ->and(json_encode($errors[0]))->not->toContain('hunter2');
+});

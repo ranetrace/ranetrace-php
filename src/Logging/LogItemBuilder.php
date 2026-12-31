@@ -11,6 +11,7 @@ use Ranetrace\Php\Support\PayloadSizer;
 use Ranetrace\Php\Support\ProjectRootStripper;
 use Ranetrace\Php\Support\Scrubber;
 use Ranetrace\Php\Support\StringLimit;
+use Ranetrace\Php\Support\TraceText;
 use Ranetrace\Php\Support\Utf8;
 
 /**
@@ -32,7 +33,9 @@ use Ranetrace\Php\Support\Utf8;
  * The message and every string value of the context and the extra lose the
  * project root from the paths they name, through {@see ProjectRootStripper},
  * as an error item's free-form fields do: a logged throwable arrives as its
- * string form, which holds its file and its whole text trace.
+ * string form, which holds its file and its whole text trace. The arguments in
+ * that trace are left out, and in one that is part of the message, which is
+ * what logging a throwable as the message makes of it: see {@see TraceText}.
  */
 final class LogItemBuilder
 {
@@ -107,7 +110,7 @@ final class LogItemBuilder
 
     private function freeText(string $text): string
     {
-        return $this->scrubber->scrubString(Utf8::repair($this->projectRoot->strip($text)));
+        return $this->scrubber->scrubString(Utf8::repair($this->projectRoot->strip(TraceText::withoutArguments($text))));
     }
 
     /**

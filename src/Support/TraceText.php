@@ -1,0 +1,94 @@
+<?php
+
+declare(strict_types=1);
+
+namespace Ranetrace\Php\Support;
+
+use Exception;
+use ReflectionProperty;
+use Throwable;
+
+/**
+ * PHP's own text of a stack trace, without the values the functions in it
+ * were called with. They can hold credentials and personal data, and PHP
+ * writes them into the text unless `zend.exception_ignore_args` is on.
+ *
+ * A line reads `#0 /app/Login.php(12): App\Login->attempt()`, with nothing
+ * between the parentheses. The path given to an `include` or a `require` is
+ * an argument too, which PHP writes whatever that setting says.
+ */
+final class TraceText
+{
+    /**
+     * One line of a trace after its heading or after the line before it, up to
+     * the parenthesis its arguments start with, and the arguments. PHP escapes
+     * a line break in an argument, so they end where the line does.
+     *
+     * A closure's name can hold parentheses of its own, as in
+     * `{closure:App\Login::attempt():12}`. That of a closure in an anonymous
+     * class stops short after `@anonymous` before PHP 8.6.
+     */
+    private const string LINE = '/(\nStack trace:\n|\G(?!\A))'
+        .'(#\d++ (?>\[internal function\]: |[^\n]+?\(\d++\): )?+'
+        .'(?>[^(\n]*+(?<=@anonymous)(?=\()|[^({\n]*+\{closure:[^\n]*?:\d++\}(?::\d++\})*+(?=\()|[^(\n]*+))'
+        .'\([^\n]*+(\n|\z)/';
+
+    /**
+     * The text of the trace of $throwable, as `getTraceAsString()` gives it.
+     *
+     * PHP writes it, from the frames without their arguments, so it has the
+     * format of the PHP version that runs.
+     *
+     * @param  int|null  $maxFrames  How many frames to write, for a caller that cuts the text anyway. Null writes them all.
+     */
+    public static function of(Throwable $throwable, ?int $maxFrames = null): string
+    {
+        $frames = array_map(
+            static fn (mixed $frame): mixed => is_array($frame) ? array_diff_key($frame, ['args' => true]) : $frame,
+            array_slice($throwable->getTrace(), 0, $maxFrames),
+        );
+
+        $carrier = new Exception;
+        new ReflectionProperty(Exception::class, 'trace')->setValue($carrier, $frames);
+
+        return $carrier->getTraceAsString();
+    }
+
+    /**
+     * $text, made by or from $throwable, such as its string form, with the
+     * trace of $throwable and of every exception before it written by
+     * {@see of()}.
+     */
+    public static function withoutArgumentsOf(Throwable $throwable, string $text): string
+    {
+        $seen = [];
+
+        for ($current = $throwable; $current !== null && ! isset($seen[spl_object_id($current)]); $current = $current->getPrevious()) {
+            $seen[spl_object_id($current)] = true;
+            $text = str_replace($current->getTraceAsString(), self::of($current), $text);
+        }
+
+        return $text;
+    }
+
+    /**
+     * $text without the arguments in the traces of the exceptions that PHP
+     * wrote into it, for a text whose exception is not at hand: the message of
+     * a fatal error nobody caught, and an exception logged as the message.
+     *
+     * Only a trace under PHP's own `Stack trace:` heading is read. When it
+     * cannot be, everything after the first heading is left out.
+     */
+    public static function withoutArguments(string $text): string
+    {
+        $heading = "\nStack trace:\n";
+        $position = mb_strpos($text, $heading.'#0 ', 0, '8bit');
+
+        if ($position === false) {
+            return $text;
+        }
+
+        return preg_replace(self::LINE, '$1$2()$3', $text)
+            ?? mb_substr($text, 0, $position + mb_strlen($heading, '8bit'), '8bit');
+    }
+}

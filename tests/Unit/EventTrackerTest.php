@@ -128,6 +128,23 @@ test('it sanitizes and scrubs event properties', function (): void {
     ]);
 });
 
+test('an exception in an event property brings no values passed to functions', function (): void {
+    $previous = ini_set('zend.exception_ignore_args', '0');
+    $buffer = new ArrayBuffer;
+
+    try {
+        (static fn (string $pin) => throw new RuntimeException('Wrong code'))('hunter2');
+    } catch (RuntimeException $exception) {
+        eventTracker($buffer)->track('payment_failed', ['reason' => $exception]);
+    } finally {
+        ini_set('zend.exception_ignore_args', (string) $previous);
+    }
+
+    expect($exception->getTraceAsString())->toContain("('hunter2')")
+        ->and(firstEvent($buffer)['properties']['reason'])->toStartWith('RuntimeException: Wrong code in ')
+        ->and((string) json_encode(firstEvent($buffer)))->not->toContain('hunter2');
+});
+
 test('the message of an exception in an event property is scrubbed as text', function (): void {
     $buffer = new ArrayBuffer;
 
