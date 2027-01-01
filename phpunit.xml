@@ -24,4 +24,8 @@
             <directory>src</directory>
         </include>
     </source>
+    <php>
+        <!-- PHP's own default. php.ini-production sets 0, which leaves the text of an argument out of a trace, and then a test cannot show that the SDK removes it. -->
+        <ini name="zend.exception_string_param_max_len" value="15"/>
+    </php>
 </phpunit>
