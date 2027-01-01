@@ -20,18 +20,23 @@ use Throwable;
 final class TraceText
 {
     /**
-     * One line of a trace after its heading or after the line before it, up to
-     * the parenthesis its arguments start with, and the arguments. PHP escapes
-     * a line break in an argument, so they end where the line does.
+     * One frame of a trace, after its heading or after the frame before it: its
+     * number, what comes before the parenthesis its arguments start with, and
+     * everything up to the next frame or heading. PHP escapes a line break in
+     * an argument but not in the name of one, so the arguments can go on over
+     * several lines. A message that ends in a shortened trace is followed by
+     * the heading of the real one.
+     *
+     * A frame in which no such parenthesis is found keeps its number only.
      *
      * A closure's name can hold parentheses of its own, as in
      * `{closure:App\Login::attempt():12}`. That of a closure in an anonymous
      * class stops short after `@anonymous` before PHP 8.6.
      */
-    private const string LINE = '/(\nStack trace:\n|\G(?!\A))'
-        .'(#\d++ (?>\[internal function\]: |[^\n]+?\(\d++\): )?+'
-        .'(?>[^(\n]*+(?<=@anonymous)(?=\()|[^({\n]*+\{closure:[^\n]*?:\d++\}(?::\d++\})*+(?=\()|[^(\n]*+))'
-        .'\([^\n]*+(\n|\z)/';
+    private const string FRAME = '/(\nStack trace:\n(?=#0 )|\G(?!\A)\n)(#\d++ )(?!\{main\})'
+        .'(?:((?>\[internal function\]: |[^\n]+?\(\d++\): )?+'
+        .'(?>[^(\n]*+(?<=@anonymous)(?=\()|[^({\n]*+\{closure:[^\n]*?:\d++\}(?::\d++\})*+(?=\()|[^(\n]*+))\(|)'
+        .'[^\n]*+(?:\n(?!#\d++ |Stack trace:\n#0 )[^\n]*+)*+/';
 
     /**
      * The text of the trace of $throwable, as `getTraceAsString()` gives it.
@@ -88,7 +93,7 @@ final class TraceText
             return $text;
         }
 
-        return preg_replace(self::LINE, '$1$2()$3', $text)
+        return preg_replace(self::FRAME, '$1$2$3()', $text)
             ?? mb_substr($text, 0, $position + mb_strlen($heading, '8bit'), '8bit');
     }
 }

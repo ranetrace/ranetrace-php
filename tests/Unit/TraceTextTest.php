@@ -162,6 +162,77 @@ test('a trace no pattern can read is left out rather than sent with its argument
 });
 
 /**
+ * The string form of the exception $throw ends in, in a process where PHP
+ * keeps the arguments of a call, and what {@see TraceText} makes of it.
+ *
+ * @param  Closure(): void  $throw
+ * @return array{written: string, cleaned: string}
+ */
+function stringFormWithArguments(Closure $throw): array
+{
+    $previous = ini_set('zend.exception_ignore_args', '0');
+
+    try {
+        $throw();
+    } catch (RuntimeException $exception) {
+        return ['written' => (string) $exception, 'cleaned' => TraceText::withoutArguments((string) $exception)];
+    } finally {
+        ini_set('zend.exception_ignore_args', (string) $previous);
+    }
+
+    throw new LogicException('Nothing was thrown.');
+}
+
+test('an argument name with a line break in it does not end the cleaning', function (string $name): void {
+    $texts = stringFormWithArguments(static function () use ($name): void {
+        $login = static fn (mixed ...$values) => throw new RuntimeException('Wrong code');
+        $outer = static fn (string $pin) => $login(...[$name => 'x', 'password' => 's3cret']);
+
+        $outer('s3cret');
+    });
+
+    expect($texts['written'])->toContain("password: 's3cret'")
+        ->and($texts['cleaned'])->not->toContain('s3cret')
+        ->and($texts['cleaned'])->toMatch('/\n#0 [^\n]+\(\)\n#1 [^\n]+\(\)\n#2 [^\n]+\(\)\n/')
+        ->and($texts['cleaned'])->toEndWith('{main}');
+})->with([
+    'one line break' => ["a\nb"],
+    'an empty line' => ["a\n\nb"],
+    'a heading' => ["a\nStack trace:\nb"],
+    'a number' => ["a\n#b"],
+]);
+
+test('a message that ends in a shortened trace does not keep the real one from being cleaned', function (string $message): void {
+    $texts = stringFormWithArguments(static function () use ($message): void {
+        (static fn (string $pin) => throw new RuntimeException($message))('s3cret');
+    });
+
+    expect($texts['written'])->toContain("('s3cret')")
+        ->and($texts['cleaned'])->not->toContain('s3cret')
+        ->and($texts['cleaned'])->toStartWith('RuntimeException: Job failed')
+        ->and($texts['cleaned'])->toMatch('/\nStack trace:\n#0 '.preg_quote(__FILE__, '/').'\(\d+\): [^\n]+\{closure[^\n]+\}\(\)\n/')
+        ->and($texts['cleaned'])->toEndWith('{main}');
+})->with([
+    'in the heading' => ["Job failed: LogicException: a in /a.php:1\nStack trace:\n"],
+    'after a number' => ["Job failed: LogicException: a in /a.php:1\nStack trace:\n#0 "],
+    'in a path' => ["Job failed: LogicException: a in /a.php:1\nStack trace:\n#0 /app/Lo"],
+    'in an argument' => ["Job failed: LogicException: a in /a.php:1\nStack trace:\n#0 /app/a.php(3): login('oth"],
+    'after a line' => ["Job failed: LogicException: a in /a.php:1\nStack trace:\n#0 /app/a.php(3): login('other')"],
+    'after a line and its break' => ["Job failed: LogicException: a in /a.php:1\nStack trace:\n#0 /app/a.php(3): login('other')\n"],
+    'not at all' => ["Job failed: LogicException: a in /a.php:1\nStack trace:\n#0 /app/a.php(3): login('other')\n#1 {main}"],
+]);
+
+test('what stands after the last line of a trace is kept', function (): void {
+    expect(TraceText::withoutArguments("Boom in /a.php:1\nStack trace:\n#0 /app/a.php(3): login('s3cret')\n#1 {main}\n  thrown in /a.php on line 1\nkept('as it is')"))
+        ->toBe("Boom in /a.php:1\nStack trace:\n#0 /app/a.php(3): login()\n#1 {main}\n  thrown in /a.php on line 1\nkept('as it is')");
+});
+
+test('a line of a trace that cannot be read keeps its number only', function (): void {
+    expect(TraceText::withoutArguments("Boom in /a.php:1\nStack trace:\n#0 s3cret\n#1 /app/a.php(3): login('s3cret')\n#2 {main}"))
+        ->toBe("Boom in /a.php:1\nStack trace:\n#0 ()\n#1 /app/a.php(3): login()\n#2 {main}");
+});
+
+/**
  * Only reflection makes frames like these.
  */
 test('frames PHP itself never makes are written as PHP writes them', function (): void {
