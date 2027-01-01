@@ -202,6 +202,39 @@ test('the text of a throwable goes through the callback, and no other text does'
     expect($sanitized)->toBe(['note' => 'plain', 'list' => ['RUNTIMEEXCEPTION: BROKEN'], 'object' => '[Object: ArrayObject]']);
 });
 
+/**
+ * What an exception becomes that $make made from the value it was called with,
+ * in a process where PHP keeps the arguments of a call.
+ *
+ * @param  Closure(string): Throwable  $make
+ */
+function sanitizedExceptionWithArguments(Closure $make): mixed
+{
+    $previous = ini_set('zend.exception_ignore_args', '0');
+
+    try {
+        $exception = $make('s3cret');
+    } finally {
+        ini_set('zend.exception_ignore_args', (string) $previous);
+    }
+
+    expect($exception->getTraceAsString())->toContain("('s3cret')");
+
+    return DataSanitizer::sanitizeForSerialization($exception);
+}
+
+test('the trace of another exception in the message of an exception has no arguments', function (): void {
+    $sanitized = sanitizedExceptionWithArguments(static function (string $pin): RuntimeException {
+        $check = static fn (string $code) => new LogicException('Wrong code');
+
+        return new RuntimeException('Job failed: '.$check($pin));
+    });
+
+    expect($sanitized)->toStartWith('RuntimeException: Job failed: LogicException: Wrong code in ')
+        ->and(mb_substr_count($sanitized, "\nStack trace:\n#0 "))->toBe(2)
+        ->and($sanitized)->not->toContain('s3cret');
+});
+
 test('it survives an object whose serialization throws', function (): void {
     $object = new class
     {

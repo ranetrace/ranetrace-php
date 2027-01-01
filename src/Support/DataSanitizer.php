@@ -111,7 +111,8 @@ final class DataSanitizer
             }
 
             return self::mapStrings($sanitized, static function (string $text) use ($data, $scrubText): string {
-                $text = TraceText::withoutArgumentsOf($data, $text);
+                // Its message can hold the text of another exception.
+                $text = TraceText::withoutArguments(TraceText::withoutArgumentsOf($data, $text));
 
                 return $scrubText === null ? $text : $scrubText($text);
             });
