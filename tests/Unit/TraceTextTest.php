@@ -200,6 +200,29 @@ test('an argument name with a line break in it does not end the cleaning', funct
     'an empty line' => ["a\n\nb"],
     'a heading' => ["a\nStack trace:\nb"],
     'a number' => ["a\n#b"],
+    'a closing parenthesis' => ["a)\nb"],
+]);
+
+test('an argument name that reads like the start of a frame keeps no value', function (): void {
+    expect(TraceText::withoutArguments("Boom in /a.php:1\nStack trace:\n#0 /app/a.php(3): login(a\n#1 b: 's3cret', note: 'call (me)')\n#1 {main}"))
+        ->toBe("Boom in /a.php:1\nStack trace:\n#0 /app/a.php(3): login()\n#1 ()\n#1 {main}");
+});
+
+test('what stands after a shortened trace is kept', function (): void {
+    $cut = "Job failed: LogicException: a in /a.php:1\nStack trace:\n#0 /app/a.php(3): login('s3cret')\n(truncated...)\nOrder 123 was not charged";
+
+    expect(TraceText::withoutArguments($cut))->toBe(str_replace("'s3cret'", '', $cut))
+        ->and(TraceText::withoutArguments("{$cut} in /b.php:2\nStack trace:\n#0 /app/b.php(4): pay('s3cret')\n#1 {main}"))
+        ->toBe(str_replace("'s3cret'", '', $cut)." in /b.php:2\nStack trace:\n#0 /app/b.php(4): pay()\n#1 {main}");
+});
+
+test('a shortened trace loses the arguments that go on over the next line', function (string $arguments): void {
+    expect(TraceText::withoutArguments("Boom in /a.php:1\nStack trace:\n#0 /app/a.php(3): login({$arguments}"))
+        ->toBe("Boom in /a.php:1\nStack trace:\n#0 /app/a.php(3): login()");
+})->with([
+    'cut in a value' => ["a\nb: 's3cret', c: 's3c"],
+    'after a name that ends in a parenthesis' => ["a)\nb: 's3cret', c: 's3c"],
+    'after the whole frame' => ["Price (EUR)\nexcl. VAT: 12, password: 's3cret')"],
 ]);
 
 test('a message that ends in a shortened trace does not keep the real one from being cleaned', function (string $message): void {

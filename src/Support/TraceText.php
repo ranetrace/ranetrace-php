@@ -20,23 +20,40 @@ use Throwable;
 final class TraceText
 {
     /**
+     * Where a frame was called from, as PHP writes it after the number.
+     */
+    private const string LOCATION = '(?>\[internal function\]: |[^\n]+?\(\d++\): )';
+
+    /**
+     * A line under a frame that starts no frame and no trace of its own.
+     */
+    private const string NEXT_LINE = '(?:\n(?!#\d++ |Stack trace:\n#0 )[^\n]*+)';
+
+    /**
+     * A line that goes on with the name of an argument and its value, which
+     * starts as PHP writes one.
+     */
+    private const string NAMED_VALUE = '\n[^\n]*?: (?:\'|-?\d|Array|Object\(|Resource id|true|false|NULL|NAN|-?INF)';
+
+    /**
      * One frame of a trace, after its heading or after the frame before it: its
      * number, what comes before the parenthesis its arguments start with, and
-     * everything up to the next frame or heading. PHP escapes a line break in
-     * an argument but not in the name of one, so the arguments can go on over
-     * several lines. A message that ends in a shortened trace is followed by
-     * the heading of the real one.
+     * the arguments. PHP escapes a line break in an argument but not in the
+     * name of one, so they can go on over several lines: up to the next frame,
+     * or, in a shortened trace without one, up to a line that ends in a
+     * parenthesis and has no name and value under it. A message that ends in a
+     * shortened trace is followed by the heading of the real one.
      *
-     * A frame in which no such parenthesis is found keeps its number only.
+     * A frame without a location or such a parenthesis keeps its number only.
      *
      * A closure's name can hold parentheses of its own, as in
      * `{closure:App\Login::attempt():12}`. That of a closure in an anonymous
      * class stops short after `@anonymous` before PHP 8.6.
      */
     private const string FRAME = '(#\d++ )(?!\{main\})'
-        .'(?:((?>\[internal function\]: |[^\n]+?\(\d++\): )?+'
+        .'(?:('.self::LOCATION
         .'(?>[^(\n]*+(?<=@anonymous)(?=\()|[^({\n]*+\{closure:[^\n]*?:\d++\}(?::\d++\})*+(?=\()|[^(\n]*+))\(|)'
-        .'[^\n]*+(?:\n(?!#\d++ |Stack trace:\n#0 )[^\n]*+)*+';
+        .'[^\n]*+(?:'.self::NEXT_LINE.'++(?=\n#\d++ )|(?:(?:(?<!\))|(?='.self::NAMED_VALUE.'))'.self::NEXT_LINE.')*+)';
 
     /**
      * Where a trace starts in a text PHP wrote: under its heading.
@@ -45,9 +62,9 @@ final class TraceText
 
     /**
      * Where a trace starts in a text that is a piece of one: at its first
-     * frame, which has the form PHP gives it.
+     * frame.
      */
-    private const string FIRST_FRAME = '\A(?=#\d++ (?:\[internal function\]|[^\n]+?\(\d++\)): )';
+    private const string FIRST_FRAME = '\A(?=#\d++ '.self::LOCATION.')';
 
     /**
      * The text of the trace of $throwable, as `getTraceAsString()` gives it.
