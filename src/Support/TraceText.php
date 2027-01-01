@@ -33,10 +33,21 @@ final class TraceText
      * `{closure:App\Login::attempt():12}`. That of a closure in an anonymous
      * class stops short after `@anonymous` before PHP 8.6.
      */
-    private const string FRAME = '/(\nStack trace:\n(?=#0 )|\G(?!\A)\n)(#\d++ )(?!\{main\})'
+    private const string FRAME = '(#\d++ )(?!\{main\})'
         .'(?:((?>\[internal function\]: |[^\n]+?\(\d++\): )?+'
         .'(?>[^(\n]*+(?<=@anonymous)(?=\()|[^({\n]*+\{closure:[^\n]*?:\d++\}(?::\d++\})*+(?=\()|[^(\n]*+))\(|)'
-        .'[^\n]*+(?:\n(?!#\d++ |Stack trace:\n#0 )[^\n]*+)*+/';
+        .'[^\n]*+(?:\n(?!#\d++ |Stack trace:\n#0 )[^\n]*+)*+';
+
+    /**
+     * Where a trace starts in a text PHP wrote: under its heading.
+     */
+    private const string HEADING = '\nStack trace:\n(?=#0 )';
+
+    /**
+     * Where a trace starts in a text that is a piece of one: at its first
+     * frame, which has the form PHP gives it.
+     */
+    private const string FIRST_FRAME = '\A(?=#\d++ (?:\[internal function\]|[^\n]+?\(\d++\)): )';
 
     /**
      * The text of the trace of $throwable, as `getTraceAsString()` gives it.
@@ -62,7 +73,8 @@ final class TraceText
     /**
      * $text, made by or from $throwable, such as its string form, with the
      * trace of $throwable and of every exception before it written by
-     * {@see of()}.
+     * {@see of()}. A $text that starts with a frame is a piece of such a
+     * trace, a line or a shortened one, and loses its arguments too.
      */
     public static function withoutArgumentsOf(Throwable $throwable, string $text): string
     {
@@ -73,7 +85,7 @@ final class TraceText
             $text = str_replace($current->getTraceAsString(), self::of($current), $text);
         }
 
-        return $text;
+        return str_starts_with($text, '#') ? self::clean($text, self::FIRST_FRAME) ?? '' : $text;
     }
 
     /**
@@ -93,7 +105,16 @@ final class TraceText
             return $text;
         }
 
-        return preg_replace(self::FRAME, '$1$2$3()', $text)
+        return self::clean($text, self::HEADING)
             ?? mb_substr($text, 0, $position + mb_strlen($heading, '8bit'), '8bit');
+    }
+
+    /**
+     * $text without the arguments of each frame from where $start matches, or
+     * null when PCRE gives up on it.
+     */
+    private static function clean(string $text, string $start): ?string
+    {
+        return preg_replace('/('.$start.'|\G(?!\A)\n)'.self::FRAME.'/', '$1$2$3()', $text);
     }
 }

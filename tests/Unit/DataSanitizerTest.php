@@ -235,6 +235,52 @@ test('the trace of another exception in the message of an exception has no argum
         ->and($sanitized)->not->toContain('s3cret');
 });
 
+test('a trace an exception puts in its own array or JSON form has no arguments', function (Closure $make): void {
+    $sanitized = sanitizedExceptionWithArguments($make);
+
+    expect($sanitized['message'])->toBe('Wrong code')
+        ->and($sanitized['args'])->toBe(['kept'])
+        ->and($sanitized['frames'][0])->toHaveKeys(['file', 'line', 'function'])->not->toHaveKey('args')
+        ->and($sanitized['previous']['trace'][0])->toHaveKey('function')->not->toHaveKey('args')
+        ->and($sanitized['lines'][0])->toMatch('/^#0 [^\n]+\(\d+\): [^\n]+\(\)$/')
+        ->and($sanitized['shortened'])->toMatch('/^#0 [^\n]+\(\d+\): [^\n]+\(\)$/')
+        ->and(json_encode($sanitized, JSON_THROW_ON_ERROR))->not->toContain('s3cr');
+})->with([
+    'toArray()' => [static fn (string $pin) => new class('Wrong code', 0, new LogicException('Before')) extends RuntimeException
+    {
+        public function toArray(): array
+        {
+            return exceptionAsArray($this);
+        }
+    }],
+    'jsonSerialize()' => [static fn (string $pin) => new class('Wrong code', 0, new LogicException('Before')) extends RuntimeException implements JsonSerializable
+    {
+        public function jsonSerialize(): array
+        {
+            return exceptionAsArray($this);
+        }
+    }],
+]);
+
+/**
+ * The ways an exception class writes its own trace into its array form.
+ *
+ * @return array<string, mixed>
+ */
+function exceptionAsArray(Throwable $exception): array
+{
+    $text = $exception->getTraceAsString();
+
+    return [
+        'message' => $exception->getMessage(),
+        'args' => ['kept'],
+        'frames' => $exception->getTrace(),
+        'previous' => ['trace' => $exception->getPrevious()?->getTrace()],
+        'lines' => explode("\n", $text),
+        'shortened' => mb_substr($text, 0, mb_strpos($text, 's3cret') + 4),
+    ];
+}
+
 test('it survives an object whose serialization throws', function (): void {
     $object = new class
     {

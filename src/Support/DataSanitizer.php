@@ -110,7 +110,7 @@ final class DataSanitizer
                 return $sanitized;
             }
 
-            return self::mapStrings($sanitized, static function (string $text) use ($data, $scrubText): string {
+            return self::mapStrings(self::withoutFrameArguments($sanitized), static function (string $text) use ($data, $scrubText): string {
                 // Its message can hold the text of another exception.
                 $text = TraceText::withoutArguments(TraceText::withoutArgumentsOf($data, $text));
 
@@ -226,6 +226,23 @@ final class DataSanitizer
         } catch (Throwable) {
             return '[Object: '.$data::class.' - serialization failed]';
         }
+    }
+
+    /**
+     * $data, what a throwable turned into, without the arguments in the frames
+     * its class took from `getTrace()`.
+     */
+    private static function withoutFrameArguments(mixed $data): mixed
+    {
+        if (! is_array($data)) {
+            return $data;
+        }
+
+        if (isset($data['function'])) {
+            unset($data['args']);
+        }
+
+        return array_map(self::withoutFrameArguments(...), $data);
     }
 
     /**
