@@ -6,6 +6,8 @@ This file starts here, so releases before it are not recorded; the git history i
 
 ## [Unreleased]
 
+## [1.13.0] - 2027-01-01
+
 ### Changed
 - **The values passed to functions no longer leave the host in a stack trace.** The text of a trace showed them, strings cut to 15 characters, unless `zend.exception_ignore_args` was on. A line now reads `#0 app/Login.php(12): App\Login->attempt()` whatever that setting says. The path given to an `include` or a `require` is left out too. The same goes for an exception in log context or event properties, for one logged as the message, and for an uncaught exception that PHP reports as a fatal error. Errors keep their groups. A trace your own code puts in log context or event properties as a string is still sent as you wrote it, scrubbed
 
